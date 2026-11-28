@@ -35,8 +35,24 @@ jobs:
           keytool -genkeypair -alias androiddebugkey -keypass android -keystore ~/.android/debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
           cp ~/.android/debug.keystore ~/.config/.android/debug.keystore
 
-      - name: Run Unit Tests & Build Release/Debug APKs
-        run: ./gradlew --no-configuration-cache test assembleRelease assembleDebug
+      - name: Run API 101 Check, Unit Tests & Debug APK
+        run: ./gradlew --no-configuration-cache :app:verifyApi101Core test assembleDebug
+
+      - name: Build Release APK
+        env:
+          HFW_KEYSTORE_BASE64: ${{ secrets.HFW_KEYSTORE_BASE64 }}
+          HFW_KEYSTORE_PASSWORD: ${{ secrets.HFW_KEYSTORE_PASSWORD }}
+          HFW_KEY_ALIAS: ${{ secrets.HFW_KEY_ALIAS }}
+          HFW_KEY_PASSWORD: ${{ secrets.HFW_KEY_PASSWORD }}
+          HFW_CERT_SHA256: ${{ secrets.HFW_CERT_SHA256 }}
+        run: |
+          if [ -n "${HFW_KEYSTORE_BASE64:-}" ]; then
+            export HFW_KEYSTORE="${{ runner.temp }}/hfw-release.jks"
+            printf '%s' "$HFW_KEYSTORE_BASE64" | base64 -d > "$HFW_KEYSTORE"
+          else
+            unset HFW_CERT_SHA256
+          fi
+          ./gradlew --no-configuration-cache assembleRelease
 
       - name: Prepare Named APKs
         run: |

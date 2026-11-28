@@ -97,7 +97,7 @@ internal object StateStore {
         } catch (_: IllegalArgumentException) {
             return null
         }
-        val changed = !Reducer.sameContent(before, reduced.data) || before.apps != reduced.data.apps || before.icons != reduced.data.icons
+        val changed = !Reducer.sameContent(before, reduced.data)
         val after = if (changed) reduced.data.copy(rev = before.rev + 1) else before
         if (changed && !persist(after)) return null
         snapshot = after

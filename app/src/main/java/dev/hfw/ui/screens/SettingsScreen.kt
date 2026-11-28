@@ -149,7 +149,6 @@ fun SettingsScreen(
                         selected = vm.themeMode.ordinal,
                         onSelect = { vm.themeMode = ThemeMode.entries[it] },
                     )
-                    Divider()
                     if (android.os.Build.VERSION.SDK_INT >= 31) {
                     SwitchRow(
                         icon = Icons.Rounded.AutoAwesome,
@@ -166,7 +165,6 @@ fun SettingsScreen(
                         checked = vm.amoled,
                         onChange = { vm.amoled = it },
                     )
-                    Divider()
                     SliderRow(
                         icon = Icons.Rounded.FormatSize,
                         title = stringResource(R.string.set_scale),
@@ -174,7 +172,6 @@ fun SettingsScreen(
                         value = vm.uiScale,
                         onChange = { vm.uiScale = (it * 20).roundToInt() / 20f },
                     )
-                    Divider()
                     PaletteRow(vm)
                     SwitchRow(
                         icon = Icons.Rounded.Layers,
@@ -203,7 +200,6 @@ fun SettingsScreen(
                             selected = vm.iconSize.ordinal,
                             onSelect = { vm.iconSize = IconSize.entries[it] },
                         )
-                        Divider()
                     }
                     InfoRow(
                         icon = Icons.Rounded.Refresh,
@@ -225,7 +221,6 @@ fun SettingsScreen(
                         checked = vm.autoHideModules,
                         onChange = { vm.autoHideModules = it },
                     )
-                    Divider()
                     SwitchRow(
                         icon = Icons.Rounded.Layers,
                         title = stringResource(R.string.set_auto_clones),
@@ -261,9 +256,7 @@ fun SettingsScreen(
             item(key = "scope") {
                 Group(R.string.group_scope, if (Caps.icon) 3 else 2) {
                     InfoRow(Icons.Rounded.Tune, "system", stringResource(R.string.scope_system_sub), true)
-                    Divider()
                     InfoRow(Icons.Rounded.Tune, "android", stringResource(R.string.scope_android_sub), true)
-                    if (Caps.icon) Divider()
                     if (Caps.icon) InfoRow(
                         icon = Icons.Rounded.Security,
                         title = stringResource(R.string.status_selinux),
@@ -290,7 +283,6 @@ fun SettingsScreen(
                         ok = vm.link == dev.hfw.app.Syncer.Link.ONLINE && vm.pending == 0,
                         onClick = { vm.refresh() },
                     )
-                    Divider()
                     InfoRow(
                         icon = Icons.Rounded.Info,
                         title = stringResource(R.string.set_log),
@@ -383,10 +375,6 @@ private fun Group(titleRes: Int, count: Int, content: @Composable ColumnScope.()
         }
     }
 }
-
-/** Rows used to be separated by hairlines; every row is its own box now, so nothing is drawn. */
-@Composable
-private fun Divider() {}
 
 /** One setting: a box whose corners come from its position in the group. */
 @Composable

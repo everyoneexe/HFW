@@ -28,11 +28,11 @@ class Prefs(ctx: Context) {
     var amoled: Boolean
         get() = sp.getBoolean("amoled", true)
         set(v) = sp.edit().putBoolean("amoled", v).apply()
-    /** Color of the custom palette (ARGB). Used when [palette] is -1. */
     /** The icon overlay path was seen working once (SELinux module present); cleared when the hook reports it blocked. */
     var moduleVerified: Boolean
         get() = sp.getBoolean("moduleVerified", false)
         set(v) = sp.edit().putBoolean("moduleVerified", v).apply()
+    /** Color of the custom palette (ARGB). Used when [palette] is -1. */
     var customColor: Int
         get() = sp.getInt("customColor", 0xFF4F7CAC.toInt())
         set(v) = sp.edit().putInt("customColor", v).apply()
@@ -59,9 +59,6 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("advancedMode", false)
         set(v) = sp.edit().putBoolean("advancedMode", v).apply()
 
-    var hideProtectedWarning: Boolean
-        get() = sp.getBoolean("hideProtectedWarning", false)
-        set(v) = sp.edit().putBoolean("hideProtectedWarning", v).apply()
     var showSystemApps: Boolean
         get() = sp.getBoolean("showSystemApps", false)
         set(v) = sp.edit().putBoolean("showSystemApps", v).apply()

@@ -24,12 +24,5 @@ object Pkg {
     /** These can never be renamed or re-iconed: the framework itself (not an app a user can see anyway). */
     private val protectedForLook = setOf("android", "system")
 
-    /** Core apps that CAN be changed (like every system app), but only after the user confirmed a warning. */
-    private val riskyForLook = setOf(
-        "com.android.systemui", "com.android.settings", "com.android.providers.settings", "org.lsposed.manager",
-    )
-
     fun isProtectedForLook(pkg: String): Boolean = pkg in protectedForLook
-
-    fun isRiskyForLook(pkg: String): Boolean = pkg in riskyForLook
 }

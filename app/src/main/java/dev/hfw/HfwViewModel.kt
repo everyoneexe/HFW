@@ -101,10 +101,6 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     private var _sort by mutableStateOf(prefs.sort)
     var sort: AppSort get() = _sort; set(v) { _sort = v; prefs.sort = v }
 
-    private var _hideProtectedWarning by mutableStateOf(prefs.hideProtectedWarning)
-    /** "Don't show again" for the warning shown when a protected system app's name or icon is tapped. */
-    var hideProtectedWarning: Boolean get() = _hideProtectedWarning; set(v) { _hideProtectedWarning = v; prefs.hideProtectedWarning = v }
-
     private var _advanced by mutableStateOf(prefs.advancedMode)
     /** Shows the per-app hide scope (Detail) and the default scope switches (Settings). */
     var advancedMode: Boolean get() = _advanced; set(v) { _advanced = v; prefs.advancedMode = v }
@@ -247,7 +243,6 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 iconStatus = if (want > 0 && h != null && h.overlayRev == want) h.overlayStatus else if (want > 0 && h != null && h.overlayStatus != Overlay.OK) h.overlayStatus else Overlay.NONE,
                 hidden = Caps.hide && s.effectiveHideMask(e.pkg, e.userId, e.isModule) != 0,
                 lookProtected = Pkg.isProtectedForLook(e.pkg),
-                lookRisky = e.isSystem || Pkg.isRiskyForLook(e.pkg),
                 modified = customLabel != null || (Caps.icon && want > 0) || (Caps.hide && s.hide[e.userId]?.containsKey(e.pkg) == true),
                 iconToken = (if (Caps.icon) want else 0L) * 31 + (h?.overlayRev ?: 0L) * 7 + (h?.overlayStatus ?: 0),
             )

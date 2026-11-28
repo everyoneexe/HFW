@@ -37,8 +37,6 @@ data class AppItem(
     val iconStatus: Int = Overlay.NONE,
     val hidden: Boolean = false,
     val lookProtected: Boolean = false,
-    /** Core system app: name/icon can be changed after the user confirmed a warning. */
-    val lookRisky: Boolean = false,
     /** Has any user customization: a custom name or icon, or an explicit hide/show choice. */
     val modified: Boolean = false,
     /** Changes whenever the icon on screen must be reloaded (custom icon revision or the hook's overlay state). */
