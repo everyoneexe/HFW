@@ -2,9 +2,16 @@ package dev.hfw.core
 
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
+import android.content.pm.ShortcutInfo
+import java.util.concurrent.ConcurrentHashMap
 
 /** Helpers for the result types of LauncherAppsImpl (ParceledListSlice of LauncherActivityInfoInternal / ResolveInfo). */
 internal object Slices {
+    private const val KIND_NONE = 0
+    private const val KIND_GETTER = 1
+    private const val KIND_FIELD_M = 2
+    private const val KIND_FIELD_PLAIN = 3
+    private val activityInfoAccessCache = ConcurrentHashMap<Class<*>, Int>()
     fun list(result: Any): List<*>? {
         if (result is List<*>) return result
         val be = Runtime.be()
@@ -39,17 +46,32 @@ internal object Slices {
         if (item == null) return null
         if (item is ActivityInfo) return item
         if (item is ResolveInfo) return item.activityInfo
+        if (item is ShortcutInfo) return null
+        val cls = item.javaClass
         val be = Runtime.be()
-        return try {
-            be.callMethod(item, "getActivityInfo") as? ActivityInfo
-        } catch (_: Throwable) {
-            try {
-                be.getObjectField(item, "mActivityInfo") as? ActivityInfo
+        return when (activityInfoAccessCache[cls]) {
+            KIND_NONE -> null
+            KIND_GETTER -> runCatching { be.callMethod(item, "getActivityInfo") as? ActivityInfo }.getOrNull()
+            KIND_FIELD_M -> runCatching { be.getObjectField(item, "mActivityInfo") as? ActivityInfo }.getOrNull()
+            KIND_FIELD_PLAIN -> runCatching { be.getObjectField(item, "activityInfo") as? ActivityInfo }.getOrNull()
+            else -> try {
+                (be.callMethod(item, "getActivityInfo") as? ActivityInfo).also {
+                    activityInfoAccessCache.putIfAbsent(cls, KIND_GETTER)
+                }
             } catch (_: Throwable) {
                 try {
-                    be.getObjectField(item, "activityInfo") as? ActivityInfo
+                    (be.getObjectField(item, "mActivityInfo") as? ActivityInfo).also {
+                        activityInfoAccessCache.putIfAbsent(cls, KIND_FIELD_M)
+                    }
                 } catch (_: Throwable) {
-                    null
+                    try {
+                        (be.getObjectField(item, "activityInfo") as? ActivityInfo).also {
+                            activityInfoAccessCache.putIfAbsent(cls, KIND_FIELD_PLAIN)
+                        }
+                    } catch (_: Throwable) {
+                        activityInfoAccessCache.putIfAbsent(cls, KIND_NONE)
+                        null
+                    }
                 }
             }
         }

@@ -182,7 +182,16 @@ class RuleStore(private val dir: File) {
 
     /** Restores a validated backup, writes its icons, and queues a full Replace for system_server. */
     fun restoreBackup(imported: StateData, icons: Map<String, ByteArray>): Boolean = synchronized(lock) {
-        val next = local(imported)
+        val base = local(imported)
+        val cleanApps = base.apps.mapValues { (pkg, rule) ->
+            if (rule.iconRev > 0L && "$pkg.png" !in icons) rule.copy(iconRev = 0L) else rule
+        }.filterValues { it.label != null || it.iconRev > 0L }
+        val cleanIcons = base.icons.mapValues { (uid, byPkg) ->
+            byPkg.mapValues { (pkg, rule) ->
+                if (rule.iconRev > 0L && "${uid}_$pkg.png" !in icons) rule.copy(iconRev = 0L) else rule
+            }.filterValues { it.iconRev > 0L }
+        }.filterValues { it.isNotEmpty() }
+        val next = base.copy(apps = cleanApps, icons = cleanIcons)
         iconsDir().mkdirs()
         // Remember every icon file we overwrite so a failure halfway leaves the old icons exactly as they were.
         val previous = LinkedHashMap<File, ByteArray?>()

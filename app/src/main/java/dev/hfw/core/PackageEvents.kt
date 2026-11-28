@@ -23,13 +23,16 @@ internal object PackageEvents {
     var allUsers = false
         private set
 
+    @Volatile
+    private var registered = false
+
     private val scheduled = AtomicBoolean(false)
     private var thread: HandlerThread? = null
     private var receiver: BroadcastReceiver? = null
     private var registeredOn: Context? = null
 
     fun ensureRegisteredAsync(context: Context) {
-        if (Runtime.isReloadPending() || allUsers) return
+        if (Runtime.isReloadPending() || registered) return
         if (!scheduled.compareAndSet(false, true)) return
         try {
             Thread({
@@ -40,7 +43,7 @@ internal object PackageEvents {
                     HealthLog.event("package event registration failed", t)
                 } finally {
                     Binder.restoreCallingIdentity(token)
-                    if (!allUsers) scheduled.set(false)
+                    if (!registered) scheduled.set(false)
                 }
             }, "hfw-events-init").apply { isDaemon = true }.start()
         } catch (t: Throwable) {
@@ -51,7 +54,7 @@ internal object PackageEvents {
 
     @Synchronized
     private fun register(context: Context) {
-        if (allUsers || Runtime.isReloadPending()) return
+        if (registered || Runtime.isReloadPending()) return
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
@@ -90,6 +93,7 @@ internal object PackageEvents {
         thread = ht
         receiver = rcv
         registeredOn = context
+        registered = true
         HealthLog.event("package events registered (allUsers=$allUsers)")
     }
 
@@ -142,6 +146,7 @@ internal object PackageEvents {
         receiver = null
         registeredOn = null
         allUsers = false
+        registered = false
         scheduled.set(false)
     }
 }

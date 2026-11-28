@@ -184,30 +184,38 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refresh() {
         if (refreshing) return
+        refreshing = true
         viewModelScope.launch {
-            refreshing = true
-            withContext(Dispatchers.IO) {
-                coroutineScope {
-                    val syncJob = async { syncer.sync() }
-                    val r = sv.catalog.load()
-                    syncJob.await()
-                    entries = r.entries
-                    profilesComplete = r.profilesComplete
-                    if (r.inventoryOk) forgetStale(r)
+            try {
+                withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        val syncJob = async { syncer.sync() }
+                        val r = sv.catalog.load()
+                        syncJob.await()
+                        entries = r.entries
+                        profilesComplete = r.profilesComplete
+                        forgetStale(r)
+                    }
                 }
+                rebuild()
+                loaded = true
+            } catch (_: Throwable) {
+                // Keep UI responsive; next manual/sync refresh can retry cleanly.
+            } finally {
+                refreshing = false
             }
-            rebuild()
-            loaded = true
-            refreshing = false
         }
     }
 
     /** Rules of packages that are gone everywhere: the hook already forgot them, so the local copy must too. */
     private fun forgetStale(r: AppCatalog.Result) {
+        if (!r.inventoryOk || !r.profilesComplete) return
         val present = r.entries.map { it.pkg }.toSet()
         val known = store.state.apps.keys +
             store.state.labels.values.flatMap { it.keys } +
-            store.state.icons.values.flatMap { it.keys }
+            store.state.icons.values.flatMap { it.keys } +
+            store.state.hide.values.flatMap { it.keys } +
+            store.state.hideScopes.values.flatMap { it.keys }
         val stale = known.filter { it !in present && !sv.catalog.isInstalledHere(it) }
         if (stale.isNotEmpty()) store.apply(stale.map { Op.Forget(it) })
     }

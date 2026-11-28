@@ -260,12 +260,13 @@ object LauncherHook {
             if (item == null) continue
             val ai = Slices.activityInfo(item)
             val pkg = ai?.packageName ?: target
-            if (hideSupported && role != Role.SYSTEM && !pkg.isNullOrEmpty()) {
-                val isModule = ModuleCache.isXposedModule(pkg, ai?.applicationInfo, ctx, user, be)
-                if (snap.shouldHideScope(pkg, userId, isModule, HideScope.LAUNCHER)) {
-                    modified = true
-                    continue
+            if (hideSupported && role != Role.SYSTEM && !pkg.isNullOrEmpty() &&
+                snap.shouldHideScope(pkg, userId, HideScope.LAUNCHER) {
+                    ModuleCache.isXposedModule(pkg, ai?.applicationInfo, ctx, user, be)
                 }
+            ) {
+                modified = true
+                continue
             }
             kept.add(item)
         }
@@ -397,7 +398,9 @@ object LauncherHook {
                 ?: fallbackPkg
                 ?: (try { (be.callMethod(item, "getTargetComponent") as? ComponentName)?.packageName } catch (_: Throwable) { null })
             val hidden = !pkg.isNullOrEmpty() &&
-                snap.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, ai?.applicationInfo, ctx, user, be), scope)
+                snap.shouldHideScope(pkg, userId, scope) {
+                    ModuleCache.isXposedModule(pkg, ai?.applicationInfo, ctx, user, be)
+                }
             if (hidden) {
                 if (kept == null) {
                     kept = ArrayList<Any>(raw.size).apply {
@@ -489,12 +492,9 @@ object LauncherHook {
                             val info = item as? AppWidgetProviderInfo
                             val pkg = info?.provider?.packageName
                             val userId = info?.profile?.let { userIdOf(it, be) } ?: profileId
-                            val hidden = pkg != null && snap.shouldHideScope(
-                                pkg,
-                                userId,
-                                ModuleCache.isXposedModule(pkg, null, ctx, info.profile, be),
-                                HideScope.WIDGETS,
-                            )
+                            val hidden = pkg != null && snap.shouldHideScope(pkg, userId, HideScope.WIDGETS) {
+                                ModuleCache.isXposedModule(pkg, null, ctx, info.profile, be)
+                            }
                             if (hidden) {
                                 if (kept == null) {
                                     kept = ArrayList<Any>(raw.size).apply {
@@ -558,8 +558,17 @@ object LauncherHook {
 
         // Foreground-service notifications cannot be dropped in enqueueNotificationInternal without risking
         // ForegroundServiceDidNotStartInTimeException on Android 12+; hide them at the listener dispatch layer instead.
-        // Track removal dispatch depth so listeners still receive removal callbacks for notifications posted before hiding.
-        val removeDispatchDepth = ThreadLocal.withInitial { 0 }
+        // Track removal dispatch depth + entry timestamp so a skipped `after` (on exception) self-heals instead of sticking.
+        val removeDispatchState = ThreadLocal.withInitial { LongArray(2) }
+        fun isInRemoveDispatch(): Boolean {
+            val st = removeDispatchState.get() ?: return false
+            if (st[0] <= 0L) return false
+            if (System.nanoTime() - st[1] > 2_000_000_000L) {
+                st[0] = 0L
+                return false
+            }
+            return true
+        }
         fun shouldHideSbn(sbn: android.service.notification.StatusBarNotification, ctx: android.content.Context?): Boolean {
             val snap = StateStore.snapshot
             if (!snap.mayHideAnything()) return false
@@ -575,7 +584,7 @@ object LauncherHook {
         val visCb = object : HookCallback() {
             override fun before(param: HookParam) {
                 try {
-                    if ((removeDispatchDepth.get() ?: 0) > 0) return
+                    if (isInRemoveDispatch()) return
                     val sbn = param.args.firstOrNull { it is android.service.notification.StatusBarNotification }
                         as? android.service.notification.StatusBarNotification ?: return
                     if (shouldHideSbn(sbn, Runtime.contextOf(param.thisObject))) {
@@ -596,11 +605,13 @@ object LauncherHook {
             }
             val removeCb = object : HookCallback() {
                 override fun before(param: HookParam) {
-                    removeDispatchDepth.set((removeDispatchDepth.get() ?: 0) + 1)
+                    val st = removeDispatchState.get() ?: return
+                    st[0] = st[0] + 1L
+                    st[1] = System.nanoTime()
                 }
                 override fun after(param: HookParam) {
-                    val cur = removeDispatchDepth.get() ?: 0
-                    removeDispatchDepth.set(if (cur > 1) cur - 1 else 0)
+                    val st = removeDispatchState.get() ?: return
+                    if (st[0] > 1L) st[0] = st[0] - 1L else st[0] = 0L
                 }
             }
             for (m in nl.declaredMethods.filter { it.name == "notifyRemovedLocked" || it.name == "prepareNotifyRemovedLocked" }) {
@@ -638,20 +649,32 @@ object LauncherHook {
         userOf: (HookParam) -> UserHandle? = { null },
         appInfoOf: (HookParam) -> ApplicationInfo? = { null },
         scope: Int = HideScope.LAUNCHER,
+        runBefore: Boolean = false,
         onHidden: (HookParam) -> Unit,
     ): HookCallback = object : HookCallback() {
-        override fun after(param: HookParam) {
+        private fun guard(param: HookParam) {
             try {
                 if (!precondition(param)) return
                 val impl = param.thisObject
                 if (Callers.isExempt(Binder.getCallingUid(), impl)) return
                 val pkg = pkgOf(param) ?: return
                 val be = Runtime.be()
-                val mod = ModuleCache.isXposedModule(pkg, appInfoOf(param), Runtime.contextOf(impl), userOf(param), be)
-                if (StateStore.snapshot.shouldHideScope(pkg, userIdOfParam(param), mod, scope)) onHidden(param)
+                if (StateStore.snapshot.shouldHideScope(pkg, userIdOfParam(param), scope) {
+                        ModuleCache.isXposedModule(pkg, appInfoOf(param), Runtime.contextOf(impl), userOf(param), be)
+                    }) {
+                    onHidden(param)
+                }
             } catch (t: Throwable) {
                 if (hideGuardErrorLogged.compareAndSet(false, true)) HealthLog.event("hideGuard failed", t)
             }
+        }
+
+        override fun before(param: HookParam) {
+            if (runBefore) guard(param)
+        }
+
+        override fun after(param: HookParam) {
+            if (!runBefore) guard(param)
         }
     }
 
@@ -708,8 +731,11 @@ object LauncherHook {
                     if (pkg == Identity.PACKAGE) return
                     val be = Runtime.be()
                     val user = param.args[1] as? UserHandle
-                    val mod = ModuleCache.isXposedModule(pkg, null, Runtime.contextOf(param.thisObject), user, be)
-                    if (StateStore.snapshot.shouldHideScope(pkg, userIdOf(user, be), mod, HideScope.SUGGESTIONS)) param.setResult(true)
+                    if (StateStore.snapshot.shouldHideScope(pkg, userIdOf(user, be), HideScope.SUGGESTIONS) {
+                            ModuleCache.isXposedModule(pkg, null, Runtime.contextOf(param.thisObject), user, be)
+                        }) {
+                        param.setResult(true)
+                    }
                 } catch (_: Throwable) {
                 }
             }
@@ -725,7 +751,7 @@ object LauncherHook {
             cb = hideGuard(resultNull, { p -> p.args[1] as? String }, { p -> p.args[4] as? UserHandle }, scope = HideScope.SHORTCUTS, onHidden = toNull))
         h.optional("LauncherApps.startShortcut", clazz, "startShortcut",
             String::class.java, String::class.java, String::class.java, String::class.java, Rect::class.java, Bundle::class.java, INT,
-            cb = hideGuardByUserId(resultTrue, { p -> p.args[1] as? String }, { p -> (p.args[6] as? Int) ?: 0 }, scope = HideScope.SHORTCUTS, onHidden = toFalse))
+            cb = hideGuardByUserId({ true }, { p -> p.args[1] as? String }, { p -> (p.args[6] as? Int) ?: 0 }, scope = HideScope.SHORTCUTS, runBefore = true, onHidden = toFalse))
     }
 
     /**
@@ -753,8 +779,7 @@ object LauncherHook {
             HealthLog.hook("${target.simpleName}.queryIntentActivitiesInternal", HealthLog.MISSING)
             return
         }
-        val paramCount = method.parameterCount
-        val userIdIdx = if (paramCount == 5) 4 else 5
+        val userIdIdx = method.parameterTypes.indexOfLast { it == INT }.takeIf { it >= 0 } ?: 4
         h.be.hookMethod(method, object : HookCallback() {
             override fun after(param: HookParam) {
                 try {
@@ -777,13 +802,13 @@ object LauncherHook {
 
                     val userId = (param.args[userIdIdx] as? Int) ?: return
                     val be = Runtime.be()
+                    val ctx = Runtime.contextOf(param.thisObject)
                     var appQuery = -1
                     fun isAppQuery(): Boolean {
                         if (appQuery != -1) return appQuery == 1
                         val res = callingUid >= Process.FIRST_APPLICATION_UID ||
                             filterUid >= Process.FIRST_APPLICATION_UID ||
-                            Binder.getCallingPid() != Process.myPid() ||
-                            isResolverCaller()
+                            Binder.getCallingPid() != Process.myPid()
                         appQuery = if (res) 1 else 0
                         return res
                     }
@@ -795,12 +820,9 @@ object LauncherHook {
                         val ai = ri?.activityInfo
                         val pkg = ai?.packageName
                         val itemUserId = ai?.applicationInfo?.uid?.let { it / 100_000 } ?: userId
-                        val hidden = effectiveCanHide && pkg != null && snap.shouldHideScope(
-                            pkg,
-                            itemUserId,
-                            ModuleCache.isXposedModule(pkg, ai.applicationInfo, null, null, be),
-                            hideScope,
-                        )
+                        val hidden = effectiveCanHide && pkg != null && snap.shouldHideScope(pkg, itemUserId, hideScope) {
+                            ModuleCache.isXposedModule(pkg, ai.applicationInfo, ctx, null, be)
+                        }
                         if (hidden && isAppQuery()) {
                             if (kept == null) {
                                 if (list.size == 1) {
@@ -863,16 +885,6 @@ object LauncherHook {
         }
         riCopy.activityInfo = aiCopy
         return riCopy
-    }
-
-    private fun isResolverCaller(): Boolean {
-        for (frame in Thread.currentThread().stackTrace) {
-            val cn = frame.className
-            if (cn.contains("ResolverActivity") || cn.contains("ChooserActivity") ||
-                cn.contains("ResolverListController") || cn.contains("IntentForwarderActivity")
-            ) return true
-        }
-        return false
     }
 
     /**

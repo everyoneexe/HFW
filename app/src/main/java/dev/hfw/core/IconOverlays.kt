@@ -210,7 +210,12 @@ internal class IconOverlays {
     }
 
     private fun fetchIcon(ctx: Context, arg: String, pkg: String): Pair<ByteArray, Long>? {
-        val b = ctx.contentResolver.call(Uri.parse("content://${Identity.PROVIDER_AUTHORITY}"), Identity.PROVIDER_METHOD_ICON, arg, null)
+        val b = try {
+            ctx.contentResolver.call(Uri.parse("content://${Identity.PROVIDER_AUTHORITY}"), Identity.PROVIDER_METHOD_ICON, arg, null)
+        } catch (t: Throwable) {
+            HealthLog.event("$pkg: icon fetch failed", t)
+            return null
+        }
         val png = b?.getByteArray(Identity.PROVIDER_EXTRA_PNG)
         if (png == null || png.isEmpty() || png.size > Limits.MAX_ICON_BYTES) {
             HealthLog.event("manager returned no usable icon for $pkg")
