@@ -210,13 +210,22 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     /** Rules of packages that are gone everywhere: the hook already forgot them, so the local copy must too. */
     private fun forgetStale(r: AppCatalog.Result) {
         if (!r.inventoryOk || !r.profilesComplete) return
+        val ownUser = android.os.Process.myUid() / 100_000
         val present = r.entries.map { it.pkg }.toSet()
-        val known = store.state.apps.keys +
-            store.state.labels.values.flatMap { it.keys } +
-            store.state.icons.values.flatMap { it.keys } +
-            store.state.hide.values.flatMap { it.keys } +
-            store.state.hideScopes.values.flatMap { it.keys }
-        val stale = known.filter { it !in present && !sv.catalog.isInstalledHere(it) }
+        val s = store.state
+        // Secondary-profile headless packages are invisible to AppCatalog/isInstalledHere; keep packages with secondary-profile rules.
+        val secondaryProfilePkgs = HashSet<String>().apply {
+            for ((uid, m) in s.labels) if (uid != ownUser) addAll(m.keys)
+            for ((uid, m) in s.icons) if (uid != ownUser) addAll(m.keys)
+            for ((uid, m) in s.hide) if (uid != ownUser) addAll(m.keys)
+            for ((uid, m) in s.hideScopes) if (uid != ownUser) addAll(m.keys)
+        }
+        val known = s.apps.keys +
+            s.labels[ownUser]?.keys.orEmpty() +
+            s.icons[ownUser]?.keys.orEmpty() +
+            s.hide[ownUser]?.keys.orEmpty() +
+            s.hideScopes[ownUser]?.keys.orEmpty()
+        val stale = known.filter { it !in present && it !in secondaryProfilePkgs && !sv.catalog.isInstalledHere(it) }
         if (stale.isNotEmpty()) store.apply(stale.map { Op.Forget(it) })
     }
 

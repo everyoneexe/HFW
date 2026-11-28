@@ -4,7 +4,7 @@ import dev.hfw.Identity
 
 /** Size limits shared by the manager (which refuses early) and the hook (which refuses for real). */
 object Limits {
-    const val MAX_PAYLOAD_CHARS = 300 * 1024
+    const val MAX_PAYLOAD_CHARS = 96 * 1024
     const val MAX_OPS = 100
     const val MAX_LABEL = 100
     const val MAX_PACKAGES = 4096
