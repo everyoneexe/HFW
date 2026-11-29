@@ -786,6 +786,7 @@ object LauncherHook {
             params.size >= 5 && params[3] == INT && params[4] == INT -> 3
             else -> -1
         }
+        val resolveForStartIdx = if (params.size >= 8 && params[7] == Boolean::class.javaPrimitiveType) 7 else -1
         HealthLog.event("hooked ${target.simpleName}.queryIntentActivitiesInternal(${method.parameterCount}p, filterUidIdx=$filterUidIdx, userIdIdx=$userIdIdx)")
         h.be.hookMethod(method, object : HookCallback() {
             override fun after(param: HookParam) {
@@ -799,10 +800,11 @@ object LauncherHook {
                     if (Callers.isSelf(callingUid, null) || Callers.inSelfScope()) return
                     val isMainQuery = intent?.action == Intent.ACTION_MAIN
                     val filterUid = if (filterUidIdx >= 0) (param.args[filterUidIdx] as? Int) ?: callingUid else callingUid
+                    val resolveForStart = resolveForStartIdx >= 0 && (param.args[resolveForStartIdx] as? Boolean) == true
                     val hideMainForLauncher = isMainQuery &&
                         !intent.hasCategory("de.robv.android.xposed.category.MODULE_SETTINGS") &&
                         (Callers.isLauncher(callingUid) || Callers.isLauncher(filterUid))
-                    val effectiveCanHide = snap.mayHideAnything() && (!isMainQuery || hideMainForLauncher)
+                    val effectiveCanHide = !resolveForStart && snap.mayHideAnything() && (!isMainQuery || hideMainForLauncher)
                     val canLook = snap.mayCustomizeLooks()
                     if (!effectiveCanHide && !canLook) return
                     val hideScope = if (isMainQuery) HideScope.LAUNCHER else HideScope.INTENT_CHOOSER

@@ -32,7 +32,9 @@ internal object Coordinator {
         val before = u.before
         val after = u.after
 
-        fun isModule(pkg: String, profile: UserHandle) = ModuleCache.isXposedModule(pkg, null, ctx, profile, be)
+        val moduleVerdicts = HashMap<Pair<Int, String>, Boolean>()
+        fun isModule(id: Int, pkg: String, profile: UserHandle) =
+            moduleVerdicts.getOrPut(id to pkg) { ModuleCache.isXposedModule(pkg, null, ctx, profile, be) }
 
         val hideSupported = android.os.Build.VERSION.SDK_INT >= 30
         val hideShow = LinkedHashMap<Int, MutableList<String>>()
@@ -44,9 +46,12 @@ internal object Coordinator {
             if (d.autoChanged) {
                 for (pkg in ModuleCache.getDetectedModulePackages()) for (id in byId.keys) candidates.add(id to pkg)
             }
+            if (before.hideWidgets != after.hideWidgets) {
+                for ((uid, pkgs) in after.hide) for (pkg in pkgs.keys) candidates.add(uid to pkg)
+            }
             for ((id, pkg) in candidates) {
                 val profile = byId[id] ?: continue
-                val mod = isModule(pkg, profile)
+                val mod = isModule(id, pkg, profile)
                 if (before.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER) != after.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER)) {
                     hideShow.getOrPut(id) { ArrayList() }.add(pkg)
                     transitioned.add(id to pkg)
@@ -58,7 +63,7 @@ internal object Coordinator {
             // 2) explicit refresh requests re-announce the current state of the named packages
             for (pkg in u.refresh) for ((id, profile) in byId) {
                 if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
-                if (after.shouldHideScope(pkg, id, isModule(pkg, profile), HideScope.LAUNCHER)) {
+                if (after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER)) {
                     hideShow.getOrPut(id) { ArrayList() }.add(pkg)
                     transitioned.add(id to pkg)
                 }
@@ -87,7 +92,7 @@ internal object Coordinator {
             for ((id, profile) in byId) {
                 if ((id to pkg) in transitioned || (id to pkg) in userIconWork || (id to pkg) in userRemovals) continue
                 if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
-                if (hideSupported && after.shouldHideScope(pkg, id, isModule(pkg, profile), HideScope.LAUNCHER)) continue
+                if (hideSupported && after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER)) continue
                 if (after.apps[pkg] == null && after.labelOf(pkg, id) == null && pkg !in u.refresh) continue
                 nameSignals.getOrPut(id) { ArrayList() }.add(pkg)
             }
@@ -96,18 +101,22 @@ internal object Coordinator {
             if (pkg in iconWork || pkg in removals || (id to pkg) in transitioned || (id to pkg) in userIconWork || (id to pkg) in userRemovals) continue
             val profile = byId[id] ?: continue
             if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
-            if (hideSupported && after.shouldHide(pkg, id, isModule(pkg, profile))) continue
+            if (hideSupported && after.shouldHide(pkg, id, isModule(id, pkg, profile))) continue
             val list = nameSignals.getOrPut(id) { ArrayList() }
             if (pkg !in list) list.add(pkg)
         }
         // Re-announce packages whose WIDGETS scope flipped without a LAUNCHER transition so launchers drop cached widgets.
+        // Defer packages with pending overlay work until after runOverlayJob finishes.
+        val deferredWidgetSignals = LinkedHashSet<Pair<Int, String>>()
         for ((id, pkg) in widgetRefresh) {
             if ((id to pkg) in transitioned) continue
             val profile = byId[id] ?: continue
             if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
-            if (after.shouldHideScope(pkg, id, isModule(pkg, profile), HideScope.LAUNCHER)) {
+            if (after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER)) {
                 hideShow.getOrPut(id) { ArrayList() }.add(pkg)
                 transitioned.add(id to pkg)
+            } else if (pkg in iconWork || pkg in removals || (id to pkg) in userIconWork || (id to pkg) in userRemovals) {
+                deferredWidgetSignals.add(id to pkg)
             } else {
                 val list = nameSignals.getOrPut(id) { ArrayList() }
                 if (pkg !in list) list.add(pkg)
@@ -120,7 +129,7 @@ internal object Coordinator {
         }
         if (iconWork.isNotEmpty() || removals.isNotEmpty() || userIconWork.isNotEmpty() || userRemovals.isNotEmpty()) {
             Work.execute {
-                runOverlayJob(impl, user, byId, requesterId, iconWork.toList(), removals, userIconWork.toList(), userRemovals, u.force, transitioned)
+                runOverlayJob(impl, user, byId, requesterId, iconWork.toList(), removals, userIconWork.toList(), userRemovals, u.force, transitioned, deferredWidgetSignals)
             }
         }
     }
@@ -188,6 +197,7 @@ internal object Coordinator {
         userRemovals: Set<Pair<Int, String>>,
         force: Boolean,
         transitioned: Set<Pair<Int, String>>,
+        deferredWidgetSignals: Set<Pair<Int, String>> = emptySet(),
     ) {
         val ctx = Runtime.contextOf(impl) ?: run {
             HealthLog.event("overlay job skipped: no system context")
@@ -228,7 +238,7 @@ internal object Coordinator {
             StateStore.recordOverlay(pkg, if (ok) out.rev else rule.overlayRev, out.status, uid)
             if (ok) announceUsers.add(uid to pkg)
         }
-        if (impl == null || (announce.isEmpty() && announceUsers.isEmpty())) return
+        if (impl == null || (announce.isEmpty() && announceUsers.isEmpty() && deferredWidgetSignals.isEmpty())) return
         val snap = StateStore.snapshot
         val perUser = LinkedHashMap<Int, MutableList<String>>()
         for (pkg in announce) for ((id, profile) in byId) {
@@ -238,6 +248,14 @@ internal object Coordinator {
             perUser.getOrPut(id) { ArrayList() }.add(pkg)
         }
         for ((id, pkg) in announceUsers) {
+            if ((id to pkg) in transitioned) continue
+            val profile = byId[id] ?: continue
+            if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
+            if (snap.shouldHideScope(pkg, id, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER)) continue
+            val list = perUser.getOrPut(id) { ArrayList() }
+            if (pkg !in list) list.add(pkg)
+        }
+        for ((id, pkg) in deferredWidgetSignals) {
             if ((id to pkg) in transitioned) continue
             val profile = byId[id] ?: continue
             if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
