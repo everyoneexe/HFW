@@ -539,14 +539,16 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     /** Presets switch manifest activity-aliases (works without overlay support); custom colours overlay the default adaptive icon. */
     fun setAppIconPreset(preset: AppIconPreset, noBg: Boolean = _appIconNoBg) {
         val target = preset.aliasClass(noBg) ?: return
-        switchLauncherAlias(target)
-        _appIconPreset = preset
-        prefs.appIconPreset = preset
-        _appIconNoBg = noBg
-        prefs.appIconNoBg = noBg
         viewModelScope.launch {
             iconMutex.withLock {
-                withContext(Dispatchers.IO) { resetOwnIconColors() }
+                withContext(Dispatchers.IO) {
+                    switchLauncherAlias(target)
+                    resetOwnIconColors()
+                }
+                _appIconPreset = preset
+                prefs.appIconPreset = preset
+                _appIconNoBg = noBg
+                prefs.appIconNoBg = noBg
             }
         }
     }
@@ -565,10 +567,11 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             iconMutex.withLock {
                 val ok = withContext(Dispatchers.IO) {
-                    pushIconColors(bg, outline, fill)
+                    pushIconColors(bg, outline, fill).also { applied ->
+                        if (applied) switchLauncherAlias(targetAlias)
+                    }
                 }
                 if (ok) {
-                    switchLauncherAlias(targetAlias)
                     customIconBg = bg; prefs.customIconBg = bg
                     customIconOutline = outline; prefs.customIconOutline = outline
                     customIconFill = fill; prefs.customIconFill = fill
