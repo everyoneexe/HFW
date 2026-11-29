@@ -36,6 +36,7 @@ internal object ModernHotReload102 {
         try {
             module.log(android.util.Log.INFO, dev.hfw.Identity.TAG, "[API 102] onHotReloaded triggered in process: ${param.processName} (isSystemServer=${param.isSystemServer})")
             if (!param.isSystemServer || !isSupported(module)) {
+                if (param.isSystemServer) LauncherHook.markReloadFailed()
                 param.oldHookHandles.forEach { it.unhook() }
                 return
             }

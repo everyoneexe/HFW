@@ -191,44 +191,45 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         val next = when {
             link != Syncer.Link.ONLINE || hookVersion == 0 -> {
                 mismatchSinceMs = 0L
-                mismatchTimeoutJob?.cancel()
                 UpdateState.UNKNOWN
             }
             hookVersion == BuildConfig.VERSION_CODE && reloadState != "failed" -> {
                 mismatchSinceMs = 0L
-                mismatchTimeoutJob?.cancel()
                 UpdateState.CURRENT
             }
             reloadState == "reloading" -> {
                 mismatchSinceMs = 0L
-                mismatchTimeoutJob?.cancel()
                 UpdateState.APPLYING
             }
             reloadState == "failed" -> {
                 mismatchSinceMs = 0L
-                mismatchTimeoutJob?.cancel()
                 UpdateState.FAILED
             }
             hookApi in 1..101 && reloadState != "ok" -> {
                 mismatchSinceMs = 0L
-                mismatchTimeoutJob?.cancel()
                 UpdateState.RESTART_NEEDED
             }
             else -> {
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (mismatchSinceMs == 0L) {
-                    mismatchSinceMs = now
-                    mismatchTimeoutJob?.cancel()
-                    mismatchTimeoutJob = viewModelScope.launch {
-                        delay(10_050L)
-                        updateUpdateState()
-                        if (updateState == UpdateState.APPLYING || reloadState == "ok") syncer.syncAsync()
-                    }
-                }
+                if (mismatchSinceMs == 0L) mismatchSinceMs = now
                 if (now - mismatchSinceMs < 10_000L) UpdateState.APPLYING else UpdateState.FAILED
             }
         }
         updateState = next
+        if (next == UpdateState.APPLYING) {
+            if (mismatchTimeoutJob?.isActive != true) {
+                mismatchTimeoutJob = viewModelScope.launch {
+                    while (updateState == UpdateState.APPLYING) {
+                        delay(1_500L)
+                        syncer.syncAsync()
+                        updateUpdateState()
+                    }
+                }
+            }
+        } else {
+            mismatchTimeoutJob?.cancel()
+            mismatchTimeoutJob = null
+        }
     }
 
     fun refresh() {

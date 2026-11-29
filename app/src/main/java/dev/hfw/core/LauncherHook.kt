@@ -934,27 +934,31 @@ object LauncherHook {
     }
 
     internal fun markReloadOk() {
-        System.setProperty(RELOAD_STATE_KEY, "ok")
-        System.setProperty(RELOAD_OK_AT_KEY, System.nanoTime().toString())
+        runCatching {
+            System.setProperty(RELOAD_STATE_KEY, "ok")
+            System.setProperty(RELOAD_OK_AT_KEY, System.nanoTime().toString())
+        }
     }
 
     internal fun markReloadFailed() {
-        System.setProperty(RELOAD_STATE_KEY, "failed")
-        System.getProperties().remove(RELOAD_OK_AT_KEY)
+        runCatching {
+            System.setProperty(RELOAD_STATE_KEY, "failed")
+            System.getProperties().remove(RELOAD_OK_AT_KEY)
+        }
     }
 
-    internal fun reloadState(): String {
+    internal fun reloadState(): String = runCatching {
         val state = System.getProperty(RELOAD_STATE_KEY) ?: "idle"
         if (state == "ok") {
             val okAt = System.getProperty(RELOAD_OK_AT_KEY)?.toLongOrNull() ?: 0L
             if (okAt == 0L || System.nanoTime() - okAt > RELOAD_OK_TTL_NANOS) {
                 System.getProperties().remove(RELOAD_STATE_KEY)
                 System.getProperties().remove(RELOAD_OK_AT_KEY)
-                return "idle"
+                return@runCatching "idle"
             }
         }
-        return state
-    }
+        state
+    }.getOrDefault("idle")
 
     private fun triggerAbortRecoveryAsync() {
         if (!abortRecoveryTriggered.compareAndSet(false, true)) return
