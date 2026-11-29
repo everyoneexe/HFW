@@ -103,11 +103,13 @@ internal object ModernHotReload102 {
                 fallbackHandles.values.forEach { runCatching { it.unhook() } }
                 module.log(android.util.Log.WARN, dev.hfw.Identity.TAG, "Retaining existing hooks to preserve privacy enforcement after recovery failure")
                 // Resume old generation's lifecycle state so retained callbacks do not reject self-IPC
+                LauncherHook.markReloadFailed()
                 System.getProperties().remove(LauncherHook.RETIRER_KEY)
                 (System.getProperties().remove(LauncherHook.RESUMER_KEY) as? Runnable)?.run()
             }
         } finally {
             if (reloadSucceeded) {
+                LauncherHook.markReloadOk()
                 module.resumeAfterHotReload()
             }
         }

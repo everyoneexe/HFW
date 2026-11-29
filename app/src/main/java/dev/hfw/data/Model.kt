@@ -70,5 +70,7 @@ fun AppFilter.supported(): Boolean = when (this) {
 /** State of the SELinux rule module as far as an unprivileged app can tell. */
 enum class ModuleState { UNKNOWN, VERIFIED, MISSING }
 
+enum class UpdateState { UNKNOWN, CURRENT, APPLYING, FAILED, RESTART_NEEDED }
+
 /** What the selection bar can do to all selected apps at once. */
 enum class BulkAction { RESET_ALL, RESET_NAME, RESET_ICON, HIDE, SHOW }

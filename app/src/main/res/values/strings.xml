@@ -106,7 +106,14 @@
     <string name="hero_rejected">Not authorized</string>
     <string name="hero_rejected_sub">The module refused this app. Check the app signature and reinstall</string>
     <string name="hero_restart">Restart needed</string>
-    <string name="hero_restart_sub">The running module is a different version. Reboot to load the new one</string>
+    <string name="hero_restart_sub">Hot reload failed. Reboot to apply the new version</string>
+    <string name="hero_restart_no_reload">Restart needed</string>
+    <string name="hero_restart_no_reload_sub">Hot reload is unavailable on this device. Reboot to load the new version</string>
+    <string name="update_status">Update status</string>
+    <string name="update_current">Up to date</string>
+    <string name="update_applying">Applying update…</string>
+    <string name="update_failed_reload">Hot reload failed. Reboot to apply changes</string>
+    <string name="update_restart_no_reload">Hot reload is unavailable on this device. Reboot to update</string>
     <string name="status_pending">Queued edits</string>
     <string name="status_unverified">Not tested yet · verified with the first icon</string>
     <string name="module_saved">Saved. Install it from your root manager, then reboot</string>

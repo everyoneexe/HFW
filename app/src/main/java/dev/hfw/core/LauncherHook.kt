@@ -37,6 +37,9 @@ object LauncherHook {
 
     internal const val RESUMER_KEY = "dev.hfw.lifecycle_resumer"
     internal const val RETIRER_KEY = "dev.hfw.lifecycle_retirer"
+    internal const val RELOAD_STATE_KEY = "dev.hfw.reload.state"
+    private const val RELOAD_OK_AT_KEY = "dev.hfw.reload.ok_at"
+    private const val RELOAD_OK_TTL_NANOS = 60_000_000_000L
 
     private val abortRecoveryTriggered = java.util.concurrent.atomic.AtomicBoolean(false)
     private val hideGuardErrorLogged = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -930,6 +933,29 @@ object LauncherHook {
         synchronized(Runtime.lifecycleLock) { Runtime.backend = hookBackend }
     }
 
+    internal fun markReloadOk() {
+        System.setProperty(RELOAD_STATE_KEY, "ok")
+        System.setProperty(RELOAD_OK_AT_KEY, System.nanoTime().toString())
+    }
+
+    internal fun markReloadFailed() {
+        System.setProperty(RELOAD_STATE_KEY, "failed")
+        System.getProperties().remove(RELOAD_OK_AT_KEY)
+    }
+
+    internal fun reloadState(): String {
+        val state = System.getProperty(RELOAD_STATE_KEY) ?: "idle"
+        if (state == "ok") {
+            val okAt = System.getProperty(RELOAD_OK_AT_KEY)?.toLongOrNull() ?: 0L
+            if (okAt == 0L || System.nanoTime() - okAt > RELOAD_OK_TTL_NANOS) {
+                System.getProperties().remove(RELOAD_STATE_KEY)
+                System.getProperties().remove(RELOAD_OK_AT_KEY)
+                return "idle"
+            }
+        }
+        return state
+    }
+
     private fun triggerAbortRecoveryAsync() {
         if (!abortRecoveryTriggered.compareAndSet(false, true)) return
         try {
@@ -940,6 +966,7 @@ object LauncherHook {
                             HealthLog.event("hot reload preparation timed out; restoring lifecycle")
                             System.getProperties().remove(RESUMER_KEY)
                             System.getProperties().remove(RETIRER_KEY)
+                            markReloadFailed()
                             resumeLocked()
                         }
                     }
@@ -958,6 +985,8 @@ object LauncherHook {
         synchronized(Runtime.lifecycleLock) {
             Runtime.acceptingReload = true
             Runtime.reloadStartNanos = System.nanoTime()
+            System.setProperty(RELOAD_STATE_KEY, "reloading")
+            System.getProperties().remove(RELOAD_OK_AT_KEY)
             System.getProperties()[RESUMER_KEY] = Runnable { synchronized(Runtime.lifecycleLock) { resumeLocked() } }
             System.getProperties()[RETIRER_KEY] = Runnable { synchronized(Runtime.lifecycleLock) { retireLocked() } }
             Callers.invalidate()
@@ -965,6 +994,7 @@ object LauncherHook {
             stopEngineLocked()
             if (!ModuleCache.prepareForHotReload()) {
                 ModuleCache.resumeAfterHotReload()
+                markReloadFailed()
                 resumeLocked()
                 return false
             }

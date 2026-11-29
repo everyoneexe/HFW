@@ -74,6 +74,7 @@ import dev.hfw.data.ActivityKind
 import dev.hfw.data.AppFilter
 import dev.hfw.data.AppItem
 import dev.hfw.data.Caps
+import dev.hfw.data.UpdateState
 import dev.hfw.ui.components.AppIcon
 import dev.hfw.ui.components.HookStatusBadge
 import dev.hfw.ui.components.LocalListBottomPadding
@@ -144,7 +145,8 @@ private fun StatusCard(vm: HfwViewModel, active: Boolean, onShowModule: () -> Un
         vm.link == Syncer.Link.UNKNOWN -> R.string.hero_checking
         vm.link == Syncer.Link.REJECTED -> R.string.hero_rejected
         vm.link != Syncer.Link.ONLINE -> R.string.hero_offline
-        vm.restartNeeded -> R.string.hero_restart
+        vm.updateState == UpdateState.FAILED -> R.string.hero_restart
+        vm.updateState == UpdateState.RESTART_NEEDED -> R.string.hero_restart_no_reload
         vm.hooksProblems > 0 -> R.string.hero_partial
         else -> R.string.hero_active
     }
@@ -152,7 +154,8 @@ private fun StatusCard(vm: HfwViewModel, active: Boolean, onShowModule: () -> Un
         vm.link == Syncer.Link.UNKNOWN -> R.string.hero_checking_sub
         vm.link == Syncer.Link.REJECTED -> R.string.hero_rejected_sub
         vm.link != Syncer.Link.ONLINE -> R.string.hero_offline_sub
-        vm.restartNeeded -> R.string.hero_restart_sub
+        vm.updateState == UpdateState.FAILED -> R.string.hero_restart_sub
+        vm.updateState == UpdateState.RESTART_NEEDED -> R.string.hero_restart_no_reload_sub
         vm.hooksProblems > 0 -> R.string.hero_partial_sub
         !Caps.icon && !Caps.hide -> R.string.hero_active_sub_name
         !Caps.icon -> R.string.hero_active_sub_hide

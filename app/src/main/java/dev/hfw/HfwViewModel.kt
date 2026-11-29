@@ -23,6 +23,7 @@ import dev.hfw.data.Caps
 import dev.hfw.data.IconSize
 import dev.hfw.data.ModuleState
 import dev.hfw.data.ThemeMode
+import dev.hfw.data.UpdateState
 import dev.hfw.data.supported
 import dev.hfw.state.AppRule
 import dev.hfw.state.Op
@@ -30,6 +31,7 @@ import dev.hfw.state.Overlay
 import dev.hfw.state.Pkg
 import dev.hfw.state.StateData
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -66,15 +68,20 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     // ---- live status ---------------------------------------------------------------
     var link by mutableStateOf(Syncer.Link.UNKNOWN); private set
     var hookVersion by mutableStateOf(0); private set
+    var hookApi by mutableStateOf(0); private set
+    var reloadState by mutableStateOf(""); private set
     var hooksOk by mutableStateOf(0); private set
     var hooksProblems by mutableStateOf(0); private set
     var overlayBlocked by mutableStateOf(false); private set
     private var overlayLast = 0
     var pending by mutableStateOf(0); private set
     var moduleState by mutableStateOf(ModuleState.UNKNOWN); private set
+    var updateState by mutableStateOf(UpdateState.UNKNOWN); private set
+    private var mismatchSinceMs = 0L
+    private var mismatchTimeoutJob: Job? = null
 
-    /** The module the hook runs is older/newer than this app: a reboot (or LSPosed reload) is needed. */
-    val restartNeeded: Boolean get() = link == Syncer.Link.ONLINE && hookVersion != 0 && hookVersion != BuildConfig.VERSION_CODE
+    /** The module needs a reboot (either hot reload failed on API 102 or the device runs API 101 without hot reload). */
+    val restartNeeded: Boolean get() = updateState == UpdateState.FAILED || updateState == UpdateState.RESTART_NEEDED
 
     // ---- settings (persisted) -------------------------------------------------------
     private var _theme by mutableStateOf(prefs.themeMode)
@@ -147,14 +154,17 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.changes.collect { changes = it; rebuild(); pending = store.pendingCount }
         }
-        viewModelScope.launch { syncer.link.collect { link = it } }
+        viewModelScope.launch { syncer.link.collect { link = it; updateUpdateState() } }
         viewModelScope.launch {
             syncer.ping.collect { p ->
                 hookVersion = p?.hook ?: 0
                 hooksOk = p?.health?.optInt("ok") ?: 0
                 hooksProblems = p?.health?.optInt("failed") ?: 0 // "missing" optional hooks simply do not exist on this Android version
+                updateUpdateState()
             }
         }
+        viewModelScope.launch { syncer.hookApi.collect { hookApi = it; updateUpdateState() } }
+        viewModelScope.launch { syncer.reload.collect { reloadState = it; updateUpdateState() } }
         viewModelScope.launch { syncer.hookApps.collect { rebuild(); updateModuleState() } }
         viewModelScope.launch { syncer.hookUserApps.collect { rebuild(); updateModuleState() } }
         viewModelScope.launch { syncer.overlayBlocked.collect { overlayBlocked = it; updateModuleState() } }
@@ -175,6 +185,50 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         if (computed == ModuleState.VERIFIED) prefs.moduleVerified = true
         else if (computed == ModuleState.MISSING) prefs.moduleVerified = false
         moduleState = if (computed == ModuleState.UNKNOWN && prefs.moduleVerified) ModuleState.VERIFIED else computed
+    }
+
+    private fun updateUpdateState() {
+        val next = when {
+            link != Syncer.Link.ONLINE || hookVersion == 0 -> {
+                mismatchSinceMs = 0L
+                mismatchTimeoutJob?.cancel()
+                UpdateState.UNKNOWN
+            }
+            hookVersion == BuildConfig.VERSION_CODE && reloadState != "failed" -> {
+                mismatchSinceMs = 0L
+                mismatchTimeoutJob?.cancel()
+                UpdateState.CURRENT
+            }
+            reloadState == "reloading" -> {
+                mismatchSinceMs = 0L
+                mismatchTimeoutJob?.cancel()
+                UpdateState.APPLYING
+            }
+            reloadState == "failed" -> {
+                mismatchSinceMs = 0L
+                mismatchTimeoutJob?.cancel()
+                UpdateState.FAILED
+            }
+            hookApi in 1..101 && reloadState != "ok" -> {
+                mismatchSinceMs = 0L
+                mismatchTimeoutJob?.cancel()
+                UpdateState.RESTART_NEEDED
+            }
+            else -> {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (mismatchSinceMs == 0L) {
+                    mismatchSinceMs = now
+                    mismatchTimeoutJob?.cancel()
+                    mismatchTimeoutJob = viewModelScope.launch {
+                        delay(10_050L)
+                        updateUpdateState()
+                        if (updateState == UpdateState.APPLYING || reloadState == "ok") syncer.syncAsync()
+                    }
+                }
+                if (now - mismatchSinceMs < 10_000L) UpdateState.APPLYING else UpdateState.FAILED
+            }
+        }
+        updateState = next
     }
 
     fun refresh() {

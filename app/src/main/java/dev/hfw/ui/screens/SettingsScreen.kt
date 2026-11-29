@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.layout.fillMaxSize
@@ -91,6 +92,7 @@ import dev.hfw.data.Caps
 import dev.hfw.data.ModuleState
 import dev.hfw.data.IconSize
 import dev.hfw.data.ThemeMode
+import dev.hfw.data.UpdateState
 import dev.hfw.ui.components.SectionTitle
 import kotlin.math.roundToInt
 
@@ -255,7 +257,9 @@ fun SettingsScreen(
 
             // ---- scope ----
             item(key = "scope") {
-                Group(R.string.group_scope, if (Caps.icon) 3 else 2) {
+                val showUpdate = vm.updateState != UpdateState.UNKNOWN
+                Group(R.string.group_scope, (if (Caps.icon) 3 else 2) + (if (showUpdate) 1 else 0)) {
+                    if (showUpdate) UpdateStatusRow(vm.updateState)
                     InfoRow(Icons.Rounded.Tune, "system", stringResource(R.string.scope_system_sub), true)
                     InfoRow(Icons.Rounded.Tune, "android", stringResource(R.string.scope_android_sub), true)
                     if (Caps.icon) InfoRow(
@@ -318,31 +322,18 @@ fun SettingsScreen(
 
             // ---- about ----
             item(key = "about") {
-                // Plain centred footer: versions side by side, the source link below.
+                // Plain centred footer: app version and source link.
                 val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-                val hookOk = !vm.restartNeeded && (vm.hookVersion == 0 || vm.hookVersion == BuildConfig.VERSION_CODE)
-                val hookText = when (vm.hookVersion) {
-                    0 -> "—"
-                    BuildConfig.VERSION_CODE -> "${BuildConfig.VERSION_NAME} (${vm.hookVersion})"
-                    else -> "${vm.hookVersion} ≠ ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
-                }
                 val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                 Column(
                     Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(20.dp)) {
-                        Text(
-                            "${stringResource(R.string.about_app)} ${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = muted,
-                        )
-                        Text(
-                            "${stringResource(R.string.about_module)} $hookText",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (hookOk) muted else MaterialTheme.colorScheme.error,
-                        )
-                    }
+                    Text(
+                        "${stringResource(R.string.about_app)} ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = muted,
+                    )
                     Text(
                         stringResource(R.string.about_source),
                         style = MaterialTheme.typography.bodyMedium,
@@ -441,6 +432,51 @@ private fun SwitchRow(
                 null
             },
             trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
+        )
+    }
+}
+
+@Composable
+private fun UpdateStatusRow(state: UpdateState) {
+    val sub = stringResource(
+        when (state) {
+            UpdateState.CURRENT -> R.string.update_current
+            UpdateState.APPLYING -> R.string.update_applying
+            UpdateState.FAILED -> R.string.update_failed_reload
+            UpdateState.RESTART_NEEDED -> R.string.update_restart_no_reload
+            UpdateState.UNKNOWN -> R.string.update_current
+        },
+    )
+    RowCard {
+        SettingItem(
+            leadingContent = {
+                RowIcon(
+                    when (state) {
+                        UpdateState.FAILED -> Icons.Rounded.Warning
+                        UpdateState.RESTART_NEEDED -> Icons.Rounded.Info
+                        else -> Icons.Rounded.Refresh
+                    },
+                )
+            },
+            headlineContent = { Text(stringResource(R.string.update_status), fontWeight = FontWeight.Medium) },
+            supportingContent = {
+                Text(
+                    sub,
+                    color = if (state == UpdateState.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            trailingContent = {
+                when (state) {
+                    UpdateState.APPLYING -> androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    UpdateState.CURRENT -> Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    UpdateState.FAILED -> Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                    UpdateState.RESTART_NEEDED -> Icon(Icons.Rounded.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    UpdateState.UNKNOWN -> Unit
+                }
+            },
         )
     }
 }

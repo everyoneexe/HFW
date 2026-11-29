@@ -93,6 +93,7 @@ internal object Ipc {
     private fun status(): String = JSONObject(ping()).apply {
         put("sdk", Build.VERSION.SDK_INT)
         put("api", Runtime.apiVersion)
+        put("reload", LauncherHook.reloadState())
         put("state", StateStore.loadedFrom)
         put("overlaySupported", Coordinator.overlaysSupported)
         put("overlayBlocked", Coordinator.overlaysBlocked)

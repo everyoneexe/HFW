@@ -42,6 +42,12 @@ class Syncer(private val store: RuleStore, private val client: HookClient) {
     private val _overlayLast = MutableStateFlow(0)
     /** 0 = no overlay attempt yet, 1 = the last attempt worked (module present), 2 = blocked by SELinux. */
     val overlayLast: StateFlow<Int> get() = _overlayLast
+    private val _reload = MutableStateFlow("")
+    /** Hook hot-reload state ("idle", "reloading", "ok", "failed", or "" if omitted by an older hook). */
+    val reload: StateFlow<String> get() = _reload
+    private val _hookApi = MutableStateFlow(0)
+    /** LibXposed API version reported by the running hook (101 or 102+). */
+    val hookApi: StateFlow<Int> get() = _hookApi
 
     /** True once an edit was refused by the hook and rolled back (the UI tells the user once). */
     private val _reverted = MutableStateFlow(0)
@@ -99,6 +105,8 @@ class Syncer(private val store: RuleStore, private val client: HookClient) {
         client.status()?.let {
             _overlayBlocked.value = it.optBoolean("overlayBlocked", false)
             _overlayLast.value = it.optInt("overlayLast", 0)
+            _reload.value = it.optString("reload", "")
+            _hookApi.value = it.optInt("api", 0)
         }
     }
 
