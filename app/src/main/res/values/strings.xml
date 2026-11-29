@@ -96,6 +96,8 @@
     <string name="profile_work">Work profile</string>
     <string name="profile_clone">Clone</string>
     <string name="profile_private">Private space</string>
+    <string name="scope_system_name">System framework (system)</string>
+    <string name="scope_android_name">Android system (android)</string>
     <string name="scope_system_sub">Scope is active</string>
     <string name="scope_android_sub">Scope is active</string>
     <string name="about_app">App</string>
@@ -225,6 +227,7 @@
     <string name="icon_custom_outline">Outline</string>
     <string name="icon_custom_text">Text</string>
     <string name="icon_transparent_bg">Transparent background</string>
+    <string name="icon_bg_transparent_note">The background is transparent. Turn that off in the icon list to pick a color.</string>
     <string name="set_palette_note">Picking a palette turns the system colors off automatically.</string>
     <string name="set_reduce_motion">Reduce animations</string>
     <string name="set_reduce_motion_sub">Calmer transitions</string>
@@ -243,8 +246,6 @@
     <string name="hero_checking_sub">Talking to the module</string>
     <string name="home_recent_empty">No recent changes yet</string>
     <string name="set_palette_custom">Custom color</string>
-    <string name="custom_hue">Hue</string>
-    <string name="custom_sat">Saturation</string>
     <string name="custom_hex">Hex code</string>
     <string name="custom_apply">Apply</string>
     <string name="module_open">Open with root manager</string>

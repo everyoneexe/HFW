@@ -399,7 +399,7 @@ private fun RecentCard(vm: HfwViewModel, onOpenApp: (String) -> Unit, modifier: 
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (app != null) {
-                            AppIcon(app, 36.dp)
+                            AppIcon(app, 36.dp, track = dev.hfw.ui.components.IconTrack.ROW)
                             Spacer(Modifier.width(12.dp))
                         }
                         Text(text, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -93,6 +93,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.animation.core.snap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -193,6 +194,7 @@ fun HfwApp(vm: HfwViewModel) {
             delay(300)
             backAnim.snapTo(0f)
             flight.snapTo(0f)
+            shownKey = null // the list may reorder now (it was held still while the detail page was up)
         }
     }
     val context = LocalContext.current
@@ -226,7 +228,12 @@ fun HfwApp(vm: HfwViewModel) {
     }
 
     CompositionLocalProvider(LocalIconFlight provides iconFlight) {
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .onSizeChanged { iconFlight.viewport = androidx.compose.ui.geometry.Size(it.width.toFloat(), it.height.toFloat()) },
+    ) {
         // The tabs stay composed under the detail page, so the predictive back gesture shows them exactly as they were.
         MainShell(
             vm = vm,
@@ -238,6 +245,7 @@ fun HfwApp(vm: HfwViewModel) {
             onOpenApp = { detailKey = it },
             onShowModule = { showModuleSheet = true },
             interactive = detailKey == null,
+            holdOrder = detailKey != null || shownKey != null,
         )
         AnimatedVisibility(
             visible = detailKey != null,
@@ -332,6 +340,7 @@ private fun MainShell(
     onOpenApp: (String) -> Unit,
     onShowModule: () -> Unit,
     interactive: Boolean = true,
+    holdOrder: Boolean = false,
 ) {
     val density = LocalDensity.current
     val reduce = vm.reduceMotion
@@ -424,10 +433,12 @@ private fun MainShell(
     val collapse = remember { Animatable(0f) }
     val collapseHigh = with(density) { 24.dp.toPx() }
     val collapseLow = with(density) { 6.dp.toPx() }
-    LaunchedEffect(tab, reduce) {
+    // Follows the page that is (mostly) on screen, so a tab tap and the back gesture switch the header at the same moment.
+    val shownPage = pagerState.currentPage
+    LaunchedEffect(shownPage, reduce) {
         var last = 0f
         snapshotFlow {
-            val ls = listStates[tab.ordinal]
+            val ls = listStates[shownPage]
             // Selection mode: the header stays narrow whatever the scroll position.
             if (vm.selecting || ls.firstVisibleItemIndex > 0) Float.MAX_VALUE else ls.firstVisibleItemScrollOffset.toFloat()
         }
@@ -459,7 +470,13 @@ private fun MainShell(
     }
     // The Apps header carries the search field and filters; they stay put, only the title block narrows.
     var toolbarPx by remember { mutableIntStateOf(0) }
-    val onApps = tab == MainTab.APPS
+    val pagePosition = remember(pagerState) { { pagerState.currentPage + pagerState.currentPageOffsetFraction } }
+    val appsProximity = remember(pagerState) {
+        { (1f - kotlin.math.abs(pagerState.currentPage + pagerState.currentPageOffsetFraction - MainTab.APPS.ordinal)).coerceIn(0f, 1f) }
+    }
+    val tabTitles = MainTab.entries.map { stringResource(it.titleRes) }
+    val flightHub = dev.hfw.ui.components.LocalIconFlight.current
+    SideEffect { flightHub.currentGroup = { pagerState.currentPage } }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val openApp: (String) -> Unit = {
@@ -475,7 +492,7 @@ private fun MainShell(
     }
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listBottom = 96.dp + navInset
-    val title = if (vm.selecting) stringResource(R.string.sel_count_fmt, vm.selection.size) else stringResource(tab.titleRes)
+    val selectionTitle = if (vm.selecting) stringResource(R.string.sel_count_fmt, vm.selection.size) else null
 
     CompositionLocalProvider(
         LocalReduceMotion provides reduce,
@@ -491,6 +508,7 @@ private fun MainShell(
                 beyondViewportPageCount = preloadPages,
                 key = { it },
             ) { page ->
+                CompositionLocalProvider(dev.hfw.ui.components.LocalIconGroup provides page) {
                 when (MainTab.entries[page]) {
                     MainTab.HOME -> HomeScreen(
                         vm, homeState, onShowModule,
@@ -506,26 +524,26 @@ private fun MainShell(
                     )
                     MainTab.APPS -> CompositionLocalProvider(
                         LocalListTopPadding provides headerInset + with(density) { toolbarPx.toDp() },
-                    ) { AppsScreen(vm, appsState, openApp, Modifier.fillMaxSize()) }
+                    ) { AppsScreen(vm, appsState, openApp, Modifier.fillMaxSize(), holdOrder = holdOrder) }
                     MainTab.SETTINGS -> SettingsScreen(vm, settingsState, onShowModule, Modifier.fillMaxSize())
+                }
                 }
             }
 
             AppHeader(
                 appName = stringResource(R.string.app_name),
-                title = title,
+                titles = tabTitles,
+                position = pagePosition,
+                titleOverride = selectionTitle,
+                bottomFraction = appsProximity,
                 collapse = collapseFn,
                 reduceMotion = reduce,
                 modifier = Modifier.align(Alignment.TopCenter),
                 onExpandedHeight = { headerPx = it },
-                bottomContent = if (onApps) {
-                    {
-                        Box(Modifier.onSizeChanged { toolbarPx = it.height }) {
-                            AppsToolbar(vm, onSystemWarning = { showSystemWarning = true })
-                        }
+                bottomContent = {
+                    Box(Modifier.onSizeChanged { toolbarPx = it.height }) {
+                        AppsToolbar(vm, onSystemWarning = { showSystemWarning = true })
                     }
-                } else {
-                    null
                 },
                 actions = {
                 if (vm.selecting) {

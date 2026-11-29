@@ -21,6 +21,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -42,7 +46,10 @@ import kotlin.math.roundToInt
 @Composable
 fun AppHeader(
     appName: String,
-    title: String,
+    titles: List<String>,
+    position: () -> Float,
+    titleOverride: String?,
+    bottomFraction: () -> Float,
     collapse: () -> Float,
     reduceMotion: Boolean,
     modifier: Modifier = Modifier,
@@ -94,7 +101,7 @@ fun AppHeader(
                     },
             ) {
                 Text(appName, style = bigTitle, color = cs.primary)
-                TabTitle(title, MaterialTheme.typography.titleMedium, cs.onSurfaceVariant, reduceMotion)
+                PagerTitle(titles, position, titleOverride, MaterialTheme.typography.titleMedium, cs.onSurfaceVariant, reduceMotion)
             }
             // Narrow view: the tab name rises from below and takes the place of the app name, centred in the narrow band.
             Box(
@@ -109,7 +116,7 @@ fun AppHeader(
                     },
             ) {
                 Box(Modifier.height(56.dp), contentAlignment = Alignment.CenterStart) {
-                    TabTitle(title, compactTitle, cs.primary, reduceMotion)
+                    PagerTitle(titles, position, titleOverride, compactTitle, cs.primary, reduceMotion)
                 }
             }
             Row(
@@ -122,7 +129,56 @@ fun AppHeader(
             )
         }
     }
-    bottomContent?.invoke()
+    if (bottomContent != null) {
+        // The toolbar (search + filters) shrinks and fades with the pager's distance from the tab that owns it.
+        Box(
+            Modifier
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    val f = bottomFraction().coerceIn(0f, 1f)
+                    layout(placeable.width, (placeable.height * f).roundToInt()) { placeable.place(0, 0) }
+                }
+                .graphicsLayer { alpha = bottomFraction().coerceIn(0f, 1f) },
+        ) { bottomContent() }
+    }
+    }
+}
+
+/** Tab titles laid over each other and crossfaded by the pager position, so tab taps and the back gesture look the same. */
+@Composable
+private fun PagerTitle(
+    titles: List<String>,
+    position: () -> Float,
+    override: String?,
+    style: TextStyle,
+    color: Color,
+    reduceMotion: Boolean,
+) {
+    if (override != null) {
+        TabTitle(override, style, color, reduceMotion)
+        return
+    }
+    val nearest by remember { derivedStateOf { position().roundToInt() } }
+    Box {
+        titles.forEachIndexed { i, t ->
+            Text(
+                t,
+                style = style,
+                color = color,
+                maxLines = 1,
+                modifier = Modifier
+                    .then(if (nearest == i) Modifier else Modifier.clearAndSetSemantics { })
+                    .graphicsLayer {
+                        val d = i - position()
+                        if (reduceMotion) {
+                            alpha = if (kotlin.math.abs(d) < 0.5f) 1f else 0f
+                        } else {
+                            alpha = (1f - kotlin.math.abs(d) * 1.4f).coerceIn(0f, 1f)
+                            translationY = d * 16.dp.toPx()
+                        }
+                    },
+            )
+        }
     }
 }
 

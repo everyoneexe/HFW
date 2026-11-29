@@ -85,8 +85,19 @@ fun AppsScreen(
     listState: LazyListState,
     onOpenApp: (String) -> Unit,
     modifier: Modifier = Modifier,
+    holdOrder: Boolean = false,
 ) {
-    val shown by remember { derivedStateOf { vm.filteredApps() } }
+    val live by remember { derivedStateOf { vm.filteredApps() } }
+    // While the detail page is open the order stays as it was, so the list does not jump when a change is undone there;
+    // when it is released the rows animate to their new places.
+    val held = remember { arrayOfNulls<List<AppItem>>(1) }
+    if (!holdOrder || held[0] == null) held[0] = live
+    val shown = if (holdOrder) {
+        val byKey = live.associateBy { it.key }
+        held[0]!!.map { byKey[it.key] ?: it }
+    } else {
+        live
+    }
     // The shell's header offers "select all" for whatever is currently listed.
     LaunchedEffect(shown) { vm.selectableKeys = shown.map { it.key } }
 
