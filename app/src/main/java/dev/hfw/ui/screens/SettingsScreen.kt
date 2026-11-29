@@ -144,7 +144,7 @@ fun SettingsScreen(
         ) {
             // ---- appearance ----
             item(key = "appearance") {
-                Group(R.string.group_appearance, (if (android.os.Build.VERSION.SDK_INT >= 31) 9 else 8) - if (Caps.icon) 0 else 1) {
+                Group(R.string.group_appearance, if (android.os.Build.VERSION.SDK_INT >= 31) 9 else 8) {
                     ChoiceRow(
                         title = stringResource(R.string.set_theme),
                         options = listOf(
@@ -179,7 +179,7 @@ fun SettingsScreen(
                         onChange = { vm.uiScale = (it * 20).roundToInt() / 20f },
                     )
                     PaletteRow(vm)
-                    if (Caps.icon) AppIconRow(vm)
+                    AppIconRow(vm)
                     SwitchRow(
                         icon = Icons.Rounded.Layers,
                         title = stringResource(R.string.set_reduce_motion),
@@ -814,10 +814,11 @@ private fun AppIconRow(vm: HfwViewModel) {
     var showPicker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var showCustom by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val cur = vm.appIconPreset
+    val noBg = vm.appIconNoBg
     val (pBg, pOut, pFill) = if (cur == AppIconPreset.CUSTOM) {
         Triple(vm.customIconBg, vm.customIconOutline, vm.customIconFill)
     } else {
-        Triple(cur.bg, cur.outline, cur.fill)
+        Triple(if (noBg) 0x00000000 else cur.bg, cur.outline, cur.fill)
     }
     RowCard(onClick = { showPicker = true }) {
         SettingItem(
@@ -841,7 +842,7 @@ private fun AppIconRow(vm: HfwViewModel) {
                         val (bg, out, fill) = if (isCustom) {
                             Triple(vm.customIconBg, vm.customIconOutline, vm.customIconFill)
                         } else {
-                            Triple(preset.bg, preset.outline, preset.fill)
+                            Triple(if (noBg) 0x00000000 else preset.bg, preset.outline, preset.fill)
                         }
                         androidx.compose.foundation.layout.Row(
                             Modifier
@@ -863,6 +864,19 @@ private fun AppIconRow(vm: HfwViewModel) {
                             HfwIconPreview(bg, out, fill, 32)
                             Text(preset.label(), modifier = Modifier.padding(start = 12.dp))
                         }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    androidx.compose.foundation.layout.Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { vm.setAppIconNoBg(!noBg) }
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                    ) {
+                        Text(stringResource(R.string.icon_transparent_bg), modifier = Modifier.weight(1f).padding(end = 12.dp))
+                        Switch(checked = noBg, onCheckedChange = { vm.setAppIconNoBg(it) })
                     }
                 }
             },

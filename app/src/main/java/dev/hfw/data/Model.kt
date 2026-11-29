@@ -77,12 +77,15 @@ enum class AppIconPreset(
     val bg: Int,
     val outline: Int,
     val fill: Int,
+    private val aliasBase: String?,
 ) {
-    DEFAULT(0x00000000, 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt()),
-    DARK(0xFF1E222D.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt()),
-    PINK(0xFFF8A3C7.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt()),
-    BLUE(0xFFD4E4FA.toInt(), 0xFF1B3B6F.toInt(), 0xFF9EC5FE.toInt()),
-    GREEN(0xFFD8EAD6.toInt(), 0xFF1E4D2B.toInt(), 0xFF93C49D.toInt()),
-    AMBER(0xFFFBE4CE.toInt(), 0xFF6E350C.toInt(), 0xFFF6B885.toInt()),
-    CUSTOM(0xFF1E222D.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt()),
+    DEFAULT(0xFFF5F1EC.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt(), "dev.hfw.LauncherDefault"),
+    DARK(0xFF1E222D.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt(), "dev.hfw.LauncherDark"),
+    PINK(0xFFF8A3C7.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt(), "dev.hfw.LauncherPink"),
+    BLUE(0xFFD4E4FA.toInt(), 0xFF1B3B6F.toInt(), 0xFF9EC5FE.toInt(), "dev.hfw.LauncherBlue"),
+    GREEN(0xFFD8EAD6.toInt(), 0xFF1E4D2B.toInt(), 0xFF93C49D.toInt(), "dev.hfw.LauncherGreen"),
+    AMBER(0xFFFBE4CE.toInt(), 0xFF6E350C.toInt(), 0xFFF6B885.toInt(), "dev.hfw.LauncherAmber"),
+    CUSTOM(0xFF1E222D.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt(), null);
+
+    fun aliasClass(noBg: Boolean): String? = aliasBase?.let { if (noBg) "${it}NoBg" else it }
 }

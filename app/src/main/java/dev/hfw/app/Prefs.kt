@@ -39,6 +39,9 @@ class Prefs(ctx: Context) {
     var appIconPreset: AppIconPreset
         get() = enumOf("appIconPreset", AppIconPreset.DEFAULT)
         set(v) = sp.edit().putInt("appIconPreset", v.ordinal).apply()
+    var appIconNoBg: Boolean
+        get() = sp.getBoolean("appIconNoBg", false)
+        set(v) = sp.edit().putBoolean("appIconNoBg", v).apply()
     var customIconBg: Int
         get() = sp.getInt("customIconBg", AppIconPreset.DARK.bg)
         set(v) = sp.edit().putInt("customIconBg", v).apply()

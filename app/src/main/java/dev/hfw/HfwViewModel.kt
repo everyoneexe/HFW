@@ -92,6 +92,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var customColor: Int get() = _customColor; set(v) { _customColor = v; prefs.customColor = v }
     private var _appIconPreset by mutableStateOf(prefs.appIconPreset)
     val appIconPreset: AppIconPreset get() = _appIconPreset
+    private var _appIconNoBg by mutableStateOf(prefs.appIconNoBg)
+    val appIconNoBg: Boolean get() = _appIconNoBg
     var customIconBg by mutableStateOf(prefs.customIconBg)
     var customIconOutline by mutableStateOf(prefs.customIconOutline)
     var customIconFill by mutableStateOf(prefs.customIconFill)
@@ -534,31 +536,39 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Presets and custom colours are the same mechanism: three colour resources of the adaptive icon, overlaid by the hook. */
-    fun setAppIconPreset(preset: AppIconPreset) {
-        if (preset == AppIconPreset.CUSTOM) return
+    /** Presets switch manifest activity-aliases (works without overlay support); custom colours overlay the default adaptive icon. */
+    fun setAppIconPreset(preset: AppIconPreset, noBg: Boolean = _appIconNoBg) {
+        val target = preset.aliasClass(noBg) ?: return
+        switchLauncherAlias(target)
+        _appIconPreset = preset
+        prefs.appIconPreset = preset
+        _appIconNoBg = noBg
+        prefs.appIconNoBg = noBg
         viewModelScope.launch {
             iconMutex.withLock {
-                val ok = withContext(Dispatchers.IO) {
-                    if (preset == AppIconPreset.DEFAULT) resetOwnIconColors() else pushIconColors(preset.bg, preset.outline, preset.fill)
-                }
-                if (ok) {
-                    _appIconPreset = preset
-                    prefs.appIconPreset = preset
-                    if (preset != AppIconPreset.DEFAULT) watchOverlay()
-                }
+                withContext(Dispatchers.IO) { resetOwnIconColors() }
             }
+        }
+    }
+
+    fun setAppIconNoBg(noBg: Boolean) {
+        _appIconNoBg = noBg
+        prefs.appIconNoBg = noBg
+        if (_appIconPreset != AppIconPreset.CUSTOM) {
+            setAppIconPreset(_appIconPreset, noBg)
         }
     }
 
     fun applyCustomAppIcon(bg: Int, outline: Int, fill: Int) {
         if (!Caps.icon) return
+        val defaultAlias = AppIconPreset.DEFAULT.aliasClass(false) ?: return
         viewModelScope.launch {
             iconMutex.withLock {
                 val ok = withContext(Dispatchers.IO) {
                     pushIconColors(bg, outline, fill)
                 }
                 if (ok) {
+                    switchLauncherAlias(defaultAlias)
                     customIconBg = bg; prefs.customIconBg = bg
                     customIconOutline = outline; prefs.customIconOutline = outline
                     customIconFill = fill; prefs.customIconFill = fill
@@ -566,6 +576,30 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     prefs.appIconPreset = AppIconPreset.CUSTOM
                     watchOverlay()
                 }
+            }
+        }
+    }
+
+    private fun switchLauncherAlias(targetClass: String) {
+        val ctx = getApplication<Application>()
+        val pm = ctx.packageManager
+        val pkg = ctx.packageName
+        val flags = android.content.pm.PackageManager.DONT_KILL_APP
+        // Enable the new alias before disabling the others so the package always has an active launcher entry.
+        pm.setComponentEnabledSetting(
+            android.content.ComponentName(pkg, targetClass),
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            flags,
+        )
+        for (preset in AppIconPreset.entries) {
+            for (noBg in booleanArrayOf(false, true)) {
+                val cls = preset.aliasClass(noBg) ?: continue
+                if (cls == targetClass) continue
+                pm.setComponentEnabledSetting(
+                    android.content.ComponentName(pkg, cls),
+                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    flags,
+                )
             }
         }
     }
