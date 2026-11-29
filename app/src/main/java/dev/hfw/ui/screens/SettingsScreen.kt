@@ -784,12 +784,15 @@ private fun HfwIconPreview(bg: Int, outline: Int, fill: Int, sizeDp: Int) {
     val bmp = remember(bg, outline, fill, sizeDp) {
         dev.hfw.app.HfwIconRenderer.renderBitmap(144, bg, outline, fill).asImageBitmap()
     }
+    val transparent = (bg ushr 24) == 0
+    val mod = Modifier
+        .size(sizeDp.dp)
+        .clip(RoundedCornerShape((sizeDp * 0.28f).dp))
+        .let { if (transparent) it.background(MaterialTheme.colorScheme.surfaceVariant) else it }
     androidx.compose.foundation.Image(
         bitmap = bmp,
         contentDescription = null,
-        modifier = Modifier
-            .size(sizeDp.dp)
-            .clip(RoundedCornerShape((sizeDp * 0.28f).dp)),
+        modifier = mod,
     )
 }
 
@@ -863,10 +866,14 @@ private fun AppIconRow(vm: HfwViewModel) {
 @Composable
 private fun CustomAppIconDialog(vm: HfwViewModel, onDismiss: () -> Unit) {
     var slot by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) } // 0=bg, 1=outline, 2=text
-    var bg by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(vm.customIconBg) }
+    var transparentBg by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf((vm.customIconBg ushr 24) == 0) }
+    var bg by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(if ((vm.customIconBg ushr 24) == 0) AppIconPreset.DARK.bg else vm.customIconBg)
+    }
     var outline by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(vm.customIconOutline) }
     var fill by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(vm.customIconFill) }
 
+    val effectiveBg = if (transparentBg) 0x00000000 else bg
     fun activeColor() = when (slot) { 0 -> bg; 1 -> outline; else -> fill }
     fun setActiveColor(c: Int) {
         when (slot) {
@@ -895,7 +902,7 @@ private fun CustomAppIconDialog(vm: HfwViewModel, onDismiss: () -> Unit) {
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
             ) {
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    HfwIconPreview(bg, outline, fill, 72)
+                    HfwIconPreview(effectiveBg, outline, fill, 72)
                 }
                 androidx.compose.foundation.layout.Row(
                     Modifier.fillMaxWidth(),
@@ -915,6 +922,21 @@ private fun CustomAppIconDialog(vm: HfwViewModel, onDismiss: () -> Unit) {
                         )
                     }
                 }
+                if (slot == 0) {
+                    androidx.compose.foundation.layout.Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { transparentBg = !transparentBg }
+                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                    ) {
+                        Text(stringResource(R.string.icon_transparent_bg), style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = transparentBg, onCheckedChange = { transparentBg = it })
+                    }
+                }
+                if (slot != 0 || !transparentBg) {
                 Text(stringResource(R.string.custom_hue), style = MaterialTheme.typography.labelLarge)
                 androidx.compose.material3.Slider(
                     value = hue,
@@ -963,13 +985,14 @@ private fun CustomAppIconDialog(vm: HfwViewModel, onDismiss: () -> Unit) {
                     isError = !valid,
                     singleLine = true,
                 )
+                }
             }
         },
         confirmButton = {
             androidx.compose.material3.TextButton(
-                enabled = valid,
+                enabled = (slot == 0 && transparentBg) || valid,
                 onClick = {
-                    vm.applyCustomAppIcon(bg, outline, fill)
+                    vm.applyCustomAppIcon(effectiveBg, outline, fill)
                     onDismiss()
                 },
             ) {

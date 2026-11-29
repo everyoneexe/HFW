@@ -224,6 +224,7 @@
     <string name="icon_custom_bg">Background</string>
     <string name="icon_custom_outline">Outline</string>
     <string name="icon_custom_text">Text</string>
+    <string name="icon_transparent_bg">Transparent background</string>
     <string name="set_palette_note">Picking a palette turns the system colors off automatically.</string>
     <string name="set_reduce_motion">Reduce animations</string>
     <string name="set_reduce_motion_sub">Calmer transitions</string>
