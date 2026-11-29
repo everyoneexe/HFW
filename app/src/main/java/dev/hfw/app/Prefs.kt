@@ -43,13 +43,13 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("appIconNoBg", false)
         set(v) = sp.edit().putBoolean("appIconNoBg", v).apply()
     var customIconBg: Int
-        get() = sp.getInt("customIconBg", AppIconPreset.DARK.bg)
+        get() = sp.getInt("customIconBg", AppIconPreset.DEFAULT.bg)
         set(v) = sp.edit().putInt("customIconBg", v).apply()
     var customIconOutline: Int
-        get() = sp.getInt("customIconOutline", AppIconPreset.DARK.outline)
+        get() = sp.getInt("customIconOutline", AppIconPreset.DEFAULT.outline)
         set(v) = sp.edit().putInt("customIconOutline", v).apply()
     var customIconFill: Int
-        get() = sp.getInt("customIconFill", AppIconPreset.DARK.fill)
+        get() = sp.getInt("customIconFill", AppIconPreset.DEFAULT.fill)
         set(v) = sp.edit().putInt("customIconFill", v).apply()
     var palette: Int
         get() = sp.getInt("palette", 0)

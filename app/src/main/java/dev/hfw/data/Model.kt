@@ -85,7 +85,7 @@ enum class AppIconPreset(
     BLUE(0xFFD4E4FA.toInt(), 0xFF1B3B6F.toInt(), 0xFF9EC5FE.toInt(), "dev.hfw.LauncherBlue"),
     GREEN(0xFFD8EAD6.toInt(), 0xFF1E4D2B.toInt(), 0xFF93C49D.toInt(), "dev.hfw.LauncherGreen"),
     AMBER(0xFFFBE4CE.toInt(), 0xFF6E350C.toInt(), 0xFFF6B885.toInt(), "dev.hfw.LauncherAmber"),
-    CUSTOM(0xFF1E222D.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt(), null);
+    CUSTOM(0xFFF5F1EC.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt(), null);
 
     fun aliasClass(noBg: Boolean): String? = aliasBase?.let { if (noBg) "${it}NoBg" else it }
 }

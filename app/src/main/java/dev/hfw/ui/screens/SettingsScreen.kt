@@ -909,7 +909,7 @@ private fun CustomAppIconDialog(vm: HfwViewModel, onDismiss: () -> Unit) {
     var slot by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) } // 0=bg, 1=outline, 2=text
     var transparentBg by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf((vm.customIconBg ushr 24) == 0) }
     var bg by androidx.compose.runtime.saveable.rememberSaveable {
-        mutableStateOf(if ((vm.customIconBg ushr 24) == 0) AppIconPreset.DARK.bg else vm.customIconBg)
+        mutableStateOf(if ((vm.customIconBg ushr 24) == 0) AppIconPreset.DEFAULT.bg else vm.customIconBg)
     }
     var outline by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(vm.customIconOutline) }
     var fill by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(vm.customIconFill) }
