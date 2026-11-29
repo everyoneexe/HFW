@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor
 import android.os.UserHandle
 import dev.hfw.Identity
 import dev.hfw.data.DurableFiles
+import dev.hfw.state.IconColors
 import dev.hfw.state.Limits
 import dev.hfw.state.Overlay
 import java.io.File
@@ -56,6 +57,7 @@ internal class IconOverlays {
         val txBuild: java.lang.reflect.Method,
         val commit: java.lang.reflect.Method,
         val getInfo: java.lang.reflect.Method?,
+        val setColor: java.lang.reflect.Method?,
         val isEnabled: java.lang.reflect.Method?,
     )
 
@@ -80,6 +82,7 @@ internal class IconOverlays {
                 txSetEnabled = tb.getMethod("setEnabled", id, java.lang.Boolean.TYPE, Integer.TYPE),
                 txBuild = tb.getMethod("build"),
                 commit = om.getMethod("commit", tx),
+                setColor = runCatching { fb.getMethod("setResourceValue", String::class.java, Integer.TYPE, Integer.TYPE, String::class.java) }.getOrNull(),
                 getInfo = info?.let { runCatching { om.getMethod("getOverlayInfo", id, UserHandle::class.java) }.getOrNull() },
                 isEnabled = info?.let { runCatching { it.getMethod("isEnabled") }.getOrNull() },
             )
@@ -118,6 +121,7 @@ internal class IconOverlays {
                 HealthLog.event("overlay service not available")
                 return Outcome(Overlay.FAILED, 0L)
             }
+            if (pkg == Identity.PACKAGE) return applyOwnColors(ctx, a, om, users, scopedUserId)
             val res = runCatching { iconResources(ctx, pkg, users) }
                 .onFailure { HealthLog.event("$pkg: icon resource lookup failed", it) }.getOrNull()
                 ?.takeIf { it.isNotEmpty() } ?: return Outcome(Overlay.FAILED, 0L)
@@ -161,34 +165,67 @@ internal class IconOverlays {
                     return Outcome(Overlay.FAILED, 0L)
                 }
             }
-            lastResult = 1
-            // the overlay is registered once for everybody; enabling is per user (personal profile, work profile, clones)
-            val be = Runtime.be()
-            var enabledFor = 0
-            for (user in users) {
-                val uid = userIdOf(user, be)
-                try {
-                    val tx = a.txBuilderCtor.newInstance()
-                    a.txSetEnabled.invoke(tx, id, true, uid)
-                    a.commit.invoke(om, a.txBuild.invoke(tx))
-                    if (a.getInfo != null && a.isEnabled != null && !isEnabled(ctx, pkg, user, scopedUserId)) {
-                        HealthLog.event("overlay not active for $pkg in user $uid (no idmap)")
-                    } else {
-                        enabledFor++
-                    }
-                } catch (t: Throwable) {
-                    HealthLog.event("overlay enable failed for $pkg in user $uid: ${root(t)}")
-                }
-            }
-            if (enabledFor == 0) {
-                runCatching { remove(ctx, pkg, scopedUserId) }
-                return Outcome(Overlay.FAILED, 0L)
-            }
-            HealthLog.event("icon overlay applied: $pkg -> ${res.joinToString(" + ")} (rev $rev, $enabledFor user(s))")
-            return Outcome(Overlay.OK, rev)
+            return enableEverywhere(ctx, a, om, pkg, users, scopedUserId, id, rev, res.joinToString(" + "))
         } finally {
             Binder.restoreCallingIdentity(identity)
         }
+    }
+
+    private fun enableEverywhere(ctx: Context, a: Api, om: Any, pkg: String, users: List<UserHandle>, scopedUserId: Int?, id: Any?, rev: Long, desc: String): Outcome {
+        lastResult = 1
+        // the overlay is registered once for everybody; enabling is per user (personal profile, work profile, clones)
+        val be = Runtime.be()
+        var enabledFor = 0
+        for (user in users) {
+            val uid = userIdOf(user, be)
+            try {
+                val tx = a.txBuilderCtor.newInstance()
+                a.txSetEnabled.invoke(tx, id, true, uid)
+                a.commit.invoke(om, a.txBuild.invoke(tx))
+                if (a.getInfo != null && a.isEnabled != null && !isEnabled(ctx, pkg, user, scopedUserId)) {
+                    HealthLog.event("overlay not active for $pkg in user $uid (no idmap)")
+                } else {
+                    enabledFor++
+                }
+            } catch (t: Throwable) {
+                HealthLog.event("overlay enable failed for $pkg in user $uid: ${root(t)}")
+            }
+        }
+        if (enabledFor == 0) {
+            runCatching { remove(ctx, pkg, scopedUserId) }
+            return Outcome(Overlay.FAILED, 0L)
+        }
+        HealthLog.event("icon overlay applied: $pkg -> $desc (rev $rev, $enabledFor user(s))")
+        return Outcome(Overlay.OK, rev)
+    }
+
+    /** HFW's own launcher icon: only three colour resources are overlaid, so the icon stays a real adaptive icon (no file, no SELinux fd issue). */
+    private fun applyOwnColors(ctx: Context, a: Api, om: Any, users: List<UserHandle>, scopedUserId: Int?): Outcome {
+        val pkg = Identity.PACKAGE
+        val setColor = a.setColor ?: run {
+            HealthLog.event("colour overlays not available on this Android version")
+            return Outcome(Overlay.UNSUPPORTED, 0L)
+        }
+        val fetchArg = if (scopedUserId != null) "$scopedUserId:$pkg" else pkg
+        val (png, rev) = fetchIcon(ctx, fetchArg, pkg) ?: return Outcome(Overlay.FAILED, 0L)
+        val argb = IconColors.decode(png) ?: run {
+            HealthLog.event("own icon payload is not a colour triple")
+            return Outcome(Overlay.FAILED, 0L)
+        }
+        val id = try {
+            val builder = a.builderCtor.newInstance("android", overlayName(pkg, scopedUserId), pkg)
+            val names = arrayOf("hfw_icon_bg", "hfw_icon_outline", "hfw_icon_fill")
+            for (i in names.indices) setColor.invoke(builder, "$pkg:color/${names[i]}", 0x1c /* TYPE_INT_COLOR_ARGB8 */, argb[i], null)
+            val overlay = a.build.invoke(builder)
+            val tx = a.txBuilderCtor.newInstance()
+            a.txRegister.invoke(tx, overlay)
+            a.commit.invoke(om, a.txBuild.invoke(tx))
+            a.getIdentifier.invoke(overlay)
+        } catch (t: Throwable) {
+            HealthLog.event("colour overlay register failed: ${root(t)}")
+            return Outcome(Overlay.FAILED, 0L)
+        }
+        return enableEverywhere(ctx, a, om, pkg, users, scopedUserId, id, rev, "launcher icon colours")
     }
 
     fun remove(ctx: Context, pkg: String, scopedUserId: Int? = null) {

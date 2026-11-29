@@ -50,7 +50,7 @@ fun rememberBlurredAppIcon(app: AppItem): ImageBitmap? {
         val hit = IconCache.blurCache.get(key)
         if (hit != null) { bmp = hit; return@LaunchedEffect }
         val fresh = withContext(Dispatchers.IO) {
-            val custom = if (app.iconRev > 0) {
+            val custom = if (app.iconRev > 0 && app.pkg != dev.hfw.Identity.PACKAGE) {
                 (sv.store.iconBytes(app.pkg, app.userId) ?: sv.store.iconBytes(app.pkg))
                     ?.takeIf { it.second == app.iconRev }?.first?.let { IconCodec.decodePng(it) }
             } else null
@@ -88,7 +88,7 @@ fun AppIcon(
         val hit = IconCache.cache.get(cacheKey)
         if (hit != null) { bmp = hit; return@LaunchedEffect }
         val fresh = withContext(Dispatchers.IO) {
-            val custom = if (app.iconRev > 0) (sv.store.iconBytes(app.pkg, app.userId) ?: sv.store.iconBytes(app.pkg))?.takeIf { it.second == app.iconRev }?.first?.let { IconCodec.decodePng(it) } else null
+            val custom = if (app.iconRev > 0 && app.pkg != dev.hfw.Identity.PACKAGE) (sv.store.iconBytes(app.pkg, app.userId) ?: sv.store.iconBytes(app.pkg))?.takeIf { it.second == app.iconRev }?.first?.let { IconCodec.decodePng(it) } else null
             (custom ?: sv.catalog.original(app.key, px))?.asImageBitmap()
         }
         if (fresh != null) { IconCache.cache.put(cacheKey, fresh); bmp = fresh }

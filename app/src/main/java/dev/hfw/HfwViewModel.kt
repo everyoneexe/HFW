@@ -89,13 +89,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     private var _customColor by mutableStateOf(prefs.customColor)
     var customColor: Int get() = _customColor; set(v) { _customColor = v; prefs.customColor = v }
     private var _appIconPreset by mutableStateOf(prefs.appIconPreset)
-    val appIconPreset: AppIconPreset
-        get() {
-            changes
-            val ownUser = android.os.Process.myUid() / 100_000
-            val hasCustomOverlay = Caps.icon && (store.state.iconRuleOf(Identity.PACKAGE, ownUser)?.iconRev ?: 0L) > 0L
-            return if (hasCustomOverlay) AppIconPreset.CUSTOM else _appIconPreset
-        }
+    val appIconPreset: AppIconPreset get() = _appIconPreset
     var customIconBg by mutableStateOf(prefs.customIconBg)
     var customIconOutline by mutableStateOf(prefs.customIconOutline)
     var customIconFill by mutableStateOf(prefs.customIconFill)
@@ -522,34 +516,12 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         if (apply(ops, extraIcons = extraIcons)) log(ActivityKind.RESET, item)
     }
 
+    /** Presets and custom colours are the same mechanism: three colour resources of the adaptive icon, overlaid by the hook. */
     fun setAppIconPreset(preset: AppIconPreset) {
-        val alias = preset.alias ?: return
+        if (preset == AppIconPreset.CUSTOM) return
         _appIconPreset = preset
         prefs.appIconPreset = preset
-        val ctx = getApplication<Application>()
-        val pm = ctx.packageManager
-        val pkg = ctx.packageName
-        pm.setComponentEnabledSetting(
-            android.content.ComponentName(pkg, "$pkg$alias"),
-            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-            android.content.pm.PackageManager.DONT_KILL_APP,
-        )
-        for (p in AppIconPreset.entries) {
-            val other = p.alias ?: continue
-            if (other == alias) continue
-            pm.setComponentEnabledSetting(
-                android.content.ComponentName(pkg, "$pkg$other"),
-                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                android.content.pm.PackageManager.DONT_KILL_APP,
-            )
-        }
-        val ownUser = android.os.Process.myUid() / 100_000
-        if (Caps.icon && (store.state.iconRuleOf(Identity.PACKAGE, ownUser)?.iconRev ?: 0L) > 0L) {
-            val ops = ArrayList<Op>(2)
-            val extraIcons = ArrayList<Pair<String, ByteArray>>()
-            addIconResetOps(Identity.PACKAGE, setOf(ownUser), ops, extraIcons)
-            apply(ops.distinct(), extraIcons = extraIcons)
-        }
+        if (preset == AppIconPreset.DEFAULT) resetOwnIconColors() else pushIconColors(preset.bg, preset.outline, preset.fill)
     }
 
     fun applyCustomAppIcon(bg: Int, outline: Int, fill: Int) {
@@ -559,16 +531,24 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         customIconFill = fill; prefs.customIconFill = fill
         _appIconPreset = AppIconPreset.CUSTOM
         prefs.appIconPreset = AppIconPreset.CUSTOM
-        viewModelScope.launch {
-            val png = withContext(Dispatchers.Default) {
-                dev.hfw.app.HfwIconRenderer.renderPng(prefs.iconSize.px, bg, outline, fill)
-            }
-            val ownUser = android.os.Process.myUid() / 100_000
-            val rev = store.nextIconRev(Identity.PACKAGE, ownUser)
-            if (apply(listOf(Op.Icon(Identity.PACKAGE, rev, ownUser)), "$ownUser:${Identity.PACKAGE}" to png)) {
-                watchOverlay()
-            }
-        }
+        pushIconColors(bg, outline, fill)
+    }
+
+    private fun resetOwnIconColors() {
+        val ownUser = android.os.Process.myUid() / 100_000
+        if (!Caps.icon || (store.state.iconRuleOf(Identity.PACKAGE, ownUser)?.iconRev ?: 0L) <= 0L) return
+        val ops = ArrayList<Op>(2)
+        val extraIcons = ArrayList<Pair<String, ByteArray>>()
+        addIconResetOps(Identity.PACKAGE, setOf(ownUser), ops, extraIcons)
+        apply(ops.distinct(), extraIcons = extraIcons)
+    }
+
+    private fun pushIconColors(bg: Int, outline: Int, fill: Int) {
+        if (!Caps.icon) return
+        val payload = dev.hfw.state.IconColors.encode(bg, outline, fill) ?: return
+        val ownUser = android.os.Process.myUid() / 100_000
+        val rev = store.nextIconRev(Identity.PACKAGE, ownUser)
+        if (apply(listOf(Op.Icon(Identity.PACKAGE, rev, ownUser)), "$ownUser:${Identity.PACKAGE}" to payload)) watchOverlay()
     }
 
     /** Asks the hook to re-apply and re-announce every customized package, rebuilding overlays too. */

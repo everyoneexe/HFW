@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#FFF5F1EC</color>
-    <color name="ic_launcher_dark_bg">#FF1E222D</color>
-    <color name="ic_launcher_pink_bg">#FFF8A3C7</color>
-    <color name="ic_launcher_blue_bg">#FFD4E4FA</color>
-    <color name="ic_launcher_green_bg">#FFD8EAD6</color>
-    <color name="ic_launcher_amber_bg">#FFFBE4CE</color>
+    <!-- Launcher icon colours. The hook overlays these three values for the user's chosen preset / custom colours. -->
+    <color name="hfw_icon_bg">#00000000</color>
+    <color name="hfw_icon_outline">#FFFFFFFF</color>
+    <color name="hfw_icon_fill">#FFFF559D</color>
 </resources>

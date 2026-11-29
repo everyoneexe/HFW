@@ -176,7 +176,7 @@ fun SettingsScreen(
                         onChange = { vm.uiScale = (it * 20).roundToInt() / 20f },
                     )
                     PaletteRow(vm)
-                    AppIconRow(vm)
+                    if (Caps.icon) AppIconRow(vm)
                     SwitchRow(
                         icon = Icons.Rounded.Layers,
                         title = stringResource(R.string.set_reduce_motion),
@@ -781,19 +781,29 @@ private fun AppIconPreset.label(): String = stringResource(
 
 @Composable
 private fun HfwIconPreview(bg: Int, outline: Int, fill: Int, sizeDp: Int) {
-    val bmp = remember(bg, outline, fill, sizeDp) {
-        dev.hfw.app.HfwIconRenderer.renderBitmap(144, bg, outline, fill).asImageBitmap()
-    }
-    val transparent = (bg ushr 24) == 0
+    val glyph = remember { androidx.compose.ui.graphics.vector.PathParser().parsePathString(dev.hfw.ui.components.HfwGlyph.PATH).toPath() }
     val mod = Modifier
         .size(sizeDp.dp)
         .clip(RoundedCornerShape((sizeDp * 0.28f).dp))
-        .let { if (transparent) it.background(MaterialTheme.colorScheme.surfaceVariant) else it }
-    androidx.compose.foundation.Image(
-        bitmap = bmp,
-        contentDescription = null,
-        modifier = mod,
-    )
+        .background(if ((bg ushr 24) == 0) MaterialTheme.colorScheme.surfaceVariant else Color(bg))
+    androidx.compose.foundation.Canvas(mod) {
+        val k = size.minDimension / 72f
+        androidx.compose.ui.graphics.drawscope.withTransform({
+            scale(k, k, androidx.compose.ui.geometry.Offset.Zero)
+            translate(-18f, -18f)
+        }) {
+            drawPath(glyph, Color(outline), style = androidx.compose.ui.graphics.drawscope.Fill)
+            drawPath(
+                glyph, Color(outline),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                    width = 6f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                    join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                ),
+            )
+            drawPath(glyph, Color(fill), style = androidx.compose.ui.graphics.drawscope.Fill)
+        }
+    }
 }
 
 @Composable
