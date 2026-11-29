@@ -258,7 +258,8 @@ class Diff(
                 if (old.apps[p]?.label != new.apps[p]?.label) names.add(p)
                 if ((old.apps[p]?.iconRev ?: 0L) != (new.apps[p]?.iconRev ?: 0L)) icons.add(p)
             }
-            val autoChanged = old.autoHide != new.autoHide || old.autoHideClone != new.autoHideClone
+            val autoChanged = old.autoHide != new.autoHide || old.autoHideClone != new.autoHideClone ||
+                old.hideWidgets != new.hideWidgets
             return Diff(hide, autoChanged, names, icons, nameUsers, iconUsers)
         }
     }

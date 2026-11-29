@@ -37,6 +37,7 @@ internal object Coordinator {
         val hideSupported = android.os.Build.VERSION.SDK_INT >= 30
         val hideShow = LinkedHashMap<Int, MutableList<String>>()
         val transitioned = HashSet<Pair<Int, String>>()
+        val widgetRefresh = LinkedHashSet<Pair<Int, String>>()
         if (hideSupported) {
             // 1) hide / show transitions (explicit changes, plus every detected module when auto-hide flipped)
             val candidates = LinkedHashSet<Pair<Int, String>>(d.hide)
@@ -49,6 +50,8 @@ internal object Coordinator {
                 if (before.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER) != after.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER)) {
                     hideShow.getOrPut(id) { ArrayList() }.add(pkg)
                     transitioned.add(id to pkg)
+                } else if (before.shouldHideScope(pkg, id, mod, HideScope.WIDGETS) != after.shouldHideScope(pkg, id, mod, HideScope.WIDGETS)) {
+                    widgetRefresh.add(id to pkg)
                 }
             }
 
@@ -96,6 +99,19 @@ internal object Coordinator {
             if (hideSupported && after.shouldHide(pkg, id, isModule(pkg, profile))) continue
             val list = nameSignals.getOrPut(id) { ArrayList() }
             if (pkg !in list) list.add(pkg)
+        }
+        // Re-announce packages whose WIDGETS scope flipped without a LAUNCHER transition so launchers drop cached widgets.
+        for ((id, pkg) in widgetRefresh) {
+            if ((id to pkg) in transitioned) continue
+            val profile = byId[id] ?: continue
+            if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
+            if (after.shouldHideScope(pkg, id, isModule(pkg, profile), HideScope.LAUNCHER)) {
+                hideShow.getOrPut(id) { ArrayList() }.add(pkg)
+                transitioned.add(id to pkg)
+            } else {
+                val list = nameSignals.getOrPut(id) { ArrayList() }
+                if (pkg !in list) list.add(pkg)
+            }
         }
 
         if (impl != null) {

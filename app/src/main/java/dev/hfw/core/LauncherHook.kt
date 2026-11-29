@@ -770,16 +770,23 @@ object LauncherHook {
             .filter { m ->
                 if (m.name != "queryIntentActivitiesInternal") return@filter false
                 val t = m.parameterTypes
-                t.size >= 5 && t[0] == Intent::class.java && t[1] == String::class.java &&
-                    (t[2] == Long::class.javaPrimitiveType || t[2] == Int::class.javaPrimitiveType) &&
-                    t[3] == Int::class.javaPrimitiveType && t[4] == Int::class.javaPrimitiveType
+                t.size >= 4 && t[0] == Intent::class.java && t[1] == String::class.java &&
+                    (t[2] == Long::class.javaPrimitiveType || t[2] == INT) &&
+                    t.indexOfLast { it == INT } >= 3
             }
             .maxByOrNull { it.parameterCount }
         if (method == null) {
             HealthLog.hook("${target.simpleName}.queryIntentActivitiesInternal", HealthLog.MISSING)
             return
         }
-        val userIdIdx = method.parameterTypes.indexOfLast { it == INT }.takeIf { it >= 0 } ?: 4
+        val params = method.parameterTypes
+        val userIdIdx = params.indexOfLast { it == INT }
+        val filterUidIdx = when {
+            params.size >= 7 && params[3] == Long::class.javaPrimitiveType && params[4] == INT -> 4
+            params.size >= 5 && params[3] == INT && params[4] == INT -> 3
+            else -> -1
+        }
+        HealthLog.event("hooked ${target.simpleName}.queryIntentActivitiesInternal(${method.parameterCount}p, filterUidIdx=$filterUidIdx, userIdIdx=$userIdIdx)")
         h.be.hookMethod(method, object : HookCallback() {
             override fun after(param: HookParam) {
                 try {
@@ -791,7 +798,7 @@ object LauncherHook {
                     val callingUid = Binder.getCallingUid()
                     if (Callers.isSelf(callingUid, null) || Callers.inSelfScope()) return
                     val isMainQuery = intent?.action == Intent.ACTION_MAIN
-                    val filterUid = (param.args[3] as? Int) ?: callingUid
+                    val filterUid = if (filterUidIdx >= 0) (param.args[filterUidIdx] as? Int) ?: callingUid else callingUid
                     val hideMainForLauncher = isMainQuery &&
                         !intent.hasCategory("de.robv.android.xposed.category.MODULE_SETTINGS") &&
                         (Callers.isLauncher(callingUid) || Callers.isLauncher(filterUid))
