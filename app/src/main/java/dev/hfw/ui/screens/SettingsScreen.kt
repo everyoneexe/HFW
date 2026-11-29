@@ -7,6 +7,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.background
@@ -788,7 +791,7 @@ private fun HfwIconPreview(bg: Int, outline: Int, fill: Int, sizeDp: Int) {
         .background(if ((bg ushr 24) == 0) MaterialTheme.colorScheme.surfaceVariant else Color(bg))
     androidx.compose.foundation.Canvas(mod) {
         val k = size.minDimension / 72f
-        androidx.compose.ui.graphics.drawscope.withTransform({
+        withTransform({
             scale(k, k, androidx.compose.ui.geometry.Offset.Zero)
             translate(-18f, -18f)
         }) {
