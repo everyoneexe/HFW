@@ -37,6 +37,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** UI state on top of the real stores: catalog (what is installed), RuleStore (what the user chose), Syncer (what the hook says). */
@@ -93,6 +95,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var customIconBg by mutableStateOf(prefs.customIconBg)
     var customIconOutline by mutableStateOf(prefs.customIconOutline)
     var customIconFill by mutableStateOf(prefs.customIconFill)
+    private val iconMutex = Mutex()
     private var _reduce by mutableStateOf(prefs.reduceMotion)
     var reduceMotion: Boolean get() = _reduce; set(v) { _reduce = v; prefs.reduceMotion = v }
     private var _navStyle by mutableStateOf(prefs.navStyle)
@@ -493,11 +496,23 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun reconcileOwnIconPreset(pkg: String) {
+        if (pkg != Identity.PACKAGE) return
+        val ownUser = android.os.Process.myUid() / 100_000
+        if ((store.state.iconRuleOf(Identity.PACKAGE, ownUser)?.iconRev ?: 0L) == 0L) {
+            _appIconPreset = AppIconPreset.DEFAULT
+            prefs.appIconPreset = AppIconPreset.DEFAULT
+        }
+    }
+
     fun resetIcon(item: AppItem, allProfiles: Boolean = false) {
         val ops = ArrayList<Op>(2)
         val extraIcons = ArrayList<Pair<String, ByteArray>>()
         addIconResetOps(item.pkg, targets(item, allProfiles).map { it.userId }.toSet(), ops, extraIcons)
-        if (apply(ops.distinct(), extraIcons = extraIcons)) log(ActivityKind.RESET, item)
+        if (apply(ops.distinct(), extraIcons = extraIcons)) {
+            reconcileOwnIconPreset(item.pkg)
+            log(ActivityKind.RESET, item)
+        }
     }
 
     /** Resets name, icon, and hide state for [item] (single profile or all profiles via [Op.Forget]). */
@@ -513,42 +528,63 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 addIconResetOps(item.pkg, setOf(item.userId), this, extraIcons)
             }
         }
-        if (apply(ops, extraIcons = extraIcons)) log(ActivityKind.RESET, item)
+        if (apply(ops, extraIcons = extraIcons)) {
+            reconcileOwnIconPreset(item.pkg)
+            log(ActivityKind.RESET, item)
+        }
     }
 
     /** Presets and custom colours are the same mechanism: three colour resources of the adaptive icon, overlaid by the hook. */
     fun setAppIconPreset(preset: AppIconPreset) {
         if (preset == AppIconPreset.CUSTOM) return
-        _appIconPreset = preset
-        prefs.appIconPreset = preset
-        if (preset == AppIconPreset.DEFAULT) resetOwnIconColors() else pushIconColors(preset.bg, preset.outline, preset.fill)
+        viewModelScope.launch {
+            iconMutex.withLock {
+                val ok = withContext(Dispatchers.IO) {
+                    if (preset == AppIconPreset.DEFAULT) resetOwnIconColors() else pushIconColors(preset.bg, preset.outline, preset.fill)
+                }
+                if (ok) {
+                    _appIconPreset = preset
+                    prefs.appIconPreset = preset
+                    if (preset != AppIconPreset.DEFAULT) watchOverlay()
+                }
+            }
+        }
     }
 
     fun applyCustomAppIcon(bg: Int, outline: Int, fill: Int) {
         if (!Caps.icon) return
-        customIconBg = bg; prefs.customIconBg = bg
-        customIconOutline = outline; prefs.customIconOutline = outline
-        customIconFill = fill; prefs.customIconFill = fill
-        _appIconPreset = AppIconPreset.CUSTOM
-        prefs.appIconPreset = AppIconPreset.CUSTOM
-        pushIconColors(bg, outline, fill)
+        viewModelScope.launch {
+            iconMutex.withLock {
+                val ok = withContext(Dispatchers.IO) {
+                    pushIconColors(bg, outline, fill)
+                }
+                if (ok) {
+                    customIconBg = bg; prefs.customIconBg = bg
+                    customIconOutline = outline; prefs.customIconOutline = outline
+                    customIconFill = fill; prefs.customIconFill = fill
+                    _appIconPreset = AppIconPreset.CUSTOM
+                    prefs.appIconPreset = AppIconPreset.CUSTOM
+                    watchOverlay()
+                }
+            }
+        }
     }
 
-    private fun resetOwnIconColors() {
+    private fun resetOwnIconColors(): Boolean {
         val ownUser = android.os.Process.myUid() / 100_000
-        if (!Caps.icon || (store.state.iconRuleOf(Identity.PACKAGE, ownUser)?.iconRev ?: 0L) <= 0L) return
+        if (!Caps.icon || (store.state.iconRuleOf(Identity.PACKAGE, ownUser)?.iconRev ?: 0L) <= 0L) return true
         val ops = ArrayList<Op>(2)
         val extraIcons = ArrayList<Pair<String, ByteArray>>()
         addIconResetOps(Identity.PACKAGE, setOf(ownUser), ops, extraIcons)
-        apply(ops.distinct(), extraIcons = extraIcons)
+        return apply(ops.distinct(), extraIcons = extraIcons)
     }
 
-    private fun pushIconColors(bg: Int, outline: Int, fill: Int) {
-        if (!Caps.icon) return
-        val payload = dev.hfw.state.IconColors.encode(bg, outline, fill) ?: return
+    private fun pushIconColors(bg: Int, outline: Int, fill: Int): Boolean {
+        if (!Caps.icon) return false
+        val payload = dev.hfw.state.IconColors.encode(bg, outline, fill) ?: return false
         val ownUser = android.os.Process.myUid() / 100_000
         val rev = store.nextIconRev(Identity.PACKAGE, ownUser)
-        if (apply(listOf(Op.Icon(Identity.PACKAGE, rev, ownUser)), "$ownUser:${Identity.PACKAGE}" to payload)) watchOverlay()
+        return apply(listOf(Op.Icon(Identity.PACKAGE, rev, ownUser)), "$ownUser:${Identity.PACKAGE}" to payload)
     }
 
     /** Asks the hook to re-apply and re-announce every customized package, rebuilding overlays too. */

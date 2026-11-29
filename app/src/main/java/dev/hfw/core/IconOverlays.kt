@@ -121,12 +121,14 @@ internal class IconOverlays {
                 HealthLog.event("overlay service not available")
                 return Outcome(Overlay.FAILED, 0L)
             }
-            if (pkg == Identity.PACKAGE) return applyOwnColors(ctx, a, om, users, scopedUserId)
+            val fetchArg = if (scopedUserId != null) "$scopedUserId:$pkg" else pkg
+            val (png, rev) = fetchIcon(ctx, fetchArg, pkg) ?: return Outcome(Overlay.FAILED, 0L)
+            if (pkg == Identity.PACKAGE) {
+                IconColors.decode(png)?.let { return applyOwnColors(ctx, a, om, users, scopedUserId, it, rev) }
+            }
             val res = runCatching { iconResources(ctx, pkg, users) }
                 .onFailure { HealthLog.event("$pkg: icon resource lookup failed", it) }.getOrNull()
                 ?.takeIf { it.isNotEmpty() } ?: return Outcome(Overlay.FAILED, 0L)
-            val fetchArg = if (scopedUserId != null) "$scopedUserId:$pkg" else pkg
-            val (png, rev) = fetchIcon(ctx, fetchArg, pkg) ?: return Outcome(Overlay.FAILED, 0L)
             val dir = iconDir()
             dir.mkdirs()
             dir.setExecutable(true, false)
@@ -171,8 +173,8 @@ internal class IconOverlays {
         }
     }
 
-    private fun enableEverywhere(ctx: Context, a: Api, om: Any, pkg: String, users: List<UserHandle>, scopedUserId: Int?, id: Any?, rev: Long, desc: String): Outcome {
-        lastResult = 1
+    private fun enableEverywhere(ctx: Context, a: Api, om: Any, pkg: String, users: List<UserHandle>, scopedUserId: Int?, id: Any?, rev: Long, desc: String, recordVerification: Boolean = true): Outcome {
+        if (recordVerification) lastResult = 1
         // the overlay is registered once for everybody; enabling is per user (personal profile, work profile, clones)
         val be = Runtime.be()
         var enabledFor = 0
@@ -200,17 +202,11 @@ internal class IconOverlays {
     }
 
     /** HFW's own launcher icon: only three colour resources are overlaid, so the icon stays a real adaptive icon (no file, no SELinux fd issue). */
-    private fun applyOwnColors(ctx: Context, a: Api, om: Any, users: List<UserHandle>, scopedUserId: Int?): Outcome {
+    private fun applyOwnColors(ctx: Context, a: Api, om: Any, users: List<UserHandle>, scopedUserId: Int?, argb: IntArray, rev: Long): Outcome {
         val pkg = Identity.PACKAGE
         val setColor = a.setColor ?: run {
             HealthLog.event("colour overlays not available on this Android version")
             return Outcome(Overlay.UNSUPPORTED, 0L)
-        }
-        val fetchArg = if (scopedUserId != null) "$scopedUserId:$pkg" else pkg
-        val (png, rev) = fetchIcon(ctx, fetchArg, pkg) ?: return Outcome(Overlay.FAILED, 0L)
-        val argb = IconColors.decode(png) ?: run {
-            HealthLog.event("own icon payload is not a colour triple")
-            return Outcome(Overlay.FAILED, 0L)
         }
         val id = try {
             val builder = a.builderCtor.newInstance("android", overlayName(pkg, scopedUserId), pkg)
@@ -225,7 +221,7 @@ internal class IconOverlays {
             HealthLog.event("colour overlay register failed: ${root(t)}")
             return Outcome(Overlay.FAILED, 0L)
         }
-        return enableEverywhere(ctx, a, om, pkg, users, scopedUserId, id, rev, "launcher icon colours")
+        return enableEverywhere(ctx, a, om, pkg, users, scopedUserId, id, rev, "launcher icon colours", recordVerification = false)
     }
 
     fun remove(ctx: Context, pkg: String, scopedUserId: Int? = null) {

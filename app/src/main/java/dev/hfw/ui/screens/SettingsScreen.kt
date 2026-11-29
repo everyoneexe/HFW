@@ -144,7 +144,7 @@ fun SettingsScreen(
         ) {
             // ---- appearance ----
             item(key = "appearance") {
-                Group(R.string.group_appearance, if (android.os.Build.VERSION.SDK_INT >= 31) 9 else 8) {
+                Group(R.string.group_appearance, (if (android.os.Build.VERSION.SDK_INT >= 31) 9 else 8) - if (Caps.icon) 0 else 1) {
                     ChoiceRow(
                         title = stringResource(R.string.set_theme),
                         options = listOf(
