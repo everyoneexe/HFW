@@ -935,29 +935,38 @@ object LauncherHook {
 
     internal fun markReloadOk() {
         runCatching {
-            System.setProperty(RELOAD_STATE_KEY, "ok")
-            System.setProperty(RELOAD_OK_AT_KEY, System.nanoTime().toString())
+            val props = System.getProperties()
+            synchronized(props) {
+                props[RELOAD_STATE_KEY] = "ok"
+                props[RELOAD_OK_AT_KEY] = System.nanoTime().toString()
+            }
         }
     }
 
     internal fun markReloadFailed() {
         runCatching {
-            System.setProperty(RELOAD_STATE_KEY, "failed")
-            System.getProperties().remove(RELOAD_OK_AT_KEY)
+            val props = System.getProperties()
+            synchronized(props) {
+                props[RELOAD_STATE_KEY] = "failed"
+                props.remove(RELOAD_OK_AT_KEY)
+            }
         }
     }
 
     internal fun reloadState(): String = runCatching {
-        val state = System.getProperty(RELOAD_STATE_KEY) ?: "idle"
-        if (state == "ok") {
-            val okAt = System.getProperty(RELOAD_OK_AT_KEY)?.toLongOrNull() ?: 0L
-            if (okAt == 0L || System.nanoTime() - okAt > RELOAD_OK_TTL_NANOS) {
-                System.getProperties().remove(RELOAD_STATE_KEY)
-                System.getProperties().remove(RELOAD_OK_AT_KEY)
-                return@runCatching "idle"
+        val props = System.getProperties()
+        synchronized(props) {
+            val state = props.getProperty(RELOAD_STATE_KEY) ?: "idle"
+            if (state == "ok") {
+                val okAt = props.getProperty(RELOAD_OK_AT_KEY)?.toLongOrNull() ?: 0L
+                if (okAt == 0L || System.nanoTime() - okAt > RELOAD_OK_TTL_NANOS) {
+                    props.remove(RELOAD_STATE_KEY)
+                    props.remove(RELOAD_OK_AT_KEY)
+                    return@runCatching "idle"
+                }
             }
+            state
         }
-        state
     }.getOrDefault("idle")
 
     private fun triggerAbortRecoveryAsync() {
@@ -989,15 +998,23 @@ object LauncherHook {
         synchronized(Runtime.lifecycleLock) {
             Runtime.acceptingReload = true
             Runtime.reloadStartNanos = System.nanoTime()
-            System.setProperty(RELOAD_STATE_KEY, "reloading")
-            System.getProperties().remove(RELOAD_OK_AT_KEY)
-            System.getProperties()[RESUMER_KEY] = Runnable { synchronized(Runtime.lifecycleLock) { resumeLocked() } }
-            System.getProperties()[RETIRER_KEY] = Runnable { synchronized(Runtime.lifecycleLock) { retireLocked() } }
+            val props = System.getProperties()
+            synchronized(props) {
+                props[RELOAD_STATE_KEY] = "reloading"
+                props.remove(RELOAD_OK_AT_KEY)
+            }
+            props[RESUMER_KEY] = Runnable { synchronized(Runtime.lifecycleLock) { resumeLocked() } }
+            props[RETIRER_KEY] = Runnable { synchronized(Runtime.lifecycleLock) { retireLocked() } }
             Callers.invalidate()
             Notifier.reset()
             stopEngineLocked()
-            if (!ModuleCache.prepareForHotReload()) {
-                ModuleCache.resumeAfterHotReload()
+            val cachePrepared = try {
+                ModuleCache.prepareForHotReload()
+            } catch (_: Throwable) {
+                false
+            }
+            if (!cachePrepared) {
+                runCatching { ModuleCache.resumeAfterHotReload() }
                 markReloadFailed()
                 resumeLocked()
                 return false

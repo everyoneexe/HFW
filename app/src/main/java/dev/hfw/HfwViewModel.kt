@@ -216,10 +216,13 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         updateState = next
-        if (next == UpdateState.APPLYING) {
+        val shouldPoll = next == UpdateState.APPLYING || (reloadState == "reloading" && link != Syncer.Link.ONLINE)
+        if (shouldPoll) {
             if (mismatchTimeoutJob?.isActive != true) {
                 mismatchTimeoutJob = viewModelScope.launch {
-                    while (updateState == UpdateState.APPLYING) {
+                    val startedAt = android.os.SystemClock.elapsedRealtime()
+                    while (updateState == UpdateState.APPLYING || (reloadState == "reloading" && link != Syncer.Link.ONLINE)) {
+                        if (android.os.SystemClock.elapsedRealtime() - startedAt > 20_000L && updateState != UpdateState.APPLYING) break
                         delay(1_500L)
                         syncer.syncAsync()
                         updateUpdateState()
