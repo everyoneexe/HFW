@@ -116,7 +116,7 @@
             android:name=".LauncherDefaultNoBg"
             android:enabled="false"
             android:exported="true"
-            android:icon="@drawable/ic_launcher_foreground"
+            android:icon="@drawable/ic_launcher_default_nobg"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -128,7 +128,7 @@
             android:name=".LauncherDarkNoBg"
             android:enabled="false"
             android:exported="true"
-            android:icon="@drawable/ic_launcher_foreground"
+            android:icon="@drawable/ic_launcher_default_nobg"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -140,7 +140,7 @@
             android:name=".LauncherPinkNoBg"
             android:enabled="false"
             android:exported="true"
-            android:icon="@drawable/ic_launcher_foreground"
+            android:icon="@drawable/ic_launcher_default_nobg"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -152,7 +152,7 @@
             android:name=".LauncherBlueNoBg"
             android:enabled="false"
             android:exported="true"
-            android:icon="@drawable/ic_launcher_blue_fg"
+            android:icon="@drawable/ic_launcher_blue_nobg"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -164,7 +164,7 @@
             android:name=".LauncherGreenNoBg"
             android:enabled="false"
             android:exported="true"
-            android:icon="@drawable/ic_launcher_green_fg"
+            android:icon="@drawable/ic_launcher_green_nobg"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -176,7 +176,7 @@
             android:name=".LauncherAmberNoBg"
             android:enabled="false"
             android:exported="true"
-            android:icon="@drawable/ic_launcher_amber_fg"
+            android:icon="@drawable/ic_launcher_amber_nobg"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

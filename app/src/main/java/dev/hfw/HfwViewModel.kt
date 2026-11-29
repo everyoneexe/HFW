@@ -561,14 +561,14 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     fun applyCustomAppIcon(bg: Int, outline: Int, fill: Int) {
         if (!Caps.icon) return
-        val defaultAlias = AppIconPreset.DEFAULT.aliasClass(false) ?: return
+        val targetAlias = AppIconPreset.DEFAULT.aliasClass((bg ushr 24) == 0) ?: return
         viewModelScope.launch {
             iconMutex.withLock {
                 val ok = withContext(Dispatchers.IO) {
                     pushIconColors(bg, outline, fill)
                 }
                 if (ok) {
-                    switchLauncherAlias(defaultAlias)
+                    switchLauncherAlias(targetAlias)
                     customIconBg = bg; prefs.customIconBg = bg
                     customIconOutline = outline; prefs.customIconOutline = outline
                     customIconFill = fill; prefs.customIconFill = fill
