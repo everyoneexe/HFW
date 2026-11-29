@@ -832,6 +832,8 @@ private fun AppIconRow(vm: HfwViewModel) {
     }
     if (showPicker) {
         val presets = if (Caps.icon) AppIconPreset.entries else AppIconPreset.entries.filter { it != AppIconPreset.CUSTOM }
+        var selectedPreset by remember(showPicker) { mutableStateOf(cur) }
+        var selectedNoBg by remember(showPicker) { mutableStateOf(noBg) }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showPicker = false },
             title = { Text(stringResource(R.string.set_app_icon)) },
@@ -842,24 +844,24 @@ private fun AppIconRow(vm: HfwViewModel) {
                         val (bg, out, fill) = if (isCustom) {
                             Triple(vm.customIconBg, vm.customIconOutline, vm.customIconFill)
                         } else {
-                            Triple(if (noBg) 0x00000000 else preset.bg, preset.outline, preset.fill)
+                            Triple(if (selectedNoBg) 0x00000000 else preset.bg, preset.outline, preset.fill)
                         }
                         androidx.compose.foundation.layout.Row(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    showPicker = false
                                     if (isCustom) {
+                                        showPicker = false
                                         showCustom = true
                                     } else {
-                                        vm.setAppIconPreset(preset)
+                                        selectedPreset = preset
                                     }
                                 }
                                 .padding(vertical = 8.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            androidx.compose.material3.RadioButton(selected = cur == preset, onClick = null)
+                            androidx.compose.material3.RadioButton(selected = selectedPreset == preset, onClick = null)
                             Spacer(Modifier.width(8.dp))
                             HfwIconPreview(bg, out, fill, 32)
                             Text(preset.label(), modifier = Modifier.padding(start = 12.dp))
@@ -870,17 +872,29 @@ private fun AppIconRow(vm: HfwViewModel) {
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { vm.setAppIconNoBg(!noBg) }
+                            .clickable { selectedNoBg = !selectedNoBg }
                             .padding(vertical = 6.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
                     ) {
                         Text(stringResource(R.string.icon_transparent_bg), modifier = Modifier.weight(1f).padding(end = 12.dp))
-                        Switch(checked = noBg, onCheckedChange = { vm.setAppIconNoBg(it) })
+                        Switch(checked = selectedNoBg, onCheckedChange = { selectedNoBg = it })
                     }
                 }
             },
             confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        showPicker = false
+                        if (selectedPreset == AppIconPreset.CUSTOM) {
+                            showCustom = true
+                        } else {
+                            vm.setAppIconPreset(selectedPreset, selectedNoBg)
+                        }
+                    },
+                ) { Text(stringResource(R.string.custom_apply)) }
+            },
+            dismissButton = {
                 androidx.compose.material3.TextButton(onClick = { showPicker = false }) { Text(stringResource(R.string.protected_cancel)) }
             },
         )
