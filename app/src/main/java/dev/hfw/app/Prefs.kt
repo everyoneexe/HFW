@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import dev.hfw.data.ActivityEntry
 import dev.hfw.data.ActivityKind
+import dev.hfw.data.AppIconPreset
 import dev.hfw.data.AppSort
 import dev.hfw.data.IconSize
 import dev.hfw.data.ThemeMode
@@ -35,6 +36,18 @@ class Prefs(ctx: Context) {
     var customColor: Int
         get() = sp.getInt("customColor", 0xFF4F7CAC.toInt())
         set(v) = sp.edit().putInt("customColor", v).apply()
+    var appIconPreset: AppIconPreset
+        get() = enumOf("appIconPreset", AppIconPreset.DEFAULT)
+        set(v) = sp.edit().putInt("appIconPreset", v.ordinal).apply()
+    var customIconBg: Int
+        get() = sp.getInt("customIconBg", AppIconPreset.DARK.bg)
+        set(v) = sp.edit().putInt("customIconBg", v).apply()
+    var customIconOutline: Int
+        get() = sp.getInt("customIconOutline", AppIconPreset.DARK.outline)
+        set(v) = sp.edit().putInt("customIconOutline", v).apply()
+    var customIconFill: Int
+        get() = sp.getInt("customIconFill", AppIconPreset.DARK.fill)
+        set(v) = sp.edit().putInt("customIconFill", v).apply()
     var palette: Int
         get() = sp.getInt("palette", 0)
         set(v) = sp.edit().putInt("palette", v).apply()

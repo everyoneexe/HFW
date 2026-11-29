@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.background
@@ -87,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import dev.hfw.R
 import dev.hfw.HfwViewModel
 import dev.hfw.BuildConfig
+import dev.hfw.data.AppIconPreset
 import dev.hfw.data.Caps
 import dev.hfw.data.ModuleState
 import dev.hfw.data.IconSize
@@ -139,7 +141,7 @@ fun SettingsScreen(
         ) {
             // ---- appearance ----
             item(key = "appearance") {
-                Group(R.string.group_appearance, if (android.os.Build.VERSION.SDK_INT >= 31) 8 else 7) {
+                Group(R.string.group_appearance, if (android.os.Build.VERSION.SDK_INT >= 31) 9 else 8) {
                     ChoiceRow(
                         title = stringResource(R.string.set_theme),
                         options = listOf(
@@ -174,6 +176,7 @@ fun SettingsScreen(
                         onChange = { vm.uiScale = (it * 20).roundToInt() / 20f },
                     )
                     PaletteRow(vm)
+                    AppIconRow(vm)
                     SwitchRow(
                         icon = Icons.Rounded.Layers,
                         title = stringResource(R.string.set_reduce_motion),
@@ -754,6 +757,222 @@ private fun CustomColorDialog(initial: Int, onDismiss: () -> Unit, onApply: (Int
         },
         confirmButton = {
             androidx.compose.material3.TextButton(enabled = valid, onClick = { onApply(parseHex(hex) ?: current()) }) {
+                Text(stringResource(R.string.custom_apply))
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.protected_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun AppIconPreset.label(): String = stringResource(
+    when (this) {
+        AppIconPreset.DEFAULT -> R.string.icon_preset_default
+        AppIconPreset.DARK -> R.string.icon_preset_dark
+        AppIconPreset.PINK -> R.string.icon_preset_pink
+        AppIconPreset.BLUE -> R.string.icon_preset_blue
+        AppIconPreset.GREEN -> R.string.icon_preset_green
+        AppIconPreset.AMBER -> R.string.icon_preset_amber
+        AppIconPreset.CUSTOM -> R.string.icon_preset_custom
+    },
+)
+
+@Composable
+private fun HfwIconPreview(bg: Int, outline: Int, fill: Int, sizeDp: Int) {
+    val bmp = remember(bg, outline, fill, sizeDp) {
+        dev.hfw.app.HfwIconRenderer.renderBitmap(144, bg, outline, fill).asImageBitmap()
+    }
+    androidx.compose.foundation.Image(
+        bitmap = bmp,
+        contentDescription = null,
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape((sizeDp * 0.28f).dp)),
+    )
+}
+
+@Composable
+private fun AppIconRow(vm: HfwViewModel) {
+    var showPicker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var showCustom by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val cur = vm.appIconPreset
+    val (pBg, pOut, pFill) = if (cur == AppIconPreset.CUSTOM) {
+        Triple(vm.customIconBg, vm.customIconOutline, vm.customIconFill)
+    } else {
+        Triple(cur.bg, cur.outline, cur.fill)
+    }
+    RowCard(onClick = { showPicker = true }) {
+        SettingItem(
+            leadingContent = { HfwIconPreview(pBg, pOut, pFill, 32) },
+            headlineContent = { Text(stringResource(R.string.set_app_icon), fontWeight = FontWeight.Medium) },
+            supportingContent = { Text(cur.label()) },
+            trailingContent = {
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            },
+        )
+    }
+    if (showPicker) {
+        val presets = if (Caps.icon) AppIconPreset.entries else AppIconPreset.entries.filter { it != AppIconPreset.CUSTOM }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showPicker = false },
+            title = { Text(stringResource(R.string.set_app_icon)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    presets.forEach { preset ->
+                        val isCustom = preset == AppIconPreset.CUSTOM
+                        val (bg, out, fill) = if (isCustom) {
+                            Triple(vm.customIconBg, vm.customIconOutline, vm.customIconFill)
+                        } else {
+                            Triple(preset.bg, preset.outline, preset.fill)
+                        }
+                        androidx.compose.foundation.layout.Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    showPicker = false
+                                    if (isCustom) {
+                                        showCustom = true
+                                    } else {
+                                        vm.setAppIconPreset(preset)
+                                    }
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.RadioButton(selected = cur == preset, onClick = null)
+                            Spacer(Modifier.width(8.dp))
+                            HfwIconPreview(bg, out, fill, 32)
+                            Text(preset.label(), modifier = Modifier.padding(start = 12.dp))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showPicker = false }) { Text(stringResource(R.string.protected_cancel)) }
+            },
+        )
+    }
+    if (showCustom) {
+        CustomAppIconDialog(vm = vm, onDismiss = { showCustom = false })
+    }
+}
+
+@Composable
+private fun CustomAppIconDialog(vm: HfwViewModel, onDismiss: () -> Unit) {
+    var slot by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) } // 0=bg, 1=outline, 2=text
+    var bg by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(vm.customIconBg) }
+    var outline by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(vm.customIconOutline) }
+    var fill by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(vm.customIconFill) }
+
+    fun activeColor() = when (slot) { 0 -> bg; 1 -> outline; else -> fill }
+    fun setActiveColor(c: Int) {
+        when (slot) {
+            0 -> bg = c
+            1 -> outline = c
+            else -> fill = c
+        }
+    }
+
+    var hex by remember(slot) { mutableStateOf("%06X".format(activeColor() and 0xFFFFFF)) }
+    val hsv = remember(slot) {
+        FloatArray(3).also { android.graphics.Color.colorToHSV(activeColor(), it) }
+    }
+    var hue by remember(slot) { mutableStateOf(hsv[0]) }
+    var sat by remember(slot) { mutableStateOf(hsv[1]) }
+    var valV by remember(slot) { mutableStateOf(hsv[2]) }
+    fun parseHex(s: String): Int? = s.trim().removePrefix("#").takeIf { it.length == 6 }?.toIntOrNull(16)?.let { it or (0xFF shl 24) }
+    val valid = parseHex(hex) != null
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.icon_preset_custom)) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            ) {
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    HfwIconPreview(bg, outline, fill, 72)
+                }
+                androidx.compose.foundation.layout.Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                ) {
+                    val labels = listOf(
+                        stringResource(R.string.icon_custom_bg),
+                        stringResource(R.string.icon_custom_outline),
+                        stringResource(R.string.icon_custom_text),
+                    )
+                    labels.forEachIndexed { idx, label ->
+                        androidx.compose.material3.FilterChip(
+                            selected = slot == idx,
+                            onClick = { slot = idx },
+                            label = { Text(label) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Text(stringResource(R.string.custom_hue), style = MaterialTheme.typography.labelLarge)
+                androidx.compose.material3.Slider(
+                    value = hue,
+                    onValueChange = {
+                        hue = it
+                        val c = android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, valV))
+                        setActiveColor(c)
+                        hex = "%06X".format(c and 0xFFFFFF)
+                    },
+                    valueRange = 0f..360f,
+                )
+                Text(stringResource(R.string.custom_sat), style = MaterialTheme.typography.labelLarge)
+                androidx.compose.material3.Slider(
+                    value = sat,
+                    onValueChange = {
+                        sat = it
+                        val c = android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, valV))
+                        setActiveColor(c)
+                        hex = "%06X".format(c and 0xFFFFFF)
+                    },
+                    valueRange = 0f..1f,
+                )
+                androidx.compose.material3.Slider(
+                    value = valV,
+                    onValueChange = {
+                        valV = it
+                        val c = android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, valV))
+                        setActiveColor(c)
+                        hex = "%06X".format(c and 0xFFFFFF)
+                    },
+                    valueRange = 0f..1f,
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = hex,
+                    onValueChange = { v ->
+                        hex = v.trim().removePrefix("#").uppercase()
+                        parseHex(hex)?.let { c ->
+                            setActiveColor(c)
+                            val f = FloatArray(3)
+                            android.graphics.Color.colorToHSV(c, f)
+                            hue = f[0]; sat = f[1]; valV = f[2]
+                        }
+                    },
+                    prefix = { Text("#") },
+                    label = { Text(stringResource(R.string.custom_hex)) },
+                    isError = !valid,
+                    singleLine = true,
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                enabled = valid,
+                onClick = {
+                    vm.applyCustomAppIcon(bg, outline, fill)
+                    onDismiss()
+                },
+            ) {
                 Text(stringResource(R.string.custom_apply))
             }
         },

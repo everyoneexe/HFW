@@ -72,3 +72,18 @@ enum class ModuleState { UNKNOWN, VERIFIED, MISSING }
 
 /** What the selection bar can do to all selected apps at once. */
 enum class BulkAction { RESET_ALL, RESET_NAME, RESET_ICON, HIDE, SHOW }
+
+enum class AppIconPreset(
+    val alias: String?,
+    val bg: Int,
+    val outline: Int,
+    val fill: Int,
+) {
+    DEFAULT(".LauncherDefault", 0xFFF5F1EC.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt()),
+    DARK(".LauncherDark", 0xFF1E222D.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt()),
+    PINK(".LauncherPink", 0xFFF8A3C7.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt()),
+    BLUE(".LauncherBlue", 0xFFD4E4FA.toInt(), 0xFF1B3B6F.toInt(), 0xFF9EC5FE.toInt()),
+    GREEN(".LauncherGreen", 0xFFD8EAD6.toInt(), 0xFF1E4D2B.toInt(), 0xFF93C49D.toInt()),
+    AMBER(".LauncherAmber", 0xFFFBE4CE.toInt(), 0xFF6E350C.toInt(), 0xFFF6B885.toInt()),
+    CUSTOM(null, 0xFF1E222D.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt()),
+}

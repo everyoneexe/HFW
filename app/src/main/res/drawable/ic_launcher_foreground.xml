@@ -4,18 +4,18 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- rounded tile -->
+    <!-- Outer white outline -->
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M40,32 h28 a10,10 0 0 1 10,10 v24 a10,10 0 0 1 -10,10 h-28 a10,10 0 0 1 -10,-10 v-24 a10,10 0 0 1 10,-10 z" />
-    <!-- eye-off slash -->
-    <path
-        android:strokeColor="#FF4F378B"
-        android:strokeWidth="5"
+        android:pathData="M26,42 V66 M39,42 V66 M26,54 H39 M48,66 V42 H59 M48,53.5 H57 M67,42 L70.5,66 L74.5,51 L78.5,66 L82,42"
+        android:strokeColor="#FFFFFFFF"
         android:strokeLineCap="round"
-        android:pathData="M42,66 L66,42" />
-    <!-- dot -->
+        android:strokeLineJoin="round"
+        android:strokeWidth="11.5" />
+    <!-- Inner pink fill -->
     <path
-        android:fillColor="#FF4F378B"
-        android:pathData="M54,54 m-5,0 a5,5 0 1 0 10,0 a5,5 0 1 0 -10,0" />
+        android:pathData="M26,42 V66 M39,42 V66 M26,54 H39 M48,66 V42 H59 M48,53.5 H57 M67,42 L70.5,66 L74.5,51 L78.5,66 L82,42"
+        android:strokeColor="#FFFF559D"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6" />
 </vector>
