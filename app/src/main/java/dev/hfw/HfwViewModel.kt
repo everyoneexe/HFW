@@ -492,7 +492,10 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     fun setHidden(item: AppItem, hidden: Boolean) {
         val s = store.state
         val default = StateData(autoHide = s.autoHide, autoHideClone = s.autoHideClone).shouldHide(item.pkg, item.userId, item.isModule)
-        if (apply(listOf(Op.Hide(item.userId, item.pkg, if (hidden == default) null else hidden), Op.HideScope(item.userId, item.pkg, null)))) {
+        // With every default place switched off a plain "hidden" would hide the app nowhere and the switch could not stay on:
+        // give the app the standard places (everything except notifications) instead.
+        val scope = if (hidden && s.defaultHideMask() == 0) dev.hfw.state.HideScope.ALL and dev.hfw.state.HideScope.NOTIFICATIONS.inv() else null
+        if (apply(listOf(Op.Hide(item.userId, item.pkg, if (hidden == default) null else hidden), Op.HideScope(item.userId, item.pkg, scope)))) {
             log(if (hidden) ActivityKind.HIDDEN else ActivityKind.UNHIDDEN, item)
         }
     }
