@@ -284,5 +284,13 @@ class StateTests {
         assertEquals(1, calls)
     }
 
+    @Test fun aNewlyHiddenAppIsHiddenEverywhereExceptNotifications() {
+        val s = reduce(StateData(), Op.Hide(0, "com.example.hidden", true))
+        val mask = s.effectiveHideMask("com.example.hidden", 0, false)
+        assertEquals(HideScope.ALL and HideScope.NOTIFICATIONS.inv(), mask) // 7 of 8: the card shows 7/8
+        assertEquals(7, Integer.bitCount(mask))
+        assertFalse(s.shouldHideScope("com.example.hidden", 0, false, HideScope.NOTIFICATIONS))
+    }
+
     private object Identityless { const val SELF = "dev.hfw" }
 }

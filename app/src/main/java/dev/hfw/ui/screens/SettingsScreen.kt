@@ -348,32 +348,23 @@ fun SettingsScreen(
                 }
             }
 
-            // ---- advanced (hide scope) ----
-            if (Caps.hide) item(key = "advanced") {
-                Group(R.string.group_advanced, if (vm.advancedMode) 9 else 1) {
-                    SwitchRow(
-                        icon = Icons.Rounded.Tune,
-                        title = stringResource(R.string.set_advanced),
-                        subtitle = stringResource(R.string.set_advanced_sub),
-                        checked = vm.advancedMode,
-                        onChange = { vm.advancedMode = it },
+            // ---- where hidden apps are hidden by default (each app can override it on its detail screen) ----
+            if (Caps.hide) item(key = "hide_defaults") {
+                Group(R.string.group_hide_defaults, 9) {
+                    Text(
+                        stringResource(R.string.scope_global_sub),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
-                    if (vm.advancedMode) {
-                        Text(
-                            stringResource(R.string.scope_global_sub),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        )
-                        SwitchRow(Icons.Rounded.Home, stringResource(R.string.scope_launcher), stringResource(R.string.scope_launcher_sub), vm.hideLauncher, { vm.hideLauncher = it })
-                        SwitchRow(Icons.Rounded.Search, stringResource(R.string.scope_suggestions), stringResource(R.string.scope_suggestions_sub), vm.hideSuggestions, { vm.hideSuggestions = it })
-                        SwitchRow(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.scope_chooser), stringResource(R.string.scope_chooser_sub), vm.hideIntentChooser, { vm.hideIntentChooser = it })
-                        SwitchRow(Icons.Rounded.Bolt, stringResource(R.string.scope_shortcuts), stringResource(R.string.scope_shortcuts_sub), vm.hideShortcuts, { vm.hideShortcuts = it })
-                        SwitchRow(Icons.Rounded.Tune, stringResource(R.string.scope_shortcut_configs), stringResource(R.string.scope_shortcut_configs_sub), vm.hideShortcutConfigs, { vm.hideShortcutConfigs = it })
-                        SwitchRow(Icons.Rounded.Share, stringResource(R.string.scope_share_targets), stringResource(R.string.scope_share_targets_sub), vm.hideShareTargets, { vm.hideShareTargets = it })
-                        SwitchRow(Icons.Rounded.Widgets, stringResource(R.string.scope_widgets), stringResource(R.string.scope_widgets_sub), vm.hideWidgets, { vm.hideWidgets = it })
-                        SwitchRow(Icons.Rounded.NotificationsOff, stringResource(R.string.scope_notifications), stringResource(R.string.scope_notifications_sub), vm.hideNotifications, { vm.hideNotifications = it })
-                    }
+                    SwitchRow(Icons.Rounded.Home, stringResource(R.string.scope_launcher), stringResource(R.string.scope_launcher_sub), vm.hideLauncher, { vm.hideLauncher = it })
+                    SwitchRow(Icons.Rounded.Search, stringResource(R.string.scope_suggestions), stringResource(R.string.scope_suggestions_sub), vm.hideSuggestions, { vm.hideSuggestions = it })
+                    SwitchRow(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.scope_chooser), stringResource(R.string.scope_chooser_sub), vm.hideIntentChooser, { vm.hideIntentChooser = it })
+                    SwitchRow(Icons.Rounded.Bolt, stringResource(R.string.scope_shortcuts), stringResource(R.string.scope_shortcuts_sub), vm.hideShortcuts, { vm.hideShortcuts = it })
+                    SwitchRow(Icons.Rounded.Tune, stringResource(R.string.scope_shortcut_configs), stringResource(R.string.scope_shortcut_configs_sub), vm.hideShortcutConfigs, { vm.hideShortcutConfigs = it })
+                    SwitchRow(Icons.Rounded.Share, stringResource(R.string.scope_share_targets), stringResource(R.string.scope_share_targets_sub), vm.hideShareTargets, { vm.hideShareTargets = it })
+                    SwitchRow(Icons.Rounded.Widgets, stringResource(R.string.scope_widgets), stringResource(R.string.scope_widgets_sub), vm.hideWidgets, { vm.hideWidgets = it })
+                    SwitchRow(Icons.Rounded.NotificationsOff, stringResource(R.string.scope_notifications), stringResource(R.string.scope_notifications_sub), vm.hideNotifications, { vm.hideNotifications = it })
                 }
             }
 

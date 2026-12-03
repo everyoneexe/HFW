@@ -329,7 +329,7 @@ fun DetailScreen(
             SectionTitle(stringResource(R.string.detail_actions))
 
             if (Caps.hide) {
-                if (vm.advancedMode && !isSelf) {
+                if (!isSelf) {
                     HideScopeCard(vm, app, onToggleHide = requestHide)
                 } else {
                     ActionCard(
@@ -571,7 +571,7 @@ private fun InfoLine(label: String, value: String) {
     }
 }
 
-/** Advanced mode: the hide card grows downward on tap and the per-place switches slide in from the top. */
+/** The hide card grows downward on tap and the per-place switches slide in from the top. */
 @Composable
 private fun HideScopeCard(vm: HfwViewModel, app: AppItem, onToggleHide: (Boolean) -> Unit) {
     val scheme = MaterialTheme.colorScheme

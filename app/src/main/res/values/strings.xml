@@ -172,9 +172,7 @@
     <string name="msg_bulk_done">Done</string>
     <string name="msg_bulk_nothing">Nothing to change for the selected apps</string>
 
-    <string name="group_advanced">Advanced</string>
-    <string name="set_advanced">Advanced mode</string>
-    <string name="set_advanced_sub">Choose where each app is hidden, one by one</string>
+    <string name="group_hide_defaults">Hiding defaults</string>
     <string name="scope_global_sub">Default for hidden apps without a custom scope</string>
     <string name="scope_launcher">Launcher</string>
     <string name="scope_launcher_sub">App drawer and home screen</string>
