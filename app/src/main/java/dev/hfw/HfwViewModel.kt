@@ -144,10 +144,6 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     private var _sort by mutableStateOf(prefs.sort)
     var sort: AppSort get() = _sort; set(v) { _sort = v; prefs.sort = v }
 
-    private var _advanced by mutableStateOf(prefs.advancedMode)
-    /** Shows the per-app hide scope (Detail) and the default scope switches (Settings). */
-    var advancedMode: Boolean get() = _advanced; set(v) { _advanced = v; prefs.advancedMode = v }
-
     private var _showSystem by mutableStateOf(prefs.showSystemApps)
     /** System apps are not listed unless this is on (the switch in the sort menu). */
     var showSystemApps: Boolean get() = _showSystem; set(v) { _showSystem = v; prefs.showSystemApps = v }
@@ -496,7 +492,10 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     fun setHidden(item: AppItem, hidden: Boolean) {
         val s = store.state
         val default = StateData(autoHide = s.autoHide, autoHideClone = s.autoHideClone).shouldHide(item.pkg, item.userId, item.isModule)
-        if (apply(listOf(Op.Hide(item.userId, item.pkg, if (hidden == default) null else hidden), Op.HideScope(item.userId, item.pkg, null)))) {
+        // With every default place switched off a plain "hidden" would hide the app nowhere and the switch could not stay on:
+        // give the app the standard places (everything except notifications) instead.
+        val scope = if (hidden && s.defaultHideMask() == 0) dev.hfw.state.HideScope.ALL and dev.hfw.state.HideScope.NOTIFICATIONS.inv() else null
+        if (apply(listOf(Op.Hide(item.userId, item.pkg, if (hidden == default) null else hidden), Op.HideScope(item.userId, item.pkg, scope)))) {
             log(if (hidden) ActivityKind.HIDDEN else ActivityKind.UNHIDDEN, item)
         }
     }

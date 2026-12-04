@@ -70,9 +70,6 @@ class Prefs(ctx: Context) {
     var iconSize: IconSize
         get() = enumOf("iconSize", IconSize.PX_192)
         set(v) = sp.edit().putInt("iconSize", v.ordinal).apply()
-    var advancedMode: Boolean
-        get() = sp.getBoolean("advancedMode", false)
-        set(v) = sp.edit().putBoolean("advancedMode", v).apply()
 
     var showSystemApps: Boolean
         get() = sp.getBoolean("showSystemApps", false)
