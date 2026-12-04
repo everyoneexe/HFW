@@ -74,6 +74,7 @@ object LauncherHook {
             h.group("shortcuts") { hookGetShortcuts(h, clazz); hookShortcutService(h, classLoader); hookAppWidgets(h, classLoader) }
             h.group("resolve") { hookResolveAndEnabledChecks(h, clazz); hookQueryIntentActivities(h, classLoader) }
             h.group("notifications") { hookNotifications(h, classLoader) }
+            h.group("lists") { ListHooks.install(classLoader) }
         }
         if (android.os.Build.VERSION.SDK_INT >= 34) {
             h.group("overlays") { hookIdmapDaemon(h, classLoader) }
@@ -812,10 +813,11 @@ object LauncherHook {
                     val hideMainForLauncher = isMainQuery &&
                         !intent.hasCategory("de.robv.android.xposed.category.MODULE_SETTINGS") &&
                         (Callers.isLauncher(callingUid) || Callers.isLauncher(filterUid))
-                    val effectiveCanHide = !resolveForStart && snap.mayHideAnything() && (!isMainQuery || hideMainForLauncher)
+                    val searchMain = isMainQuery && !hideMainForLauncher && SearchCallers.isSearchCaller(callingUid)
+                    val effectiveCanHide = !resolveForStart && snap.mayHideAnything() && (!isMainQuery || hideMainForLauncher || searchMain)
                     val canLook = snap.mayCustomizeLooks()
                     if (!effectiveCanHide && !canLook) return
-                    val hideScope = if (isMainQuery) HideScope.LAUNCHER else HideScope.INTENT_CHOOSER
+                    val hideScope = if (searchMain) HideScope.SUGGESTIONS else if (isMainQuery) HideScope.LAUNCHER else HideScope.INTENT_CHOOSER
 
                     val userId = (param.args[userIdIdx] as? Int) ?: return
                     val be = Runtime.be()
