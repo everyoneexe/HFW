@@ -41,6 +41,10 @@ Each app can use the global defaults from Settings or its own custom hide mask:
 
 - [x] **Launcher & App Drawer** — removes the app from launchers and `LauncherApps` queries.
 - [x] **Suggestions** — hides the app from launcher/system app suggestions.
+
+> [!WARNING]
+> **Limitation:** this doesn't hide the app's info from the launcher's search results (e.g. the "Settings" result). A fix is in [#22](https://github.com/everyoneexe/HFW/pull/22), but it's on hold for now.
+
 - [x] **Shortcuts** — hides pinned and dynamic app shortcuts.
 - [x] **Shortcut Configs** — hides shortcut-creation screens from the widget and shortcut pickers.
 - [x] **Intent Chooser** — hides the app from "Open with" disambiguation dialogs.
