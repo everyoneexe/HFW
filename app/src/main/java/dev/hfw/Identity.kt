@@ -6,7 +6,7 @@ package dev.hfw
  */
 object Identity {
     const val APP_NAME = "HFW"
-    const val PACKAGE = "dev.hfw"
+    const val PACKAGE = "dev.everyoneexe.hfw"
     const val TAG = "HFW"
 
     /** system_server's own directory: `state`, `state.bak`, `icons/<pkg>.png`, `modcache.txt`. */

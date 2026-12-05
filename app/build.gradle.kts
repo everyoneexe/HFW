@@ -32,7 +32,7 @@ android {
         ?: ((System.currentTimeMillis() - 1_767_225_600_000L) / 60_000L).toInt().coerceAtLeast(1)
 
     defaultConfig {
-        applicationId = "dev.hfw"
+        applicationId = "dev.everyoneexe.hfw"
         minSdk = 26 // lower bound required by libxposed API 101
         targetSdk = 36
         versionCode = nextVersionCode
