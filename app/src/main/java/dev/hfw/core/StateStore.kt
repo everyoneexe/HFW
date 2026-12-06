@@ -216,17 +216,18 @@ internal object StateStore {
         val iconsDir = File(dir, "icons")
         val files = iconsDir.listFiles() ?: return
         val snap = snapshot
+        fun active(base: String): Boolean {
+            val sep = base.indexOf('_')
+            val userPrefix = if (sep > 0) base.substring(0, sep).toIntOrNull() else null
+            return if (userPrefix != null) (snap.icons[userPrefix]?.get(base.substring(sep + 1))?.iconRev ?: 0L) > 0L
+            else (snap.apps[base]?.iconRev ?: 0L) > 0L
+        }
         for (f in files) {
             if (!f.isFile || !f.name.endsWith(".png")) continue
             val base = f.name.removeSuffix(".png")
-            val sep = base.indexOf('_')
-            val userPrefix = if (sep > 0) base.substring(0, sep).toIntOrNull() else null
-            val active = if (userPrefix != null) {
-                (snap.icons[userPrefix]?.get(base.substring(sep + 1))?.iconRev ?: 0L) > 0L
-            } else {
-                (snap.apps[base]?.iconRev ?: 0L) > 0L
-            }
-            if (!active) runCatching { f.delete() }
+            // adaptive icons keep their layers next to the flat file: "<pkg>.fg.png", "<pkg>.bg.png", "<pkg>.mono.png"
+            val layerOf = listOf(".fg", ".bg", ".mono").firstOrNull { base.endsWith(it) }?.let { base.removeSuffix(it) }
+            if (!active(base) && !(layerOf != null && active(layerOf))) runCatching { f.delete() }
         }
     }
 }

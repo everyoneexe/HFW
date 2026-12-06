@@ -597,6 +597,39 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Applies an adaptive custom icon built from the user's own layer files. [bgColor] replaces [bg] when the background is
+     * one solid colour; a missing [mono] makes the hook derive the themed-icon layer from the foreground.
+     */
+    fun setLayeredIcon(item: AppItem, fg: Uri, bg: Uri?, bgColor: Int?, mono: Uri?, allProfiles: Boolean = false) {
+        viewModelScope.launch {
+            val png = withContext(Dispatchers.IO) {
+                val cr = getApplication<Application>().contentResolver
+                fun load(u: Uri) = IconCodec.decodeSampled({ cr.openInputStream(u) }, IconCodec.LAYER_PX)
+                val fgBmp = load(fg)
+                val bgBmp = if (bg != null) load(bg) else null
+                val monoBmp = if (mono != null) load(mono) else null
+                try {
+                    val readable = fgBmp != null && (bg == null || bgBmp != null) && (mono == null || monoBmp != null) && (bg != null || bgColor != null)
+                    if (!readable) null
+                    else IconCodec.encodeLayered(fgBmp!!, bgBmp, if (bg == null) bgColor else null, monoBmp, prefs.iconSize.px)
+                } finally {
+                    fgBmp?.recycle(); bgBmp?.recycle(); monoBmp?.recycle()
+                }
+            }
+            if (png == null) { _messages.tryEmit(R.string.msg_icon_unreadable); return@launch }
+            var any = false
+            for (t in targets(item, allProfiles)) {
+                val rev = store.nextIconRev(t.pkg, t.userId)
+                if (apply(listOf(Op.Icon(t.pkg, rev, t.userId)), "${t.userId}:${t.pkg}" to png)) any = true
+            }
+            if (any) {
+                log(ActivityKind.ICON_CHANGED, item)
+                watchOverlay()
+            }
+        }
+    }
+
     private fun reconcileOwnIconPreset(pkg: String) {
         if (pkg != Identity.PACKAGE) return
         val ownUser = android.os.Process.myUid() / 100_000

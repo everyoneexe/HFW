@@ -100,6 +100,7 @@ fun DetailScreen(
     var confirmReset by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
     var showIcons by remember { mutableStateOf(false) }
+    var showLayers by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
     // warnings: system apps and HFW itself. 0 = none, 1 = name pending, 2 = icon pending, 3 = hide (HFW only) pending
     val isSelf = app.pkg == dev.hfw.Identity.PACKAGE
@@ -486,10 +487,20 @@ fun DetailScreen(
                 picker.launch("image/*")
                 showIcons = false
             },
+            onLayered = {
+                showIcons = false
+                showLayers = true
+            },
             onReset = { vm.resetIcon(app, applyAll) },
             onDismiss = { showIcons = false },
             needsModuleBanner = vm.iconHealth == IconHealth.MODULE_MISSING || vm.iconHealth == IconHealth.INSTALLED_INEFFECTIVE,
             onSetupModule = onShowModule,
+        )
+    }
+    if (showLayers) {
+        dev.hfw.ui.components.LayeredIconSheet(
+            onApply = { fg, bg, bgColor, mono -> vm.setLayeredIcon(app, fg, bg, bgColor, mono, applyAll) },
+            onDismiss = { showLayers = false },
         )
     }
 }

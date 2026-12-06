@@ -3,6 +3,7 @@ package dev.hfw.core
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -14,6 +15,7 @@ import android.provider.Settings
 import dev.hfw.Identity
 import dev.hfw.data.DurableFiles
 import dev.hfw.state.IconColors
+import dev.hfw.state.LayeredIcon
 import dev.hfw.state.Limits
 import dev.hfw.state.Overlay
 import java.io.ByteArrayOutputStream
@@ -43,6 +45,11 @@ internal class IconOverlays {
     )
 
     val supported: Boolean get() = Build.VERSION.SDK_INT >= 34
+
+    private companion object {
+        const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
+        val LAYER_TAGS = listOf("fg", "bg", "mono")
+    }
 
     /** idmap2d died on our file descriptor (SELinux). Reset per round with [beginRound]; every package would fail alike. */
     @Volatile
@@ -113,6 +120,16 @@ internal class IconOverlays {
     private fun iconFileName(pkg: String, scopedUserId: Int? = null) =
         if (scopedUserId != null) "${scopedUserId}_$pkg.png" else "$pkg.png"
 
+    /** `<icon file>.fg.png` etc.: the layers of an adaptive custom icon sit next to the flat file. */
+    private fun layerFileName(pkg: String, scopedUserId: Int?, tag: String) = iconFileName(pkg, scopedUserId).removeSuffix(".png") + ".$tag.png"
+
+    private fun deleteLayerFiles(pkg: String, scopedUserId: Int?) {
+        for (tag in LAYER_TAGS) runCatching { File(iconDir(), layerFileName(pkg, scopedUserId, tag)).delete() }
+    }
+
+    /** One resource to override: a file (drawable / mipmap) or a plain colour. */
+    private class Entry(val resource: String, val file: File?, val color: Int?)
+
     private fun overlayManager(ctx: Context): Any? = ctx.getSystemService("overlay")
 
     fun isEnabled(ctx: Context, pkg: String, user: UserHandle, scopedUserId: Int? = null): Boolean {
@@ -144,14 +161,28 @@ internal class IconOverlays {
             if (pkg == Identity.PACKAGE) {
                 IconColors.decode(png)?.let { return applyOwnColors(ctx, a, om, users, scopedUserId, it, rev) }
             }
-            val res = runCatching { iconResources(ctx, pkg, users) }
+            val targets = runCatching { iconTargets(ctx, pkg, users) }
                 .onFailure { HealthLog.event("$pkg: icon resource lookup failed", it) }.getOrNull()
-                ?.takeIf { it.isNotEmpty() } ?: return Outcome(Overlay.FAILED, 0L)
+                ?.takeIf { it.second.isNotEmpty() } ?: return Outcome(Overlay.FAILED, 0L)
             val dir = iconDir()
             dir.mkdirs()
             dir.setExecutable(true, false)
             val file = File(dir, iconFileName(pkg, scopedUserId))
             DurableFiles.writeAtomically(file.path, png, worldReadable = true)
+
+            val layers = LayeredIcon.read(png)
+            val layerFiles = HashMap<String, File>()
+            if (layers != null) {
+                for ((tag, bytes) in listOf("fg" to layers.fg, "bg" to layers.bg, "mono" to layers.mono)) {
+                    if (bytes == null) continue
+                    val f = File(dir, layerFileName(pkg, scopedUserId, tag))
+                    DurableFiles.writeAtomically(f.path, bytes, worldReadable = true)
+                    layerFiles[tag] = f
+                }
+            }
+            for (tag in LAYER_TAGS) if (tag !in layerFiles) runCatching { File(dir, layerFileName(pkg, scopedUserId, tag)).delete() }
+            val (entries, how) = buildPlan(pkg, targets.first, targets.second, file, layers, layerFiles, a.setColor != null)
+            if (entries.isEmpty()) return Outcome(Overlay.FAILED, 0L)
 
             val sdk = Build.VERSION.SDK_INT
             // every density with the current SDK qualifier: beats whatever variant the app ships (mdpi..xxxhdpi, anydpi-v26)
@@ -160,7 +191,7 @@ internal class IconOverlays {
 
             var id: Any?
             try {
-                id = register(a, om, pkg, ovName, res, file, full)
+                id = register(a, om, pkg, ovName, entries, full)
             } catch (t: Throwable) {
                 HealthLog.event("overlay register failed for $pkg (${full.size} configs): ${root(t)}")
                 if (root(t).contains("DeadObject")) {
@@ -171,7 +202,7 @@ internal class IconOverlays {
                     return Outcome(Overlay.BLOCKED, 0L)
                 }
                 try {
-                    id = register(a, om, pkg, ovName, res, file, listOf(null))
+                    id = register(a, om, pkg, ovName, entries, listOf(null))
                     HealthLog.event("overlay for $pkg works with a single unqualified entry only")
                 } catch (t2: Throwable) {
                     HealthLog.event("overlay register failed for $pkg even with one entry: ${root(t2)}")
@@ -185,7 +216,7 @@ internal class IconOverlays {
                     return Outcome(Overlay.FAILED, 0L)
                 }
             }
-            return enableEverywhere(ctx, a, om, pkg, users, scopedUserId, id, rev, res.joinToString(" + "))
+            return enableEverywhere(ctx, a, om, pkg, users, scopedUserId, id, rev, how)
         } finally {
             Binder.restoreCallingIdentity(identity)
         }
@@ -256,6 +287,7 @@ internal class IconOverlays {
             HealthLog.event("removing overlay of $pkg failed: ${root(t)}")
         } finally {
             runCatching { File(iconDir(), iconFileName(pkg, scopedUserId)).delete() }
+            deleteLayerFiles(pkg, scopedUserId)
             Binder.restoreCallingIdentity(identity)
         }
     }
@@ -276,10 +308,10 @@ internal class IconOverlays {
     }
 
     /**
-     * Resource names ("pkg:mipmap/ic_launcher") of every icon the launcher can show for [pkg]: the application icon plus
+     * The app's resources and the ids of every icon the launcher can show for [pkg]: the application icon plus
      * the icon of each enabled launcher entry (activities and aliases often declare their own android:icon).
      */
-    private fun iconResources(ctx: Context, pkg: String, users: List<UserHandle>): List<String> {
+    private fun iconTargets(ctx: Context, pkg: String, users: List<UserHandle>): Pair<Resources, List<Int>> {
         val pm = ctx.packageManager
         val be = Runtime.be()
         // the app may exist only in the work profile: ask per user instead of assuming user 0
@@ -305,24 +337,123 @@ internal class IconOverlays {
             // disabled aliases are other logos of the app: leave them alone
             if (info.icon != 0 && info.enabled) ids.add(info.icon)
         }
-        if (ids.isEmpty()) {
-            HealthLog.event("$pkg has no icon resource; nothing to overlay")
-            return emptyList()
-        }
-        return ids.mapNotNull { id ->
-            runCatching { res.getResourceName(id) }.onFailure { HealthLog.event("$pkg: no name for icon 0x${Integer.toHexString(id)}", it) }.getOrNull()
-        }.distinct()
+        if (ids.isEmpty()) HealthLog.event("$pkg has no icon resource; nothing to overlay")
+        return res to ids.toList()
     }
 
-    /** Builds the overlay from [file] (one fd per config) and registers it; returns its OverlayIdentifier. */
-    private fun register(a: Api, om: Any, pkg: String, ovName: String, res: List<String>, file: File, configs: List<String?>): Any? {
+    private class Slots(val bg: Int, val fg: Int, val mono: Int)
+
+    /**
+     * The layer resources of an adaptive icon, read from its `<adaptive-icon>` XML. Null when the icon is not such an XML
+     * (a plain PNG). A layer is 0 when the app has none or declares it in a way that cannot be replaced by one file
+     * (inline vector, wrapped in an `<inset>`).
+     */
+    private fun readSlots(res: Resources, id: Int): Slots? {
+        val p = try { res.getXml(id) } catch (_: Throwable) { return null }
+        try {
+            var bg = 0
+            var fg = 0
+            var mono = 0
+            var ev = p.eventType
+            while (ev != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                if (ev == org.xmlpull.v1.XmlPullParser.START_TAG) {
+                    if (p.depth == 1 && p.name != "adaptive-icon") return null
+                    if (p.depth == 2) {
+                        val ref = p.getAttributeResourceValue(ANDROID_NS, "drawable", 0)
+                        when (p.name) {
+                            "background" -> bg = ref
+                            "foreground" -> fg = ref
+                            "monochrome" -> mono = ref
+                        }
+                    }
+                }
+                ev = p.next()
+            }
+            return Slots(bg, fg, mono)
+        } catch (_: Throwable) {
+            return null
+        } finally {
+            runCatching { p.close() }
+        }
+    }
+
+    /**
+     * Decides which resources get which file. Plain icons replace the whole icon resource with the flat PNG. Layered icons
+     * replace only the layer resources of icons that are adaptive XML, so the app's own mask, insets and shape logic stay;
+     * an icon whose layers cannot all be placed falls back to the flat PNG for that icon.
+     */
+    private fun buildPlan(
+        pkg: String,
+        res: Resources,
+        ids: List<Int>,
+        flat: File,
+        layers: LayeredIcon.Layers?,
+        layerFiles: Map<String, File>,
+        canColor: Boolean,
+    ): Pair<List<Entry>, String> {
+        val out = LinkedHashMap<String, Entry>()
+        val notes = ArrayList<String>()
+        fun nameOf(id: Int) = runCatching { res.getResourceName(id) }
+            .onFailure { HealthLog.event("$pkg: no name for icon 0x${Integer.toHexString(id)}", it) }.getOrNull()
+        fun flatFor(id: Int) {
+            val n = nameOf(id) ?: return
+            if (n !in out) out[n] = Entry(n, flat, null)
+        }
+        for (id in ids) {
+            if (layers == null) { flatFor(id); continue }
+            val slots = readSlots(res, id)
+            if (slots == null) { notes.add("flat(${nameOf(id)})"); flatFor(id); continue }
+            val fgFile = layerFiles["fg"]
+            val bgFile = layerFiles["bg"]
+            val monoFile = layerFiles["mono"] ?: fgFile // no monochrome of its own: the foreground's silhouette themes fine
+            val planned = ArrayList<Entry>()
+            var ok = true
+            if (fgFile != null) {
+                val n = if (slots.fg != 0) nameOf(slots.fg) else null
+                if (n != null) planned.add(Entry(n, fgFile, null)) else ok = false
+            }
+            if (ok && (bgFile != null || layers.bgColor != null)) {
+                val n = if (slots.bg != 0) nameOf(slots.bg) else null
+                val isColor = slots.bg != 0 && runCatching { res.getResourceTypeName(slots.bg) == "color" }.getOrDefault(false)
+                when {
+                    n == null -> ok = false
+                    isColor -> if (layers.bgColor != null && canColor) planned.add(Entry(n, null, layers.bgColor)) else ok = false
+                    bgFile != null -> planned.add(Entry(n, bgFile, null))
+                    else -> ok = false
+                }
+            }
+            if (!ok) {
+                notes.add("flat(${nameOf(id)})")
+                flatFor(id)
+                continue
+            }
+            if (slots.mono != 0 && monoFile != null) {
+                val n = nameOf(slots.mono)
+                val isColor = runCatching { res.getResourceTypeName(slots.mono) == "color" }.getOrDefault(false)
+                if (n != null && !isColor) planned.add(Entry(n, monoFile, null))
+            }
+            for (e in planned) out[e.resource] = e
+            notes.add("layers(${nameOf(id)})")
+        }
+        return out.values.toList() to out.values.joinToString(" + ") { it.resource } + if (notes.isEmpty()) "" else " [${notes.joinToString(", ")}]"
+    }
+
+    /** Builds the overlay from [entries] (one fd per file entry and config) and registers it; returns its OverlayIdentifier. */
+    private fun register(a: Api, om: Any, pkg: String, ovName: String, entries: List<Entry>, configs: List<String?>): Any? {
         val fds = ArrayList<ParcelFileDescriptor>()
         try {
             val builder = a.builderCtor.newInstance("android", ovName, pkg)
-            for (r in res) for (c in configs) {
-                val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                fds.add(fd)
-                a.setValue.invoke(builder, r, fd, c)
+            for (e in entries) {
+                if (e.color != null) {
+                    val setColor = a.setColor ?: throw IllegalStateException("colour overlays not available")
+                    setColor.invoke(builder, e.resource, 0x1c /* TYPE_INT_COLOR_ARGB8 */, e.color, null)
+                    continue
+                }
+                for (c in configs) {
+                    val fd = ParcelFileDescriptor.open(e.file, ParcelFileDescriptor.MODE_READ_ONLY)
+                    fds.add(fd)
+                    a.setValue.invoke(builder, e.resource, fd, c)
+                }
             }
             val overlay = a.build.invoke(builder)
             val tx = a.txBuilderCtor.newInstance()

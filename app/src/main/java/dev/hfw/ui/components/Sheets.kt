@@ -175,6 +175,7 @@ fun RenameSheet(app: AppItem, onSave: (String?) -> Unit, onDismiss: () -> Unit) 
 fun IconPickerSheet(
     app: AppItem,
     onGallery: () -> Unit,
+    onLayered: () -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
     needsModuleBanner: Boolean = false,
@@ -223,6 +224,9 @@ fun IconPickerSheet(
             Spacer(Modifier.height(20.dp))
             Button(onClick = onGallery, modifier = Modifier.fillMaxWidth().height(56.dp)) {
                 Text(stringResource(R.string.icon_from_gallery))
+            }
+            OutlinedButton(onClick = onLayered, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                Text(stringResource(R.string.layered_open))
             }
             if (app.iconChanged) {
                 TextButton(onClick = { onReset(); onDismiss() }, modifier = Modifier.fillMaxWidth()) {

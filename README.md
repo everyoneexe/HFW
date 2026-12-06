@@ -59,8 +59,25 @@ Names and icons work like hiding: set them globally or per profile, and reset th
 
 - [x] **Rename** — give any app a new name; the original name is always shown inside HFW.
 - [x] **Icons** — pick any image (it is cropped to a square) as an app's icon; system apps are supported too. On Android 14+ this needs the bundled SELinux module.
+- [x] **Adaptive icons** — build an icon from your own layer files (foreground, background, optional monochrome); see below.
 - [x] **Profiles** — change one profile only, or apply the name and icon to all profiles at once.
 - [x] **HFW's own icon** — choose a preset or build your own with the color picker.
+
+#### Adaptive icon guide
+
+Choose **Adaptive icon (layers)** in the icon sheet and pick the files yourself. HFW does not read icon packs or APKs.
+
+| Layer | What to pick |
+|---|---|
+| Foreground | A square PNG or WebP with a transparent background, ideally 432×432 px. |
+| Background | A square PNG or WebP, or one solid color from the color picker. |
+| Monochrome *(optional)* | A single-color silhouette on a transparent background, used by themed icons. If you skip it, the foreground's outline is used. |
+
+- Layers are 108 dp squares, but the launcher's shape only shows the middle 72 dp (the middle two thirds). Keep the subject inside that area.
+- Images are cropped to a square and shrunk to fit; very large or very detailed layers are reduced automatically.
+- Layers replace the app's own icon layers, so the shape follows your launcher. If an app's icon is not built from replaceable layers, HFW uses a flat version of your icon instead.
+- Themed icons only change when the launcher supports them and **Themed icons** is turned on.
+- Calendar-style apps with a changing icon (date, clock) and XML or vector layers are not supported yet.
 
 ## Requirements
 
