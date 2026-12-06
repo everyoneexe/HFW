@@ -476,7 +476,11 @@ internal class IconOverlays {
             if (slots.mono != 0 && monoFile != null) {
                 val n = nameOf(slots.mono)
                 val isColor = runCatching { res.getResourceTypeName(slots.mono) == "color" }.getOrDefault(false)
-                if (n != null && !isColor) planned.add(Entry(n, monoFile, null))
+                if (n != null && !isColor) {
+                    // Many apps point <monochrome> at the very drawable they use as <foreground>. One resource holds one file, so
+                    // the foreground (the normal look) wins; the themed icon then uses its shape.
+                    if (planned.any { it.resource == n }) notes.add("mono-shared") else planned.add(Entry(n, monoFile, null))
+                }
             }
             for (e in planned) out[e.resource] = e
             notes.add("layers(${nameOf(id)})")
