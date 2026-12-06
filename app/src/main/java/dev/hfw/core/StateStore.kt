@@ -226,7 +226,7 @@ internal object StateStore {
             if (!f.isFile || !f.name.endsWith(".png")) continue
             val base = f.name.removeSuffix(".png")
             // adaptive icons keep their layers next to the flat file: "<pkg>.fg.png", "<pkg>.bg.png", "<pkg>.mono.png"
-            val layerOf = listOf(".fg", ".bg", ".mono").firstOrNull { base.endsWith(it) }?.let { base.removeSuffix(it) }
+            val layerOf = listOf(".fg", ".bg", ".mono", ".fgc").firstOrNull { base.endsWith(it) }?.let { base.removeSuffix(it) }
             if (!active(base) && !(layerOf != null && active(layerOf))) runCatching { f.delete() }
         }
     }

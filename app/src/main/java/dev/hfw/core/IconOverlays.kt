@@ -5,7 +5,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Binder
 import android.os.Build
@@ -48,7 +51,7 @@ internal class IconOverlays {
 
     private companion object {
         const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
-        val LAYER_TAGS = listOf("fg", "bg", "mono")
+        val LAYER_TAGS = listOf("fg", "bg", "mono", "fgc")
     }
 
     /** idmap2d died on our file descriptor (SELinux). Reset per round with [beginRound]; every package would fail alike. */
@@ -181,7 +184,8 @@ internal class IconOverlays {
                 }
             }
             for (tag in LAYER_TAGS) if (tag !in layerFiles) runCatching { File(dir, layerFileName(pkg, scopedUserId, tag)).delete() }
-            val (entries, how) = buildPlan(pkg, targets.first, targets.second, file, layers, layerFiles, a.setColor != null)
+            val composedFg = File(dir, layerFileName(pkg, scopedUserId, "fgc"))
+            val (entries, how) = buildPlan(pkg, targets.first, targets.second, file, layers, layerFiles, a.setColor != null, composedFg)
             if (entries.isEmpty()) return Outcome(Overlay.FAILED, 0L)
 
             val sdk = Build.VERSION.SDK_INT
@@ -341,6 +345,34 @@ internal class IconOverlays {
         return res to ids.toList()
     }
 
+    /** Paints the background under the foreground layer into [out]: an opaque foreground that hides whatever the app's own background is. */
+    private fun composeFlatLayers(fg: File?, bg: File?, bgColor: Int?, out: File): Boolean {
+        if (fg == null) return false
+        val fgBmp = BitmapFactory.decodeFile(fg.path) ?: return false
+        var bgBmp: Bitmap? = null
+        val result = Bitmap.createBitmap(fgBmp.width, fgBmp.height, Bitmap.Config.ARGB_8888)
+        return try {
+            val canvas = Canvas(result)
+            if (bgColor != null) {
+                canvas.drawColor(bgColor)
+            } else {
+                val loaded = (if (bg != null) BitmapFactory.decodeFile(bg.path) else null) ?: return false
+                bgBmp = loaded
+                canvas.drawBitmap(loaded, null, Rect(0, 0, result.width, result.height), null)
+            }
+            canvas.drawBitmap(fgBmp, 0f, 0f, null)
+            val bytes = ByteArrayOutputStream()
+            result.compress(Bitmap.CompressFormat.PNG, 100, bytes)
+            DurableFiles.writeAtomically(out.path, bytes.toByteArray(), worldReadable = true)
+            true
+        } catch (t: Throwable) {
+            HealthLog.event("could not paint the background into the foreground layer: ${root(t)}")
+            false
+        } finally {
+            fgBmp.recycle(); bgBmp?.recycle(); result.recycle()
+        }
+    }
+
     private class Slots(val bg: Int, val fg: Int, val mono: Int)
 
     /**
@@ -390,6 +422,7 @@ internal class IconOverlays {
         layers: LayeredIcon.Layers?,
         layerFiles: Map<String, File>,
         canColor: Boolean,
+        composedFg: File,
     ): Pair<List<Entry>, String> {
         val out = LinkedHashMap<String, Entry>()
         val notes = ArrayList<String>()
@@ -408,6 +441,7 @@ internal class IconOverlays {
             val monoFile = layerFiles["mono"] ?: fgFile // no monochrome of its own: the foreground's silhouette themes fine
             val planned = ArrayList<Entry>()
             var ok = true
+            var compose = false
             if (fgFile != null) {
                 val n = if (slots.fg != 0) nameOf(slots.fg) else null
                 if (n != null) planned.add(Entry(n, fgFile, null)) else ok = false
@@ -417,10 +451,22 @@ internal class IconOverlays {
                 val isColor = slots.bg != 0 && runCatching { res.getResourceTypeName(slots.bg) == "color" }.getOrDefault(false)
                 when {
                     n == null -> ok = false
+                    // the app takes its background from another package (e.g. @android:color/black): an overlay on the app
+                    // cannot change that, so the background is painted into the foreground layer instead
+                    !n.startsWith("$pkg:") -> compose = true
                     isColor -> if (layers.bgColor != null && canColor) planned.add(Entry(n, null, layers.bgColor)) else ok = false
                     bgFile != null -> planned.add(Entry(n, bgFile, null))
                     else -> ok = false
                 }
+            }
+            if (ok && compose) {
+                val done = composeFlatLayers(fgFile, bgFile, layers.bgColor, composedFg)
+                val i = planned.indexOfFirst { it.file == fgFile }
+                if (done && i >= 0) {
+                    val old = planned[i]
+                    planned[i] = Entry(old.resource, composedFg, null)
+                    notes.add("bg-in-fg")
+                } else ok = false
             }
             if (!ok) {
                 notes.add("flat(${nameOf(id)})")
