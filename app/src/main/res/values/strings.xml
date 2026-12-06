@@ -75,8 +75,8 @@
     <string name="layered_not_chosen">Not chosen</string>
     <string name="layered_mono_auto">Uses the foreground</string>
     <string name="layered_bg_image">Image</string>
-    <string name="layered_bg_keep">Keeps the app's own</string>
-    <string name="layered_bg_keep_chip">App's own</string>
+    <string name="layered_bg_keep">Keeps the app\'s own</string>
+    <string name="layered_bg_keep_chip">App\'s own</string>
     <string name="layered_bg_color">Color</string>
     <string name="layered_preview_normal">Normal</string>
     <string name="layered_preview_themed">Themed</string>
