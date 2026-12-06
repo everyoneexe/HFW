@@ -35,6 +35,8 @@ HFW hooks `system_server` rather than modifying target APKs, so app data, signat
 - Detects Xposed modules automatically (classic and modern APIs), with per-app and bulk controls.
 - No `INTERNET` permission; all state stays local on-device.
 
+> **Not an HMA-OSS / Hide My Applist alternative:** HFW hides apps from user-facing system surfaces (launcher, shortcuts, widgets, share sheet, "Open with", notifications). It does **not** hide installed packages from other apps, banking/Play Integrity checks, or root/applist detectors.
+
 ### Where Apps Can Be Hidden (Hide Scopes)
 
 Each app can use the global defaults from Settings or its own custom hide mask:
