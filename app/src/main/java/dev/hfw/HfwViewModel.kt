@@ -617,13 +617,15 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     fgBmp?.recycle(); bgBmp?.recycle(); monoBmp?.recycle()
                 }
             }
-            if (png == null) { _messages.tryEmit(R.string.msg_icon_unreadable); return@launch }
-            var any = false
+            if (png == null) { _messages.trySend(R.string.msg_icon_unreadable); return@launch }
+            // One batch for every profile, like setIconFromUri: either all of them change or none does.
+            val ops = ArrayList<Op>()
+            val icons = ArrayList<Pair<String, ByteArray>>()
             for (t in targets(item, allProfiles)) {
-                val rev = store.nextIconRev(t.pkg, t.userId)
-                if (apply(listOf(Op.Icon(t.pkg, rev, t.userId)), "${t.userId}:${t.pkg}" to png)) any = true
+                ops.add(Op.Icon(t.pkg, store.nextIconRev(t.pkg, t.userId), t.userId))
+                icons.add("${t.userId}:${t.pkg}" to png)
             }
-            if (any) {
+            if (apply(ops, extraIcons = icons)) {
                 log(ActivityKind.ICON_CHANGED, item)
                 watchOverlay()
             }

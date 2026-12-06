@@ -489,7 +489,7 @@ internal class IconOverlays {
             val png = probeRedPng()
             DurableFiles.writeAtomically(file.path, png, worldReadable = true)
 
-            val id = register(a, om, pkg, ovName, listOf("$pkg:drawable/hfw_probe"), file, listOf(null))
+            val id = register(a, om, pkg, ovName, listOf(Entry("$pkg:drawable/hfw_probe", file, null)), listOf(null))
             val tx = a.txBuilderCtor.newInstance()
             a.txSetEnabled.invoke(tx, id, true, userId)
             a.commit.invoke(om, a.txBuild.invoke(tx))
