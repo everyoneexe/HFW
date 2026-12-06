@@ -54,13 +54,12 @@ object IconCodec {
      * Layers are shrunk step by step until the whole file fits the limit.
      */
     fun encodeLayered(fg: Bitmap, bg: Bitmap?, bgColor: Int?, mono: Bitmap?, flatPx: Int): ByteArray? {
-        if (bg == null && bgColor == null) return null
         val flatBitmap = composeFlat(fg, bg, bgColor, flatPx.coerceIn(128, Limits.MAX_ICON_PX)) ?: return null
         try {
             val flat = encodePng(flatBitmap, flatBitmap.width) ?: return null
             for (size in listOf(LAYER_PX, 324, 216)) {
                 val fgPng = layerPng(fg, size) ?: continue
-                val bgPng = if (bg != null) layerPng(bg, size) ?: continue else solidPng(bgColor ?: 0)
+                val bgPng = if (bg != null) layerPng(bg, size) ?: continue else if (bgColor != null) solidPng(bgColor) else null
                 val monoPng = if (mono != null) layerPng(mono, size) ?: continue else null
                 val out = LayeredIcon.attach(flat, LayeredIcon.Layers(fgPng, bgPng, monoPng, if (bg == null) bgColor else null), Limits.LAYERED_TARGET_BYTES)
                 if (out != null) return out

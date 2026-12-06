@@ -610,7 +610,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 val bgBmp = if (bg != null) load(bg) else null
                 val monoBmp = if (mono != null) load(mono) else null
                 try {
-                    val readable = fgBmp != null && (bg == null || bgBmp != null) && (mono == null || monoBmp != null) && (bg != null || bgColor != null)
+                    val readable = fgBmp != null && (bg == null || bgBmp != null) && (mono == null || monoBmp != null)
                     if (!readable) null
                     else IconCodec.encodeLayered(fgBmp!!, bgBmp, if (bg == null) bgColor else null, monoBmp, prefs.iconSize.px)
                 } finally {

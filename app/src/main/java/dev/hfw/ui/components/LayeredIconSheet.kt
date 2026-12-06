@@ -71,6 +71,7 @@ fun LayeredIconSheet(
     var bg by rememberSaveable { mutableStateOf<Uri?>(null) }
     var mono by rememberSaveable { mutableStateOf<Uri?>(null) }
     var bgIsColor by rememberSaveable { mutableStateOf(false) }
+    var bgNone by rememberSaveable { mutableStateOf(false) }
     var bgColor by rememberSaveable { mutableStateOf(0xFF3B6FD9.toInt()) }
     var colorValid by remember { mutableStateOf(true) }
     var slot by rememberSaveable { mutableStateOf(0) }
@@ -118,15 +119,17 @@ fun LayeredIconSheet(
             SlotRow(
                 title = stringResource(R.string.layered_bg),
                 state = when {
+                    bgNone -> stringResource(R.string.layered_bg_keep)
                     bgIsColor -> stringResource(R.string.layered_bg_color)
                     bg != null -> stringResource(R.string.layered_chosen)
                     else -> stringResource(R.string.layered_not_chosen)
                 },
-                onClick = { if (!bgIsColor) pick(SLOT_BG) },
+                onClick = { if (!bgIsColor && !bgNone) pick(SLOT_BG) },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-                FilterChip(selected = !bgIsColor, onClick = { bgIsColor = false }, label = { Text(stringResource(R.string.layered_bg_image)) })
-                FilterChip(selected = bgIsColor, onClick = { bgIsColor = true }, label = { Text(stringResource(R.string.layered_bg_color)) })
+                FilterChip(selected = !bgIsColor && !bgNone, onClick = { bgIsColor = false; bgNone = false }, label = { Text(stringResource(R.string.layered_bg_image)) })
+                FilterChip(selected = bgIsColor, onClick = { bgIsColor = true; bgNone = false }, label = { Text(stringResource(R.string.layered_bg_color)) })
+                FilterChip(selected = bgNone, onClick = { bgNone = true; bgIsColor = false }, label = { Text(stringResource(R.string.layered_bg_keep_chip)) })
             }
             if (bgIsColor) {
                 HfwColorPicker(
@@ -150,8 +153,8 @@ fun LayeredIconSheet(
             )
             val f = fg
             Button(
-                onClick = { if (f != null) { onApply(f, if (bgIsColor) null else bg, if (bgIsColor) bgColor else null, mono); onDismiss() } },
-                enabled = f != null && (bgIsColor && colorValid || !bgIsColor && bg != null),
+                onClick = { if (f != null) { onApply(f, if (bgIsColor || bgNone) null else bg, if (bgIsColor) bgColor else null, mono); onDismiss() } },
+                enabled = f != null && (bgNone || bgIsColor && colorValid || !bgIsColor && bg != null),
                 modifier = Modifier.fillMaxWidth().height(56.dp),
             ) { Text(stringResource(R.string.layered_apply)) }
             Spacer(Modifier.height(12.dp))

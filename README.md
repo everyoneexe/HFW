@@ -70,7 +70,7 @@ Choose **Adaptive icon (layers)** in the icon sheet and pick the files yourself.
 | Layer | What to pick |
 |---|---|
 | Foreground | A square PNG or WebP with a transparent background, ideally 432×432 px. |
-| Background | A square PNG or WebP, or one solid color from the color picker. |
+| Background | A square PNG or WebP, one solid color, or **App's own** to keep the app's background and change only the foreground. |
 | Monochrome *(optional)* | A single-color silhouette on a transparent background, used by themed icons. If you skip it, the foreground's outline is used. |
 
 - Layers are 108 dp squares, but the launcher's shape only shows the middle 72 dp (the middle two thirds). Keep the subject inside that area.
