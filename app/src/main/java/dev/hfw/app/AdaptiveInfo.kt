@@ -28,6 +28,19 @@ class AdaptiveInfo(
             null
         }
 
+        /**
+         * True when the app ships several launcher icons (activity-aliases) and lets the user choose between them in its own
+         * settings. HFW then changes the icon being shown right now, not the app's default one.
+         */
+        fun hasIconChoices(pm: PackageManager, pkg: String): Boolean = try {
+            val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
+                .addCategory(android.content.Intent.CATEGORY_LAUNCHER).setPackage(pkg)
+            pm.queryIntentActivities(intent, PackageManager.MATCH_DISABLED_COMPONENTS)
+                .mapNotNull { it.activityInfo?.icon?.takeIf { id -> id != 0 } }.toSet().size > 1
+        } catch (_: Throwable) {
+            false
+        }
+
         private fun launcherIconId(pm: PackageManager, pkg: String): Int {
             val component = pm.getLaunchIntentForPackage(pkg)?.component
             val activityIcon = if (component != null) runCatching { pm.getActivityInfo(component, 0).icon }.getOrDefault(0) else 0

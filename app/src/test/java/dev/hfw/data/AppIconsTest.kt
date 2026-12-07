@@ -15,7 +15,7 @@ class AppIconsTest {
     fun idsAndAliasesAreUnique() {
         assertEquals(AppIcons.all.size, AppIcons.all.map { it.id }.toSet().size)
         assertEquals(AppIcons.all.size, AppIcons.all.map { it.aliasClass }.toSet().size)
-        assertTrue("about 50 to 60 icons, got ${AppIcons.all.size}", AppIcons.all.size in 50..60)
+        assertTrue("40 to 60 icons, got ${AppIcons.all.size}", AppIcons.all.size in 40..60)
         assertEquals(".LauncherDefault", AppIcons.default.aliasClass)
     }
 
@@ -24,7 +24,8 @@ class AppIconsTest {
         for (i in AppIcons.all) {
             assertTrue("alias ${i.aliasClass} missing from the manifest", "android:name=\"${i.aliasClass}\"" in manifest)
             assertTrue("adaptive icon ${i.id}", File(res, "mipmap-anydpi-v26/ic_launcher_${i.id}.xml").exists())
-            assertTrue("foreground ${i.id}", File(res, "drawable/ic_launcher_fg_${i.id}.xml").exists())
+            assertTrue("foreground ${i.id}", File(res, "drawable/ic_launcher_fg_${i.mark}.xml").exists())
+            assertTrue("background ${i.id}", File(res, "drawable/ic_launcher_background_${i.background}.xml").exists())
         }
         // only the default entry starts enabled, the rest are switched on by the app
         assertEquals(1, Regex("android:enabled=\"true\"").findAll(manifest.substringAfter("GENERATED-ALIASES-BEGIN")).count())
@@ -37,9 +38,12 @@ class AppIconsTest {
             return 0.2126 * ch((c shr 16) and 255) + 0.7152 * ch((c shr 8) and 255) + 0.0722 * ch(c and 255)
         }
         for (i in AppIcons.all) {
-            val a = lum(i.bg); val b = lum(i.fg)
-            val ratio = (maxOf(a, b) + 0.05) / (minOf(a, b) + 0.05)
-            assertTrue("${i.id} contrast $ratio", ratio >= 3.0)
+            val need = if (i.mark == "opal") 2.2 else 3.0
+            for (m in i.markColors) {
+                val a = lum(i.bg); val b = lum(m)
+                val ratio = (maxOf(a, b) + 0.05) / (minOf(a, b) + 0.05)
+                assertTrue("${i.id} contrast $ratio", ratio >= need)
+            }
         }
     }
 

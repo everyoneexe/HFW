@@ -65,6 +65,7 @@
     <string name="icon_picker_hint">Pick an image. It is cropped to a square and applied system-wide.</string>
     <string name="icon_from_gallery">Choose from gallery</string>
     <string name="icon_reset">Restore original icon</string>
+    <string name="action_icon_own_choices">The app has its own icon choices. HFW changes the one shown now</string>
     <string name="layered_open">Adaptive icon (layers)</string>
     <string name="layered_title">Adaptive icon</string>
     <string name="layered_hint">Change only the layers you want, the others stay the app\'s own. Pick images (PNG or WebP); the icon follows your launcher\'s shape and can be themed.</string>

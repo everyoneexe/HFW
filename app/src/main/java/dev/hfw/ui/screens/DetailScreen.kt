@@ -346,6 +346,8 @@ fun DetailScreen(
                 Spacer(Modifier.height(12.dp))
             }
             if (Caps.icon) {
+                val appCtx = androidx.compose.ui.platform.LocalContext.current
+                val ownChoices = remember(app.pkg) { dev.hfw.app.AdaptiveInfo.hasIconChoices(appCtx.packageManager, app.pkg) }
                 ActionCard(
                     icon = Icons.Rounded.Image,
                     title = stringResource(R.string.action_icon),
@@ -355,6 +357,7 @@ fun DetailScreen(
                         app.iconChanged && (vm.iconHealth == IconHealth.UNKNOWN || vm.iconHealth == IconHealth.REBOOT_NEEDED) -> stringResource(R.string.icon_status_waiting)
                         app.iconChanged && app.iconStatus == Overlay.OK -> stringResource(R.string.icon_status_verified)
                         app.iconChanged -> stringResource(R.string.action_icon_pending)
+                        ownChoices -> stringResource(R.string.action_icon_own_choices)
                         else -> stringResource(R.string.action_icon_default)
                     },
                     onClick = {

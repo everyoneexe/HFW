@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.dp
 import dev.hfw.R
 import dev.hfw.HfwViewModel
 import dev.hfw.BuildConfig
+import dev.hfw.data.AppIcon
 import dev.hfw.data.AppIcons
 import dev.hfw.data.Caps
 import dev.hfw.data.IconHealth
@@ -1063,19 +1064,30 @@ private fun ThemeColorSheet(initial: Int, onDismiss: () -> Unit, onApply: (Int) 
 }
 
 @Composable
-private fun HfwIconPreview(bg: Int, fg: Int, sizeDp: Int) {
+private fun HfwIconPreview(icon: AppIcon, sizeDp: Int) {
     val glyph = remember { androidx.compose.ui.graphics.vector.PathParser().parsePathString(dev.hfw.ui.components.HfwGlyph.PATH).toPath() }
     val mod = Modifier
         .size(sizeDp.dp)
         .clip(androidx.compose.foundation.shape.CircleShape)
-        .background(Color(bg))
+        .background(Color(icon.bg))
     androidx.compose.foundation.Canvas(mod) {
         val k = size.minDimension / 72f
         withTransform({
             scale(k, k, androidx.compose.ui.geometry.Offset.Zero)
             translate(-18f, -18f)
         }) {
-            drawPath(glyph, Color(fg), style = androidx.compose.ui.graphics.drawscope.Fill)
+            val stops = icon.markColors.map { Color(it) }
+            if (stops.size == 1) {
+                drawPath(glyph, stops[0], style = androidx.compose.ui.graphics.drawscope.Fill)
+            } else {
+                // same direction as the opal mark of the launcher icon: bottom left to top right
+                val brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                    colors = stops,
+                    start = androidx.compose.ui.geometry.Offset(24f, 64f),
+                    end = androidx.compose.ui.geometry.Offset(84f, 43f),
+                )
+                drawPath(glyph, brush, style = androidx.compose.ui.graphics.drawscope.Fill)
+            }
         }
     }
 }
@@ -1087,7 +1099,7 @@ private fun AppIconRow(vm: HfwViewModel) {
     val cur = vm.appIcon
     RowCard(onClick = { showPicker = true }) {
         SettingItem(
-            leadingContent = { HfwIconPreview(cur.bg, cur.fg, 32) },
+            leadingContent = { HfwIconPreview(cur, 32) },
             headlineContent = { Text(stringResource(R.string.set_app_icon), fontWeight = FontWeight.Medium) },
             supportingContent = { Text(cur.name) },
             trailingContent = {
@@ -1126,7 +1138,7 @@ private fun AppIconRow(vm: HfwViewModel) {
                             .clickable { selected = icon }
                             .semantics { semanticsSelected = on; contentDescription = icon.name },
                         contentAlignment = Alignment.Center,
-                    ) { HfwIconPreview(icon.bg, icon.fg, if (on) 44 else 56) }
+                    ) { HfwIconPreview(icon, if (on) 44 else 56) }
                 }
             }
             Text(

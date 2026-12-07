@@ -667,25 +667,26 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
      * enable the new one with flag 0 so the system restarts the process cleanly instead of leaving it half-switched.
      */
     fun setAppIcon(icon: AppIcon) {
+        // Save the choice first: enabling the alias restarts the process, so nothing after it is guaranteed to run.
+        _appIconId = icon.id
+        prefs.appIconId = icon.id
         viewModelScope.launch {
             iconMutex.withLock {
-                withContext(Dispatchers.IO) { switchLauncherAlias(icon) }
-                _appIconId = icon.id
-                prefs.appIconId = icon.id
+                withContext(Dispatchers.IO) { switchLauncherAlias(icon, restart = true) }
             }
         }
     }
 
     /**
-     * Makes sure the saved icon is the one enabled. An update that removes an alias the user had enabled (or leaves the
-     * default one disabled by an older switch) would otherwise leave the app without a launcher entry.
+     * Makes sure the saved icon is the one enabled, without restarting anything. An update that removes an alias the user
+     * had enabled would otherwise leave the app without a launcher entry.
      */
     private fun ensureLauncherAlias() {
         val ctx = getApplication<Application>()
         val pm = ctx.packageManager
         val want = AppIcons.byId(prefs.appIconId)
         if (isAliasEnabled(pm, ctx.packageName, want)) return
-        runCatching { switchLauncherAlias(want) }
+        runCatching { switchLauncherAlias(want, restart = false) }
     }
 
     /**
@@ -702,7 +703,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             else -> false
         }
 
-    private fun switchLauncherAlias(target: AppIcon) {
+    private fun switchLauncherAlias(target: AppIcon, restart: Boolean) {
         val ctx = getApplication<Application>()
         val pm = ctx.packageManager
         val pkg = ctx.packageName
@@ -711,7 +712,11 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             if (other.id == target.id || !isAliasEnabled(pm, pkg, other)) continue
             pm.setComponentEnabledSetting(cn(other), android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.DONT_KILL_APP)
         }
-        pm.setComponentEnabledSetting(cn(target), android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, 0)
+        pm.setComponentEnabledSetting(
+            cn(target),
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            if (restart) 0 else android.content.pm.PackageManager.DONT_KILL_APP,
+        )
     }
 
     private fun resetOwnIconColors(): Boolean {
