@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import dev.hfw.state.LayeredIcon
 import dev.hfw.state.Limits
+import dev.hfw.state.Silhouette
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 
@@ -53,14 +54,17 @@ object IconCodec {
      * icons. The PNG is the flat rendering (what a non-adaptive icon slot shows) carrying the layers inside; see [LayeredIcon].
      * Layers are shrunk step by step until the whole file fits the limit.
      */
-    fun encodeLayered(fg: Bitmap, bg: Bitmap?, bgColor: Int?, mono: Bitmap?, flatPx: Int): ByteArray? {
-        val flatBitmap = composeFlat(fg, bg, bgColor, flatPx.coerceIn(128, Limits.MAX_ICON_PX)) ?: return null
+    fun encodeLayered(fg: Bitmap?, bg: Bitmap?, bgColor: Int?, mono: Bitmap?, flatPx: Int): ByteArray? {
+        if (fg == null && bg == null && bgColor == null && mono == null) return null
+        // every layer is optional; the flat picture shows whatever was given (it is what the app list and a non-layered icon slot use)
+        val flatBitmap = composeFlat(fg ?: mono, bg, bgColor, flatPx.coerceIn(128, Limits.MAX_ICON_PX)) ?: return null
         try {
             val flat = encodePng(flatBitmap, flatBitmap.width) ?: return null
             for (size in listOf(LAYER_PX, 324, 216)) {
-                val fgPng = layerPng(fg, size) ?: continue
+                val fgPng = if (fg != null) layerPng(fg, size) ?: continue else null
                 val bgPng = if (bg != null) layerPng(bg, size) ?: continue else if (bgColor != null) solidPng(bgColor) else null
-                val monoPng = if (mono != null) layerPng(mono, size) ?: continue else null
+                // no monochrome file: a clean one-colour shape of the foreground, not its soft shadows
+                val monoPng = if (mono != null) layerPng(mono, size) ?: continue else if (fg != null) silhouettePng(fg, size) ?: continue else null
                 val out = LayeredIcon.attach(flat, LayeredIcon.Layers(fgPng, bgPng, monoPng, if (bg == null) bgColor else null), Limits.LAYERED_TARGET_BYTES)
                 if (out != null) return out
             }
@@ -74,12 +78,12 @@ object IconCodec {
      * What a launcher that ignores layers should show: the 72 dp window in the middle of the 108 dp layers (the part an
      * adaptive mask can reveal), background first, foreground on top.
      */
-    fun composeFlat(fg: Bitmap, bg: Bitmap?, bgColor: Int?, px: Int): Bitmap? = try {
+    fun composeFlat(fg: Bitmap?, bg: Bitmap?, bgColor: Int?, px: Int): Bitmap? = try {
         val out = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         if (bg != null) drawWindow(canvas, bg, px, paint) else if (bgColor != null) canvas.drawColor(bgColor)
-        drawWindow(canvas, fg, px, paint)
+        if (fg != null) drawWindow(canvas, fg, px, paint)
         out
     } catch (_: Throwable) {
         null
@@ -103,6 +107,29 @@ object IconCodec {
         return try {
             ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
         } finally {
+            if (scaled !== square) scaled.recycle()
+            if (square !== src) square.recycle()
+        }
+    }
+
+    /** [src] as a [size] px layer reduced to one black shape (see [Silhouette]); null when it cannot be read. */
+    private fun silhouettePng(src: Bitmap, size: Int): ByteArray? {
+        val side = minOf(src.width, src.height)
+        if (side <= 0) return null
+        val square = if (src.width == src.height) src else Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+        val scaled = if (square.width == size) square else Bitmap.createScaledBitmap(square, size, size, true)
+        var shape: Bitmap? = null
+        return try {
+            val px = IntArray(size * size)
+            scaled.getPixels(px, 0, size, 0, 0, size, size)
+            val mask = Silhouette.mask(IntArray(px.size) { px[it] ushr 24 }, size, size, closeRadius = maxOf(2, size / 100))
+            val made = Bitmap.createBitmap(IntArray(mask.size) { mask[it] shl 24 }, size, size, Bitmap.Config.ARGB_8888)
+            shape = made
+            ByteArrayOutputStream().also { made.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        } catch (_: Throwable) {
+            null
+        } finally {
+            shape?.recycle()
             if (scaled !== square) scaled.recycle()
             if (square !== src) square.recycle()
         }

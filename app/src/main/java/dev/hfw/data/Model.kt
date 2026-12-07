@@ -100,7 +100,8 @@ enum class AppIconPreset(
     val fill: Int,
     private val aliasBase: String?,
 ) {
-    DEFAULT(0xFFF5F1EC.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt(), "${dev.hfw.Identity.PACKAGE}.LauncherDefault"),
+    // just the text: no background, no outline (the colours of the icon resources)
+    DEFAULT(0x00000000, 0x00000000, 0xFFF4B6C8.toInt(), "${dev.hfw.Identity.PACKAGE}.LauncherDefault"),
     DARK(0xFF1E222D.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt(), "${dev.hfw.Identity.PACKAGE}.LauncherDark"),
     PINK(0xFFF8A3C7.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF559D.toInt(), "${dev.hfw.Identity.PACKAGE}.LauncherPink"),
     BLUE(0xFFD4E4FA.toInt(), 0xFF1B3B6F.toInt(), 0xFF9EC5FE.toInt(), "${dev.hfw.Identity.PACKAGE}.LauncherBlue"),

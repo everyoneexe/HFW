@@ -3,10 +3,12 @@ package dev.hfw.ui.components
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,10 +18,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -48,6 +55,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.hfw.R
+import dev.hfw.app.AdaptiveInfo
 import dev.hfw.app.IconCodec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -57,21 +65,26 @@ private const val SLOT_FG = 1
 private const val SLOT_BG = 2
 private const val SLOT_MONO = 3
 
+private const val BG_IMAGE = 0
+private const val BG_COLOR = 1
+private const val BG_OWN = 2
+
 /**
  * Builds an adaptive icon from the user's own files: foreground, background (image or one colour) and an optional
  * monochrome layer for themed icons. The preview uses the system's own icon mask.
  */
 @Composable
 fun LayeredIconSheet(
-    onApply: (fg: Uri, bg: Uri?, bgColor: Int?, mono: Uri?) -> Unit,
+    pkg: String,
+    onApply: (fg: Uri?, bg: Uri?, bgColor: Int?, mono: Uri?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val ctx = LocalContext.current
     var fg by rememberSaveable { mutableStateOf<Uri?>(null) }
     var bg by rememberSaveable { mutableStateOf<Uri?>(null) }
     var mono by rememberSaveable { mutableStateOf<Uri?>(null) }
-    var bgIsColor by rememberSaveable { mutableStateOf(false) }
-    var bgNone by rememberSaveable { mutableStateOf(false) }
+    var bgMode by rememberSaveable { mutableStateOf(BG_OWN) }
     var bgColor by rememberSaveable { mutableStateOf(0xFF3B6FD9.toInt()) }
     var colorValid by remember { mutableStateOf(true) }
     var slot by rememberSaveable { mutableStateOf(0) }
@@ -88,6 +101,21 @@ fun LayeredIconSheet(
     val fgImg by rememberLayerBitmap(fg)
     val bgImg by rememberLayerBitmap(bg)
     val monoImg by rememberLayerBitmap(mono)
+    // how this app builds its icon: decides what each row says and which combinations can work
+    val info by produceState<AdaptiveInfo?>(null, pkg) { value = withContext(Dispatchers.IO) { AdaptiveInfo.read(ctx.packageManager, pkg) } }
+
+    val bgChosen = (bgMode == BG_COLOR && colorValid) || (bgMode == BG_IMAGE && bg != null)
+    val anyLayer = fg != null || mono != null || bgChosen
+    val i = info
+    // a layer on its own needs something to replace; say why when it cannot work instead of applying nothing
+    val blocked: Int? = when {
+        fg != null || i == null || !anyLayer -> null
+        !i.adaptive -> R.string.layered_need_fg_flat
+        bgChosen && i.backgroundForeign -> R.string.layered_need_fg_system_bg
+        !bgChosen && mono != null && i.monochromeShared -> R.string.layered_need_fg_shared
+        !bgChosen && mono != null && !i.hasMonochrome -> R.string.layered_need_fg_no_mono
+        else -> null
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
@@ -104,7 +132,7 @@ fun LayeredIconSheet(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
                 PreviewTile(stringResource(R.string.layered_preview_normal)) {
-                    Layers(fgImg, if (bgIsColor) null else bgImg, if (bgIsColor) Color(bgColor) else null, null, null)
+                    Layers(fgImg, if (bgMode == BG_IMAGE) bgImg else null, if (bgMode == BG_COLOR) Color(bgColor) else null, null, null)
                 }
                 PreviewTile(stringResource(R.string.layered_preview_themed)) {
                     Layers(null, null, scheme.primaryContainer, monoImg ?: fgImg, scheme.onPrimaryContainer)
@@ -113,25 +141,32 @@ fun LayeredIconSheet(
             Spacer(Modifier.height(16.dp))
             SlotRow(
                 title = stringResource(R.string.layered_fg),
-                state = if (fg != null) stringResource(R.string.layered_chosen) else stringResource(R.string.layered_not_chosen),
+                text = if (i != null && !i.adaptive) stringResource(R.string.layered_state_flat) else stringResource(R.string.layered_state_own),
+                thumb = fgImg,
+                chosen = fg != null,
+                onClear = { fg = null },
                 onClick = { pick(SLOT_FG) },
             )
             SlotRow(
                 title = stringResource(R.string.layered_bg),
-                state = when {
-                    bgNone -> stringResource(R.string.layered_bg_keep)
-                    bgIsColor -> stringResource(R.string.layered_bg_color)
-                    bg != null -> stringResource(R.string.layered_chosen)
+                text = when {
+                    bgMode == BG_OWN && i != null && i.backgroundForeign -> stringResource(R.string.layered_state_system_bg)
+                    bgMode == BG_OWN -> stringResource(R.string.layered_state_own)
+                    bgMode == BG_COLOR -> stringResource(R.string.layered_bg_color)
                     else -> stringResource(R.string.layered_not_chosen)
                 },
-                onClick = { if (!bgIsColor && !bgNone) pick(SLOT_BG) },
+                thumb = if (bgMode == BG_IMAGE) bgImg else null,
+                swatch = if (bgMode == BG_COLOR) Color(bgColor) else null,
+                chosen = bgMode == BG_IMAGE && bg != null,
+                onClear = { bg = null },
+                onClick = { if (bgMode == BG_IMAGE) pick(SLOT_BG) },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-                FilterChip(selected = !bgIsColor && !bgNone, onClick = { bgIsColor = false; bgNone = false }, label = { Text(stringResource(R.string.layered_bg_image)) })
-                FilterChip(selected = bgIsColor, onClick = { bgIsColor = true; bgNone = false }, label = { Text(stringResource(R.string.layered_bg_color)) })
-                FilterChip(selected = bgNone, onClick = { bgNone = true; bgIsColor = false }, label = { Text(stringResource(R.string.layered_bg_keep_chip)) })
+                FilterChip(selected = bgMode == BG_IMAGE, onClick = { bgMode = BG_IMAGE }, label = { Text(stringResource(R.string.layered_bg_image)) })
+                FilterChip(selected = bgMode == BG_COLOR, onClick = { bgMode = BG_COLOR }, label = { Text(stringResource(R.string.layered_bg_color)) })
+                FilterChip(selected = bgMode == BG_OWN, onClick = { bgMode = BG_OWN }, label = { Text(stringResource(R.string.layered_own_chip)) })
             }
-            if (bgIsColor) {
+            if (bgMode == BG_COLOR) {
                 HfwColorPicker(
                     color = bgColor,
                     onColor = { bgColor = it },
@@ -141,7 +176,15 @@ fun LayeredIconSheet(
             }
             SlotRow(
                 title = stringResource(R.string.layered_mono),
-                state = if (mono != null) stringResource(R.string.layered_chosen) else stringResource(R.string.layered_mono_auto),
+                text = when {
+                    i != null && !i.hasMonochrome -> stringResource(R.string.layered_state_no_mono)
+                    i != null && i.monochromeShared -> stringResource(R.string.layered_state_shared)
+                    fg != null -> stringResource(R.string.layered_state_auto)
+                    else -> stringResource(R.string.layered_state_own)
+                },
+                thumb = monoImg,
+                chosen = mono != null,
+                onClear = { mono = null },
                 onClick = { pick(SLOT_MONO) },
             )
             Text(
@@ -151,10 +194,21 @@ fun LayeredIconSheet(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
             )
-            val f = fg
+            if (blocked != null) {
+                Text(
+                    stringResource(blocked),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.error,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
             Button(
-                onClick = { if (f != null) { onApply(f, if (bgIsColor || bgNone) null else bg, if (bgIsColor) bgColor else null, mono); onDismiss() } },
-                enabled = f != null && (bgNone || bgIsColor && colorValid || !bgIsColor && bg != null),
+                onClick = {
+                    onApply(fg, if (bgMode == BG_IMAGE) bg else null, if (bgMode == BG_COLOR) bgColor else null, mono)
+                    onDismiss()
+                },
+                enabled = anyLayer && blocked == null && !(bgMode == BG_COLOR && !colorValid),
                 modifier = Modifier.fillMaxWidth().height(56.dp),
             ) { Text(stringResource(R.string.layered_apply)) }
             Spacer(Modifier.height(12.dp))
@@ -172,14 +226,42 @@ private fun rememberLayerBitmap(uri: Uri?): androidx.compose.runtime.State<Image
     }
 }
 
+/** One layer: its name, and either a note ("App's own", what this app allows) or a small picture of the chosen file with a clear button. */
 @Composable
-private fun SlotRow(title: String, state: String, onClick: () -> Unit) {
+private fun SlotRow(
+    title: String,
+    text: String,
+    thumb: ImageBitmap?,
+    chosen: Boolean,
+    onClear: () -> Unit,
+    onClick: () -> Unit,
+    swatch: Color? = null,
+) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Text(state, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (swatch != null) {
+            Box(Modifier.size(32.dp).clip(CircleShape).background(swatch))
+        } else if (chosen && thumb != null) {
+            Image(
+                bitmap = thumb,
+                contentDescription = null,
+                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+            )
+            IconButton(onClick = onClear, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.layered_clear), modifier = Modifier.size(20.dp))
+            }
+        } else {
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1.2f),
+            )
+        }
     }
 }
 

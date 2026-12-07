@@ -499,6 +499,7 @@ fun DetailScreen(
     }
     if (showLayers) {
         dev.hfw.ui.components.LayeredIconSheet(
+            pkg = app.pkg,
             onApply = { fg, bg, bgColor, mono -> vm.setLayeredIcon(app, fg, bg, bgColor, mono, applyAll) },
             onDismiss = { showLayers = false },
         )

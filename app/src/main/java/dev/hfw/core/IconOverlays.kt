@@ -435,7 +435,11 @@ internal class IconOverlays {
         for (id in ids) {
             if (layers == null) { flatFor(id); continue }
             val slots = readSlots(res, id)
-            if (slots == null) { notes.add("flat(${nameOf(id)})"); flatFor(id); continue }
+            if (slots == null) {
+                // not a layered icon: a flat picture can only come from a foreground; layers alone have nothing to replace
+                if (layers.fg == null) { notes.add("skipped(${nameOf(id)}: not layered)"); continue }
+                notes.add("flat(${nameOf(id)})"); flatFor(id); continue
+            }
             val fgFile = layerFiles["fg"]
             val bgFile = layerFiles["bg"]
             val monoFile = layerFiles["mono"] ?: fgFile // no monochrome of its own: the foreground's silhouette themes fine
@@ -469,6 +473,7 @@ internal class IconOverlays {
                 } else ok = false
             }
             if (!ok) {
+                if (layers.fg == null) { notes.add("skipped(${nameOf(id)}: layers cannot be placed)"); continue }
                 notes.add("flat(${nameOf(id)})")
                 flatFor(id)
                 continue
@@ -479,7 +484,13 @@ internal class IconOverlays {
                 if (n != null && !isColor) {
                     // Many apps point <monochrome> at the very drawable they use as <foreground>. One resource holds one file, so
                     // the foreground (the normal look) wins; the themed icon then uses its shape.
-                    if (planned.any { it.resource == n }) notes.add("mono-shared") else planned.add(Entry(n, monoFile, null))
+                    val sharedWithFg = slots.fg != 0 && nameOf(slots.fg) == n
+                    when {
+                        planned.any { it.resource == n } -> notes.add("mono-shared")
+                        // only a monochrome file was given and the app uses that drawable for the normal icon too: leave it alone
+                        sharedWithFg -> notes.add("mono-shared-skipped")
+                        else -> planned.add(Entry(n, monoFile, null))
+                    }
                 }
             }
             for (e in planned) out[e.resource] = e

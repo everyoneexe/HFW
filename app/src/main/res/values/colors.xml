@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Launcher icon colours. The hook overlays these three values for custom colours. -->
-    <color name="hfw_icon_bg">#FFF5F1EC</color>
-    <color name="hfw_icon_outline">#FFFFFFFF</color>
-    <color name="hfw_icon_fill">#FFFF559D</color>
+    <!-- Launcher icon colours. The default icon is just the text (no background, no outline); the hook overlays these three values for custom colours. -->
+    <color name="hfw_icon_bg">#00000000</color>
+    <color name="hfw_icon_outline">#00000000</color>
+    <color name="hfw_icon_fill">#FFF4B6C8</color>
+
+    <color name="hfw_icon_none">#00000000</color>
 
     <color name="hfw_icon_dark_bg">#FF1E222D</color>
     <color name="hfw_icon_pink_bg">#FFF8A3C7</color>
+    <color name="hfw_icon_dark_outline">#FFFFFFFF</color>
+    <color name="hfw_icon_dark_fill">#FFFF559D</color>
+    <color name="hfw_icon_pink_outline">#FFFFFFFF</color>
+    <color name="hfw_icon_pink_fill">#FFFF559D</color>
     <color name="hfw_icon_blue_bg">#FFD4E4FA</color>
     <color name="hfw_icon_blue_outline">#FF1B3B6F</color>
     <color name="hfw_icon_blue_fill">#FF9EC5FE</color>

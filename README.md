@@ -65,17 +65,19 @@ Names and icons work like hiding: set them globally or per profile, and reset th
 
 #### Adaptive icon guide
 
-Choose **Adaptive icon (layers)** in the icon sheet and pick the files yourself. HFW does not read icon packs or APKs.
+Choose **Adaptive icon (layers)** in the icon sheet and pick the files yourself. HFW does not read icon packs or APKs. Every layer is optional: what you leave as **App's own** stays as the app made it, so you can change the foreground alone, or only the background.
 
 | Layer | What to pick |
 |---|---|
 | Foreground | A square PNG or WebP with a transparent background, ideally 432×432 px. |
-| Background | A square PNG or WebP, one solid color, or **App's own** to keep the app's background and change only the foreground. |
-| Monochrome *(optional)* | A single-color silhouette on a transparent background, used by themed icons. If you skip it, the foreground's outline is used. |
+| Background | A square PNG or WebP, one solid color, or **App's own**. |
+| Monochrome *(optional)* | A single-color silhouette on a transparent background, used by themed icons. If you skip it, HFW makes a clean one-color shape from your foreground (no soft shadows). |
 
+- Each row tells you what this app allows: whether the icon is layered at all, whether it has a monochrome layer, and whether that layer is the very same file as the foreground. When one file serves both, the foreground wins and the themed icon uses its shape. For such apps give the foreground a transparent background and keep **App's own** for the background.
+- A layer on its own (no foreground) needs something to replace: it does not work for icons that are not layered, for a background the app takes from the system, or for a monochrome layer the app does not have.
 - Layers are 108 dp squares, but the launcher's shape only shows the middle 72 dp (the middle two thirds). Keep the subject inside that area.
 - Images are cropped to a square and shrunk to fit; very large or very detailed layers are reduced automatically.
-- Layers replace the app's own icon layers, so the shape follows your launcher. If an app's icon is not built from replaceable layers, HFW uses a flat version of your icon instead.
+- Layers replace the app's own icon layers, so the shape follows your launcher. If an app's icon is not built from replaceable layers, HFW uses a flat version of your icon instead (only when you picked a foreground).
 - Themed icons only change when the launcher supports them and **Themed icons** is turned on.
 - Calendar-style apps with a changing icon (date, clock) and XML or vector layers are not supported yet.
 
