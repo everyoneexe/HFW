@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected as semanticsSelected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -100,7 +101,7 @@ import androidx.compose.ui.unit.dp
 import dev.hfw.R
 import dev.hfw.HfwViewModel
 import dev.hfw.BuildConfig
-import dev.hfw.data.AppIconPreset
+import dev.hfw.data.AppIcons
 import dev.hfw.data.Caps
 import dev.hfw.data.IconHealth
 import dev.hfw.data.IconSize
@@ -1062,214 +1063,77 @@ private fun ThemeColorSheet(initial: Int, onDismiss: () -> Unit, onApply: (Int) 
 }
 
 @Composable
-private fun AppIconPreset.label(): String = stringResource(
-    when (this) {
-        AppIconPreset.DEFAULT -> R.string.icon_preset_default
-        AppIconPreset.DARK -> R.string.icon_preset_dark
-        AppIconPreset.PINK -> R.string.icon_preset_pink
-        AppIconPreset.BLUE -> R.string.icon_preset_blue
-        AppIconPreset.GREEN -> R.string.icon_preset_green
-        AppIconPreset.AMBER -> R.string.icon_preset_amber
-        AppIconPreset.CUSTOM -> R.string.icon_preset_custom
-    },
-)
-
-@Composable
-private fun HfwIconPreview(bg: Int, outline: Int, fill: Int, sizeDp: Int) {
+private fun HfwIconPreview(bg: Int, fg: Int, sizeDp: Int) {
     val glyph = remember { androidx.compose.ui.graphics.vector.PathParser().parsePathString(dev.hfw.ui.components.HfwGlyph.PATH).toPath() }
     val mod = Modifier
         .size(sizeDp.dp)
-        .clip(RoundedCornerShape((sizeDp * 0.28f).dp))
-        .background(if ((bg ushr 24) == 0) MaterialTheme.colorScheme.surfaceVariant else Color(bg))
+        .clip(androidx.compose.foundation.shape.CircleShape)
+        .background(Color(bg))
     androidx.compose.foundation.Canvas(mod) {
         val k = size.minDimension / 72f
         withTransform({
             scale(k, k, androidx.compose.ui.geometry.Offset.Zero)
             translate(-18f, -18f)
         }) {
-            drawPath(glyph, Color(outline), style = androidx.compose.ui.graphics.drawscope.Fill)
-            drawPath(
-                glyph, Color(outline),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(
-                    width = 6f,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                    join = androidx.compose.ui.graphics.StrokeJoin.Round,
-                ),
-            )
-            drawPath(glyph, Color(fill), style = androidx.compose.ui.graphics.drawscope.Fill)
+            drawPath(glyph, Color(fg), style = androidx.compose.ui.graphics.drawscope.Fill)
         }
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun AppIconRow(vm: HfwViewModel) {
     var showPicker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    var showCustom by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    var customNoBg by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    val cur = vm.appIconPreset
-    val noBg = vm.appIconNoBg
-    val (pBg, pOut, pFill) = if (cur == AppIconPreset.CUSTOM) {
-        Triple(vm.customIconBg, vm.customIconOutline, vm.customIconFill)
-    } else {
-        Triple(if (noBg) 0x00000000 else cur.bg, cur.outline, cur.fill)
-    }
+    val cur = vm.appIcon
     RowCard(onClick = { showPicker = true }) {
         SettingItem(
-            leadingContent = { HfwIconPreview(pBg, pOut, pFill, 32) },
+            leadingContent = { HfwIconPreview(cur.bg, cur.fg, 32) },
             headlineContent = { Text(stringResource(R.string.set_app_icon), fontWeight = FontWeight.Medium) },
-            supportingContent = { Text(cur.label()) },
+            supportingContent = { Text(cur.name) },
             trailingContent = {
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             },
         )
     }
     if (showPicker) {
-        val presets = if (Caps.icon) AppIconPreset.entries else AppIconPreset.entries.filter { it != AppIconPreset.CUSTOM }
-        var selectedPreset by remember { mutableStateOf(cur) }
-        var selectedNoBg by remember {
-            mutableStateOf(if (cur == AppIconPreset.CUSTOM) (vm.customIconBg ushr 24) == 0 else noBg)
-        }
+        var selected by remember { mutableStateOf(cur) }
         PickerSheet(
             title = stringResource(R.string.set_app_icon),
             onDismiss = { showPicker = false },
+            applyEnabled = selected.id != cur.id,
             onApply = {
                 showPicker = false
-                if (selectedPreset == AppIconPreset.CUSTOM) {
-                    customNoBg = selectedNoBg
-                    showCustom = true
-                } else {
-                    vm.setAppIconPreset(selectedPreset, selectedNoBg)
-                }
+                vm.setAppIcon(selected)
             },
         ) {
-            presets.forEach { preset ->
-                if (preset == AppIconPreset.CUSTOM) {
-                    val customBg = when {
-                        selectedNoBg -> 0x00000000
-                        (vm.customIconBg ushr 24) == 0 -> AppIconPreset.DEFAULT.bg
-                        else -> vm.customIconBg
-                    }
-                    IconChoiceRow(
-                        selected = selectedPreset == AppIconPreset.CUSTOM,
-                        label = preset.label(),
-                        onClick = {
-                            customNoBg = selectedNoBg
-                            showPicker = false
-                            showCustom = true
-                        },
-                        trailing = {
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        },
-                        preview = { HfwIconPreview(customBg, vm.customIconOutline, vm.customIconFill, 40) },
-                    )
-                } else {
-                    IconChoiceRow(
-                        selected = selectedPreset == preset,
-                        label = preset.label(),
-                        onClick = { selectedPreset = preset },
-                        trailing = {
-                            if (selectedPreset == preset) Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
-                        },
-                        preview = { HfwIconPreview(if (selectedNoBg) 0x00000000 else preset.bg, preset.outline, preset.fill, 40) },
-                    )
+            Text(selected.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AppIcons.all.forEach { icon ->
+                    val on = icon.id == selected.id
+                    Box(
+                        Modifier
+                            .size(56.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .border(
+                                width = if (on) 3.dp else 0.dp,
+                                color = if (on) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                            )
+                            .padding(if (on) 4.dp else 0.dp)
+                            .clickable { selected = icon }
+                            .semantics { semanticsSelected = on; contentDescription = icon.name },
+                        contentAlignment = Alignment.Center,
+                    ) { HfwIconPreview(icon.bg, icon.fg, if (on) 44 else 56) }
                 }
             }
-            SwitchRow(
-                icon = Icons.Rounded.Layers,
-                title = stringResource(R.string.icon_transparent_bg),
-                subtitle = null,
-                checked = selectedNoBg,
-                onChange = { selectedNoBg = it },
-            )
-        }
-    }
-    if (showCustom) {
-        CustomAppIconSheet(vm = vm, transparentBg = customNoBg, onDismiss = { showCustom = false })
-    }
-}
-
-@Composable
-private fun IconChoiceRow(
-    selected: Boolean,
-    label: String,
-    onClick: () -> Unit,
-    trailing: @Composable () -> Unit,
-    preview: @Composable () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(24.dp),
-        // selected: the normal row color with a light wash of the primary color (never a heavy dark fill)
-        color = if (selected) androidx.compose.ui.graphics.lerp(cs.surfaceContainerHigh, cs.primary, 0.14f) else cs.surfaceContainerHigh,
-        contentColor = cs.onSurface,
-        modifier = Modifier.fillMaxWidth().semantics { semanticsSelected = selected },
-    ) {
-        androidx.compose.foundation.layout.Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            preview()
-            Text(label, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f).padding(horizontal = 16.dp))
-            trailing()
-        }
-    }
-}
-
-@Composable
-private fun CustomAppIconSheet(vm: HfwViewModel, transparentBg: Boolean, onDismiss: () -> Unit) {
-    var slot by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) } // 0=bg, 1=outline, 2=text
-    var bg by androidx.compose.runtime.saveable.rememberSaveable {
-        mutableStateOf(if ((vm.customIconBg ushr 24) == 0) AppIconPreset.DEFAULT.bg else vm.customIconBg)
-    }
-    var outline by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(vm.customIconOutline) }
-    var fill by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(vm.customIconFill) }
-    val effectiveBg = if (transparentBg) 0x00000000 else bg
-    var hexValid by remember { mutableStateOf(true) }
-
-    PickerSheet(
-        title = stringResource(R.string.icon_preset_custom),
-        applyEnabled = hexValid,
-        onDismiss = onDismiss,
-        onApply = {
-            vm.applyCustomAppIcon(effectiveBg, outline, fill)
-            onDismiss()
-        },
-    ) {
-        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            HfwIconPreview(effectiveBg, outline, fill, 72)
-        }
-        val slotLabels = listOf(R.string.icon_custom_bg, R.string.icon_custom_outline, R.string.icon_custom_text)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            slotLabels.forEachIndexed { idx, res ->
-                SegmentedButton(
-                    selected = slot == idx,
-                    onClick = { slot = idx },
-                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = slotLabels.size),
-                    icon = {}, // no check mark: keeps the label exactly centered
-                ) { Text(stringResource(res), maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
-            }
-        }
-        if (slot == 0 && transparentBg) {
             Text(
-                stringResource(R.string.icon_bg_transparent_note),
-                style = MaterialTheme.typography.bodyMedium,
+                stringResource(R.string.icon_restart_note),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        } else {
-            androidx.compose.runtime.key(slot) {
-                dev.hfw.ui.components.HfwColorPicker(
-                    onValidChange = { hexValid = it },
-                    color = when (slot) { 0 -> bg; 1 -> outline; else -> fill },
-                    onColor = { c ->
-                        when (slot) {
-                            0 -> bg = c
-                            1 -> outline = c
-                            else -> fill = c
-                        }
-                    },
-                )
-            }
         }
     }
 }

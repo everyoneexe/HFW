@@ -20,7 +20,8 @@ import dev.hfw.app.IconCodec
 import dev.hfw.data.ActivityEntry
 import dev.hfw.data.ActivityKind
 import dev.hfw.data.AppFilter
-import dev.hfw.data.AppIconPreset
+import dev.hfw.data.AppIcon
+import dev.hfw.data.AppIcons
 import dev.hfw.data.AppItem
 import dev.hfw.data.AppProfile
 import dev.hfw.data.AppSort
@@ -123,13 +124,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var palette: Int get() = _palette; set(v) { _palette = v; prefs.palette = v }
     private var _customColor by mutableStateOf(prefs.customColor)
     var customColor: Int get() = _customColor; set(v) { _customColor = v; prefs.customColor = v }
-    private var _appIconPreset by mutableStateOf(prefs.appIconPreset)
-    val appIconPreset: AppIconPreset get() = _appIconPreset
-    private var _appIconNoBg by mutableStateOf(prefs.appIconNoBg)
-    val appIconNoBg: Boolean get() = _appIconNoBg
-    var customIconBg by mutableStateOf(prefs.customIconBg)
-    var customIconOutline by mutableStateOf(prefs.customIconOutline)
-    var customIconFill by mutableStateOf(prefs.customIconFill)
+    private var _appIconId by mutableStateOf(prefs.appIconId)
+    val appIcon: AppIcon get() = AppIcons.byId(_appIconId)
     private val iconMutex = Mutex()
     private var _reduce by mutableStateOf(prefs.reduceMotion)
     var reduceMotion: Boolean get() = _reduce; set(v) { _reduce = v; prefs.reduceMotion = v }
@@ -194,6 +190,12 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     private var changes by mutableStateOf(0L)
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            iconMutex.withLock {
+                ensureLauncherAlias()
+                resetOwnIconColors() // drop the colour overlay older builds put on the app's own icon
+            }
+        }
         viewModelScope.launch {
             store.changes.collect { changes = it; rebuild(); pending = store.pendingCount }
         }
@@ -632,21 +634,11 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun reconcileOwnIconPreset(pkg: String) {
-        if (pkg != Identity.PACKAGE) return
-        val ownUser = android.os.Process.myUid() / 100_000
-        if ((store.state.iconRuleOf(Identity.PACKAGE, ownUser)?.iconRev ?: 0L) == 0L) {
-            _appIconPreset = AppIconPreset.DEFAULT
-            prefs.appIconPreset = AppIconPreset.DEFAULT
-        }
-    }
-
     fun resetIcon(item: AppItem, allProfiles: Boolean = false) {
         val ops = ArrayList<Op>(2)
         val extraIcons = ArrayList<Pair<String, ByteArray>>()
         addIconResetOps(item.pkg, targets(item, allProfiles).map { it.userId }.toSet(), ops, extraIcons)
         if (apply(ops.distinct(), extraIcons = extraIcons)) {
-            reconcileOwnIconPreset(item.pkg)
             log(ActivityKind.RESET, item)
         }
     }
@@ -665,80 +657,61 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         if (apply(ops, extraIcons = extraIcons)) {
-            reconcileOwnIconPreset(item.pkg)
             log(ActivityKind.RESET, item)
         }
     }
 
-    /** Presets switch manifest activity-aliases (works without overlay support); custom colours overlay the default adaptive icon. */
-    fun setAppIconPreset(preset: AppIconPreset, noBg: Boolean = _appIconNoBg) {
-        val target = preset.aliasClass(noBg) ?: return
+    /**
+     * The launcher icon is whichever activity-alias is enabled (see scripts/gen_icons.py), so switching works on every
+     * Android version without overlays. Same order as Morphe Manager: disable the others without killing the app, then
+     * enable the new one with flag 0 so the system restarts the process cleanly instead of leaving it half-switched.
+     */
+    fun setAppIcon(icon: AppIcon) {
         viewModelScope.launch {
             iconMutex.withLock {
-                withContext(Dispatchers.IO) {
-                    switchLauncherAlias(target)
-                    resetOwnIconColors()
-                }
-                _appIconPreset = preset
-                prefs.appIconPreset = preset
-                _appIconNoBg = noBg
-                prefs.appIconNoBg = noBg
+                withContext(Dispatchers.IO) { switchLauncherAlias(icon) }
+                _appIconId = icon.id
+                prefs.appIconId = icon.id
             }
         }
     }
 
-    fun setAppIconNoBg(noBg: Boolean) {
-        _appIconNoBg = noBg
-        prefs.appIconNoBg = noBg
-        if (_appIconPreset != AppIconPreset.CUSTOM) {
-            setAppIconPreset(_appIconPreset, noBg)
-        }
+    /**
+     * Makes sure the saved icon is the one enabled. An update that removes an alias the user had enabled (or leaves the
+     * default one disabled by an older switch) would otherwise leave the app without a launcher entry.
+     */
+    private fun ensureLauncherAlias() {
+        val ctx = getApplication<Application>()
+        val pm = ctx.packageManager
+        val want = AppIcons.byId(prefs.appIconId)
+        if (isAliasEnabled(pm, ctx.packageName, want)) return
+        runCatching { switchLauncherAlias(want) }
     }
 
-    fun applyCustomAppIcon(bg: Int, outline: Int, fill: Int) {
-        if (!Caps.icon) return
-        val targetAlias = AppIconPreset.DEFAULT.aliasClass((bg ushr 24) == 0) ?: return
-        viewModelScope.launch {
-            iconMutex.withLock {
-                val ok = withContext(Dispatchers.IO) {
-                    pushIconColors(bg, outline, fill).also { applied ->
-                        if (applied) switchLauncherAlias(targetAlias)
-                    }
-                }
-                if (ok) {
-                    customIconBg = bg; prefs.customIconBg = bg
-                    customIconOutline = outline; prefs.customIconOutline = outline
-                    customIconFill = fill; prefs.customIconFill = fill
-                    _appIconPreset = AppIconPreset.CUSTOM
-                    prefs.appIconPreset = AppIconPreset.CUSTOM
-                    watchOverlay()
-                }
-            }
-        }
-    }
+    /**
+     * Alias class names in the manifest start with a dot, which the build resolves against the namespace (dev.hfw), not the
+     * application id. Building the name from the application id throws "Component class does not exist".
+     */
+    private fun aliasComponent(pkg: String, icon: AppIcon) =
+        android.content.ComponentName(pkg, MainActivity::class.java.name.substringBeforeLast('.') + icon.aliasClass)
 
-    private fun switchLauncherAlias(targetClass: String) {
+    private fun isAliasEnabled(pm: android.content.pm.PackageManager, pkg: String, icon: AppIcon): Boolean =
+        when (pm.getComponentEnabledSetting(aliasComponent(pkg, icon))) {
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> icon.id == AppIcons.default.id
+            else -> false
+        }
+
+    private fun switchLauncherAlias(target: AppIcon) {
         val ctx = getApplication<Application>()
         val pm = ctx.packageManager
         val pkg = ctx.packageName
-        val flags = android.content.pm.PackageManager.DONT_KILL_APP
-        // Enable the new alias before disabling the others so the package always has an active launcher entry.
-        pm.setComponentEnabledSetting(
-            android.content.ComponentName(pkg, targetClass),
-            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-            flags,
-        )
-        for (preset in AppIconPreset.entries) {
-            for (noBg in booleanArrayOf(false, true)) {
-                val cls = preset.aliasClass(noBg) ?: continue
-                if (cls == targetClass) continue
-                pm.setComponentEnabledSetting(
-                    android.content.ComponentName(pkg, cls),
-                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    flags,
-                )
-            }
+        fun cn(i: AppIcon) = aliasComponent(pkg, i)
+        for (other in AppIcons.all) {
+            if (other.id == target.id || !isAliasEnabled(pm, pkg, other)) continue
+            pm.setComponentEnabledSetting(cn(other), android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.DONT_KILL_APP)
         }
+        pm.setComponentEnabledSetting(cn(target), android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, 0)
     }
 
     private fun resetOwnIconColors(): Boolean {
@@ -748,14 +721,6 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         val extraIcons = ArrayList<Pair<String, ByteArray>>()
         addIconResetOps(Identity.PACKAGE, setOf(ownUser), ops, extraIcons)
         return apply(ops.distinct(), extraIcons = extraIcons)
-    }
-
-    private fun pushIconColors(bg: Int, outline: Int, fill: Int): Boolean {
-        if (!Caps.icon) return false
-        val payload = dev.hfw.state.IconColors.encode(bg, outline, fill) ?: return false
-        val ownUser = android.os.Process.myUid() / 100_000
-        val rev = store.nextIconRev(Identity.PACKAGE, ownUser)
-        return apply(listOf(Op.Icon(Identity.PACKAGE, rev, ownUser)), "$ownUser:${Identity.PACKAGE}" to payload)
     }
 
     /** Asks the hook to re-apply and re-announce every customized package, rebuilding overlays too. */

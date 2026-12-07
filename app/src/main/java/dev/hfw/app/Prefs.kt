@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import dev.hfw.data.ActivityEntry
 import dev.hfw.data.ActivityKind
-import dev.hfw.data.AppIconPreset
+import dev.hfw.data.AppIcons
 import dev.hfw.data.AppSort
 import dev.hfw.data.IconSize
 import dev.hfw.data.ThemeMode
@@ -32,21 +32,10 @@ class Prefs(ctx: Context) {
     var customColor: Int
         get() = sp.getInt("customColor", 0xFF4F7CAC.toInt())
         set(v) = sp.edit().putInt("customColor", v).apply()
-    var appIconPreset: AppIconPreset
-        get() = enumOf("appIconPreset", AppIconPreset.DEFAULT)
-        set(v) = sp.edit().putInt("appIconPreset", v.ordinal).apply()
-    var appIconNoBg: Boolean
-        get() = sp.getBoolean("appIconNoBg", false)
-        set(v) = sp.edit().putBoolean("appIconNoBg", v).apply()
-    var customIconBg: Int
-        get() = sp.getInt("customIconBg", AppIconPreset.DEFAULT.bg)
-        set(v) = sp.edit().putInt("customIconBg", v).apply()
-    var customIconOutline: Int
-        get() = sp.getInt("customIconOutline", AppIconPreset.DEFAULT.outline)
-        set(v) = sp.edit().putInt("customIconOutline", v).apply()
-    var customIconFill: Int
-        get() = sp.getInt("customIconFill", AppIconPreset.DEFAULT.fill)
-        set(v) = sp.edit().putInt("customIconFill", v).apply()
+    /** Id of the launcher icon in [AppIcons]. */
+    var appIconId: String
+        get() = sp.getString("appIconId", null) ?: AppIcons.default.id
+        set(v) = sp.edit().putString("appIconId", v).apply()
     var palette: Int
         get() = sp.getInt("palette", 0)
         set(v) = sp.edit().putInt("palette", v).apply()

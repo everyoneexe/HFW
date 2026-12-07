@@ -329,20 +329,37 @@ internal class IconOverlays {
         val ids = LinkedHashSet<Int>()
         if (ai.icon != 0) ids.add(ai.icon)
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg)
-        val entries = ArrayList<android.content.pm.ResolveInfo>()
+        val entries = ArrayList<Pair<android.content.pm.ResolveInfo, Int>>()
         for (u in users) {
+            val uid = userIdOf(u, be)
             @Suppress("UNCHECKED_CAST")
-            val r = runCatching { be.callMethod(pm, "queryIntentActivitiesAsUser", intent, PackageManager.MATCH_DISABLED_COMPONENTS, userIdOf(u, be)) as? List<android.content.pm.ResolveInfo> }
+            val r = runCatching { be.callMethod(pm, "queryIntentActivitiesAsUser", intent, PackageManager.MATCH_DISABLED_COMPONENTS, uid) as? List<android.content.pm.ResolveInfo> }
                 .onFailure { HealthLog.event("$pkg: launcher entry lookup failed", it) }.getOrNull()
-            if (r != null) entries.addAll(r)
+            r?.forEach { entries.add(it to uid) }
         }
-        for (ri in entries) {
+        for ((ri, uid) in entries) {
             val info = ri.activityInfo ?: continue
-            // disabled aliases are other logos of the app: leave them alone
-            if (info.icon != 0 && info.enabled) ids.add(info.icon)
+            if (info.icon == 0) continue
+            // ActivityInfo.enabled is only what the manifest declares. An app that lets the user pick its icon switches
+            // aliases at runtime, so the entry the launcher really shows is the one the package manager says is enabled.
+            if (effectivelyEnabled(pm, be, info, uid)) ids.add(info.icon)
         }
         if (ids.isEmpty()) HealthLog.event("$pkg has no icon resource; nothing to overlay")
         return res to ids.toList()
+    }
+
+    /** Enabled state of a launcher entry for [userId]: the runtime override wins, the manifest value only when there is none. */
+    private fun effectivelyEnabled(pm: PackageManager, be: HookBackend, info: android.content.pm.ActivityInfo, userId: Int): Boolean {
+        val cn = android.content.ComponentName(info.packageName, info.name)
+        val state = runCatching { be.callMethod(pm, "getComponentEnabledSetting", cn, userId) as? Int }.getOrNull()
+            ?: runCatching { pm.getComponentEnabledSetting(cn) }.getOrNull()
+        return when (state) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED -> false
+            else -> info.enabled
+        }
     }
 
     /** Paints the background under the foreground layer into [out]: an opaque foreground that hides whatever the app's own background is. */
