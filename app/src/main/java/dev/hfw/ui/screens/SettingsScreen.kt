@@ -1130,28 +1130,21 @@ private fun AppIconRow(vm: HfwViewModel) {
         PickerSheet(
             title = stringResource(R.string.set_app_icon),
             onDismiss = { showPicker = false },
-            applyEnabled = pending != null && pending.id != cur.id,
+            applyEnabled = pending.id != cur.id,
             onApply = { confirm = pending },
         ) {
             val backgrounds = AppIcons.backgrounds
             val pagerState = androidx.compose.foundation.pager.rememberPagerState(initialPage = backgrounds.indexOf(bg)) { backgrounds.size }
-            val currentMark by androidx.compose.runtime.rememberUpdatedState(mark)
-            val currentBg by androidx.compose.runtime.rememberUpdatedState(bg)
-            // The strip is the source of the background. Turning to one that the chosen text does not read on switches to its own text.
+            // The strip is the source of the background; the text style is a separate choice that any background takes.
             androidx.compose.runtime.LaunchedEffect(pagerState) {
-                androidx.compose.runtime.snapshotFlow { pagerState.currentPage }.collect { page ->
-                    val next = backgrounds[page]
-                    if (next === currentBg) return@collect
-                    bg = next
-                    if (AppIcons.of(next, currentMark) == null) mark = next.baseMark
-                }
+                androidx.compose.runtime.snapshotFlow { pagerState.currentPage }.collect { page -> bg = backgrounds[page] }
             }
             val scope = androidx.compose.runtime.rememberCoroutineScope()
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 HfwIconPreview(bg.color, mark, 132)
             }
             Text(
-                pending?.name ?: bg.name,
+                pending.name,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.fillMaxWidth(),
@@ -1168,8 +1161,6 @@ private fun AppIconRow(vm: HfwViewModel) {
                 ) { page ->
                     val b = backgrounds[page]
                     val distance = kotlin.math.abs(pagerState.getOffsetDistanceInPages(page)).coerceAtMost(2f)
-                    // shown with the text chosen so far, or its own where that one does not read
-                    val m = if (AppIcons.of(b, mark) != null) mark else b.baseMark
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -1182,7 +1173,7 @@ private fun AppIconRow(vm: HfwViewModel) {
                         contentAlignment = Alignment.Center,
                     ) {
                         HfwIconPreview(
-                            b.color, m, 56,
+                            b.color, mark, 56,
                             Modifier
                                 .clickable { scope.launch { pagerState.animateScrollToPage(page) } }
                                 .semantics { contentDescription = b.name },
@@ -1193,19 +1184,17 @@ private fun AppIconRow(vm: HfwViewModel) {
             Text(stringResource(R.string.icon_mark), style = MaterialTheme.typography.titleSmall)
             androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 IconMark.entries.forEach { m ->
-                    val reads = AppIcons.of(bg, m) != null
                     val on = mark == m
                     Column(
                         Modifier
                             .weight(1f)
-                            .alpha(if (reads) 1f else 0.35f)
                             .clip(RoundedCornerShape(16.dp))
                             .border(
                                 width = if (on) 2.dp else 1.dp,
                                 color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                 shape = RoundedCornerShape(16.dp),
                             )
-                            .clickable(enabled = reads) { mark = m }
+                            .clickable { mark = m }
                             .padding(vertical = 12.dp)
                             .semantics { semanticsSelected = on },
                         horizontalAlignment = Alignment.CenterHorizontally,

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generates the launcher icon catalog the way Morphe Manager does: a <color> drawable per background, a mark per text style,
-and one adaptive icon plus one activity-alias for every background and mark that reads on it.
+and one adaptive icon plus one activity-alias for every background and mark.
 
 Run from the repo root after editing BACKGROUNDS:  python3 scripts/gen_icons.py
 It rewrites the alias block of AndroidManifest.xml (between the GENERATED markers), the background and mark drawables,
@@ -19,15 +19,16 @@ KT = os.path.join(ROOT, "app/src/main/java/dev/hfw/data/AppIcons.kt")
 GLYPH = "M26.2 64.7Q24 64.7 24 62.71V45.29Q24 44.25 24.51 43.77Q25.01 43.3 26.11 43.3Q28.29 43.3 28.29 45.29V48.27Q28.29 51.96 28.08 52.67Q28.85 51.9 29.75 51.6Q30.64 51.31 32.1 51.31H35.02V45.29Q35.02 44.25 35.52 43.77Q36.03 43.3 37.13 43.3Q39.31 43.3 39.31 45.29V62.71Q39.31 63.72 38.81 64.21Q38.32 64.7 37.22 64.7Q35.02 64.7 35.02 62.71V53.9Q34.84 54.43 33.86 54.77Q32.87 55.12 31.56 55.12Q29.69 55.12 28.99 55.88Q28.29 56.64 28.29 58.66V62.71Q28.29 63.72 27.8 64.21Q27.31 64.7 26.2 64.7ZM48.92 62.71Q48.92 64.7 46.84 64.7Q45.83 64.7 45.23 64.2Q44.64 63.69 44.64 62.71V48.33Q44.64 46.09 45.84 44.86Q47.05 43.62 49.22 43.62H55.62Q56.58 43.62 57.14 44.16Q57.71 44.69 57.71 45.62Q57.71 46.48 57.14 47.02Q56.58 47.55 55.62 47.55H50.86Q50 47.55 49.58 47.72Q49.16 47.88 49.04 48.43Q48.92 48.98 48.92 50.14Q48.92 50.95 48.86 51.89Q48.8 52.82 48.66 53.66Q49.82 52.73 52.05 52.73H54.13Q56.19 52.73 56.19 54.73Q56.19 56.72 54.13 56.72H51.81Q50.11 56.72 49.52 57.26Q48.92 57.8 48.92 59.37ZM76.85 64.7Q75.57 64.7 74.65 63.96Q73.73 63.22 73.31 61.43L72.12 56.55Q71.76 57.89 71.29 59.15Q70.81 60.42 70.36 61.4Q69.62 63.16 68.74 63.93Q67.86 64.7 66.73 64.7Q65.45 64.7 64.57 63.84Q63.69 62.98 63.28 61.43L59.34 46.48Q58.87 44.96 59.51 44.13Q60.15 43.3 61.22 43.3Q62.2 43.3 62.75 43.95Q63.31 44.61 63.69 46.18L67.15 60.3L69.2 53.81Q69.8 51.96 69.96 50.87Q70.12 49.79 70.12 49.19Q70.12 48.24 69.93 47.58Q69.74 46.93 69.59 46.36Q69.23 44.81 69.81 44.22Q70.39 43.62 71.32 43.62Q72.27 43.62 72.88 44.2Q73.49 44.78 73.79 46.18L77.03 60.27Q78.46 56.1 79.07 53.54Q79.68 50.98 79.68 49.64Q79.68 48.27 79.56 47.52Q79.44 46.78 79.31 46.29Q79.18 45.8 79.18 45.29Q79.18 44.55 79.73 43.92Q80.28 43.3 81.56 43.3Q82.54 43.3 83.08 44.01Q83.61 44.72 83.81 45.77Q84 46.81 84 47.79Q84 49.19 83.67 51.01Q83.34 52.82 82.82 54.74Q82.3 56.67 81.68 58.42Q81.05 60.18 80.43 61.46Q79.59 63.22 78.76 63.96Q77.93 64.7 76.85 64.7Z"
 
 # Marks: three text styles, like Morphe's colour / white / black marks. "opal" is a pink to lilac to baby blue gradient.
-OPAL = ["F4B6C8", "C9B3F0", "A9D2F5"]
+OPAL = ["E06C9A", "9A74E0", "4F9BE6"]
+# the first release had a paler opal; it only decides which mark keeps a background's bare id, so ids never change
+LEGACY_OPAL = ["F4B6C8", "C9B3F0", "A9D2F5"]
 MARKS = ["opal", "black", "white"]
 
-# 25 soft backgrounds: id, English name, colour. The first one is the default icon (alias .LauncherDefault).
-# Which marks read on a background is worked out from contrast (see reads()), like Morphe lists them by hand. A mark that does
-# not read is off in the picker. Dusty tones read all three marks, light pastels only black.
+# 25 backgrounds: id, English name, colour. The first one is the default icon (alias .LauncherDefault).
+# Every background combines with every mark (25 x 3 = 75 icons); the person judges what looks good.
 BACKGROUNDS = [
     # dusty, deeper tones: opal and white read, most also black
-    ("default", "Plum", "2B2535"),
+    ("default", "Light gray", "EEEEEE"),
     ("kadife", "Velvet", "5E4B6B"),
     ("incir", "Fig", "6E4A66"),
     ("gece_sisi", "Night mist", "3A4560"),
@@ -66,20 +67,22 @@ def ratio(a, b):
     return (hi + 0.05) / (lo + 0.05)
 
 def reads(bg, mark):
-    """A mark reads when its weakest colour keeps this contrast against the background (opal is lighter, so it asks for less)."""
+    """Only picks the base mark of a background (the one that keeps the bare id); every mark is offered on every background."""
     if mark == "opal":
-        return min(ratio(bg, c) for c in OPAL) >= 2.2
+        return min(ratio(bg, c) for c in LEGACY_OPAL) >= 2.2
     return ratio(bg, "000000" if mark == "black" else "FFFFFF") >= 3.0
 
 def build_icons():
     """[(id, bg id, name, bg hex, mark)]: the first mark that reads is the base one and keeps the bare id."""
     out = []
     for bid, name, hexv in BACKGROUNDS:
-        ok = [m for m in MARKS if reads(hexv, m)]
-        assert ok, bid
-        for k, m in enumerate(ok):
-            out.append((bid if k == 0 else f"{bid}_{m}", bid, name if k == 0 else f"{name} ({m})", hexv, m))
+        base = "opal" if bid == "default" else next(m for m in MARKS if reads(hexv, m))
+        for m in [base] + [x for x in MARKS if x != base]:
+            out.append((bid if m == base else f"{bid}_{m}", bid, name, hexv, m))
     return out
+
+def base_mark(bid, hexv):
+    return "opal" if bid == "default" else next(m for m in MARKS if reads(hexv, m))
 
 def alias(i): return ".LauncherDefault" if i == "default" else ".Launcher_" + i
 
@@ -172,7 +175,7 @@ def main():
     m = re.sub(r"        <!-- GENERATED-ALIASES-BEGIN.*?GENERATED-ALIASES-END -->", lambda _: gen, m, flags=re.S)
     write(MANIFEST, m)
     opal = ", ".join(f"0xFF{c}.toInt()" for c in OPAL)
-    bgs = "\n".join(f'        IconBackground("{bid}", "{name}", 0xFF{hexv}.toInt(), IconMark.{[m for m in MARKS if reads(hexv, m)][0].upper()}),'
+    bgs = "\n".join(f'        IconBackground("{bid}", "{name}", 0xFF{hexv}.toInt(), IconMark.{base_mark(bid, hexv).upper()}),'
                     for bid, name, hexv in BACKGROUNDS)
     ics = "\n".join(f'        AppIcon("{i}", "{alias(i)}", byId.getValue("{bid}"), IconMark.{mark.upper()}),'
                     for i, bid, name, hexv, mark in icons)
@@ -184,7 +187,7 @@ def main():
 /** The three text styles of the launcher icon. */
 enum class IconMark(val label: String) { OPAL("Opal"), BLACK("Black"), WHITE("White") }
 
-/** A background colour (ARGB). [baseMark] is the mark that comes with it by default and always reads on it. */
+/** A background colour (ARGB). [baseMark] is the mark whose icon keeps the bare id (the name shows no mark for it). */
 class IconBackground(val id: String, val name: String, val color: Int, val baseMark: IconMark)
 
 /** One launcher icon: an activity-alias class, a background and the mark drawn over it. */
@@ -213,15 +216,14 @@ object AppIcons {
 
     private val byId: Map<String, IconBackground> = backgrounds.associateBy { it.id }
 
-    /** Only the combinations whose mark reads on the background. */
+    /** Every background with every mark. */
     val all: List<AppIcon> = listOf(
 ''' + ics + '''
     )
 
     val default: AppIcon get() = all[0]
 
-    /** The icon for a background and a mark, or null where that mark does not read on the background. */
-    fun of(background: IconBackground, mark: IconMark): AppIcon? = all.firstOrNull { it.background === background && it.mark == mark }
+    fun of(background: IconBackground, mark: IconMark): AppIcon = all.first { it.background === background && it.mark == mark }
 
     fun byId(id: String?): AppIcon = all.firstOrNull { it.id == id } ?: default
 }

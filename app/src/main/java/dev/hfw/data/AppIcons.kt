@@ -5,7 +5,7 @@ package dev.hfw.data
 /** The three text styles of the launcher icon. */
 enum class IconMark(val label: String) { OPAL("Opal"), BLACK("Black"), WHITE("White") }
 
-/** A background colour (ARGB). [baseMark] is the mark that comes with it by default and always reads on it. */
+/** A background colour (ARGB). [baseMark] is the mark whose icon keeps the bare id (the name shows no mark for it). */
 class IconBackground(val id: String, val name: String, val color: Int, val baseMark: IconMark)
 
 /** One launcher icon: an activity-alias class, a background and the mark drawn over it. */
@@ -25,11 +25,11 @@ class AppIcon(val id: String, val aliasClass: String, val background: IconBackgr
 }
 
 object AppIcons {
-    val OPAL: List<Int> = listOf(0xFFF4B6C8.toInt(), 0xFFC9B3F0.toInt(), 0xFFA9D2F5.toInt())
+    val OPAL: List<Int> = listOf(0xFFE06C9A.toInt(), 0xFF9A74E0.toInt(), 0xFF4F9BE6.toInt())
 
     /** The first background is the default icon's. Ids and alias names never change once released. */
     val backgrounds: List<IconBackground> = listOf(
-        IconBackground("default", "Plum", 0xFF2B2535.toInt(), IconMark.OPAL),
+        IconBackground("default", "Light gray", 0xFFEEEEEE.toInt(), IconMark.OPAL),
         IconBackground("kadife", "Velvet", 0xFF5E4B6B.toInt(), IconMark.OPAL),
         IconBackground("incir", "Fig", 0xFF6E4A66.toInt(), IconMark.OPAL),
         IconBackground("gece_sisi", "Night mist", 0xFF3A4560.toInt(), IconMark.OPAL),
@@ -58,15 +58,19 @@ object AppIcons {
 
     private val byId: Map<String, IconBackground> = backgrounds.associateBy { it.id }
 
-    /** Only the combinations whose mark reads on the background. */
+    /** Every background with every mark. */
     val all: List<AppIcon> = listOf(
         AppIcon("default", ".LauncherDefault", byId.getValue("default"), IconMark.OPAL),
+        AppIcon("default_black", ".Launcher_default_black", byId.getValue("default"), IconMark.BLACK),
         AppIcon("default_white", ".Launcher_default_white", byId.getValue("default"), IconMark.WHITE),
         AppIcon("kadife", ".Launcher_kadife", byId.getValue("kadife"), IconMark.OPAL),
+        AppIcon("kadife_black", ".Launcher_kadife_black", byId.getValue("kadife"), IconMark.BLACK),
         AppIcon("kadife_white", ".Launcher_kadife_white", byId.getValue("kadife"), IconMark.WHITE),
         AppIcon("incir", ".Launcher_incir", byId.getValue("incir"), IconMark.OPAL),
+        AppIcon("incir_black", ".Launcher_incir_black", byId.getValue("incir"), IconMark.BLACK),
         AppIcon("incir_white", ".Launcher_incir_white", byId.getValue("incir"), IconMark.WHITE),
         AppIcon("gece_sisi", ".Launcher_gece_sisi", byId.getValue("gece_sisi"), IconMark.OPAL),
+        AppIcon("gece_sisi_black", ".Launcher_gece_sisi_black", byId.getValue("gece_sisi"), IconMark.BLACK),
         AppIcon("gece_sisi_white", ".Launcher_gece_sisi_white", byId.getValue("gece_sisi"), IconMark.WHITE),
         AppIcon("duman_moru", ".Launcher_duman_moru", byId.getValue("duman_moru"), IconMark.OPAL),
         AppIcon("duman_moru_black", ".Launcher_duman_moru_black", byId.getValue("duman_moru"), IconMark.BLACK),
@@ -93,30 +97,49 @@ object AppIcons {
         AppIcon("cay_black", ".Launcher_cay_black", byId.getValue("cay"), IconMark.BLACK),
         AppIcon("cay_white", ".Launcher_cay_white", byId.getValue("cay"), IconMark.WHITE),
         AppIcon("pembe_toz", ".Launcher_pembe_toz", byId.getValue("pembe_toz"), IconMark.BLACK),
+        AppIcon("pembe_toz_opal", ".Launcher_pembe_toz_opal", byId.getValue("pembe_toz"), IconMark.OPAL),
         AppIcon("pembe_toz_white", ".Launcher_pembe_toz_white", byId.getValue("pembe_toz"), IconMark.WHITE),
         AppIcon("wisteria", ".Launcher_wisteria", byId.getValue("wisteria"), IconMark.BLACK),
+        AppIcon("wisteria_opal", ".Launcher_wisteria_opal", byId.getValue("wisteria"), IconMark.OPAL),
         AppIcon("wisteria_white", ".Launcher_wisteria_white", byId.getValue("wisteria"), IconMark.WHITE),
         AppIcon("yalin_sis", ".Launcher_yalin_sis", byId.getValue("yalin_sis"), IconMark.BLACK),
+        AppIcon("yalin_sis_opal", ".Launcher_yalin_sis_opal", byId.getValue("yalin_sis"), IconMark.OPAL),
         AppIcon("yalin_sis_white", ".Launcher_yalin_sis_white", byId.getValue("yalin_sis"), IconMark.WHITE),
         AppIcon("somon", ".Launcher_somon", byId.getValue("somon"), IconMark.BLACK),
+        AppIcon("somon_opal", ".Launcher_somon_opal", byId.getValue("somon"), IconMark.OPAL),
         AppIcon("somon_white", ".Launcher_somon_white", byId.getValue("somon"), IconMark.WHITE),
         AppIcon("orkide", ".Launcher_orkide", byId.getValue("orkide"), IconMark.BLACK),
+        AppIcon("orkide_opal", ".Launcher_orkide_opal", byId.getValue("orkide"), IconMark.OPAL),
         AppIcon("orkide_white", ".Launcher_orkide_white", byId.getValue("orkide"), IconMark.WHITE),
         AppIcon("kantaron", ".Launcher_kantaron", byId.getValue("kantaron"), IconMark.BLACK),
+        AppIcon("kantaron_opal", ".Launcher_kantaron_opal", byId.getValue("kantaron"), IconMark.OPAL),
         AppIcon("kantaron_white", ".Launcher_kantaron_white", byId.getValue("kantaron"), IconMark.WHITE),
         AppIcon("toz_gul", ".Launcher_toz_gul", byId.getValue("toz_gul"), IconMark.BLACK),
+        AppIcon("toz_gul_opal", ".Launcher_toz_gul_opal", byId.getValue("toz_gul"), IconMark.OPAL),
+        AppIcon("toz_gul_white", ".Launcher_toz_gul_white", byId.getValue("toz_gul"), IconMark.WHITE),
         AppIcon("sut_lila", ".Launcher_sut_lila", byId.getValue("sut_lila"), IconMark.BLACK),
+        AppIcon("sut_lila_opal", ".Launcher_sut_lila_opal", byId.getValue("sut_lila"), IconMark.OPAL),
+        AppIcon("sut_lila_white", ".Launcher_sut_lila_white", byId.getValue("sut_lila"), IconMark.WHITE),
         AppIcon("nane", ".Launcher_nane", byId.getValue("nane"), IconMark.BLACK),
+        AppIcon("nane_opal", ".Launcher_nane_opal", byId.getValue("nane"), IconMark.OPAL),
+        AppIcon("nane_white", ".Launcher_nane_white", byId.getValue("nane"), IconMark.WHITE),
         AppIcon("seftali", ".Launcher_seftali", byId.getValue("seftali"), IconMark.BLACK),
+        AppIcon("seftali_opal", ".Launcher_seftali_opal", byId.getValue("seftali"), IconMark.OPAL),
+        AppIcon("seftali_white", ".Launcher_seftali_white", byId.getValue("seftali"), IconMark.WHITE),
         AppIcon("bulut", ".Launcher_bulut", byId.getValue("bulut"), IconMark.BLACK),
+        AppIcon("bulut_opal", ".Launcher_bulut_opal", byId.getValue("bulut"), IconMark.OPAL),
+        AppIcon("bulut_white", ".Launcher_bulut_white", byId.getValue("bulut"), IconMark.WHITE),
         AppIcon("vanilya", ".Launcher_vanilya", byId.getValue("vanilya"), IconMark.BLACK),
+        AppIcon("vanilya_opal", ".Launcher_vanilya_opal", byId.getValue("vanilya"), IconMark.OPAL),
+        AppIcon("vanilya_white", ".Launcher_vanilya_white", byId.getValue("vanilya"), IconMark.WHITE),
         AppIcon("lavanta", ".Launcher_lavanta", byId.getValue("lavanta"), IconMark.BLACK),
+        AppIcon("lavanta_opal", ".Launcher_lavanta_opal", byId.getValue("lavanta"), IconMark.OPAL),
+        AppIcon("lavanta_white", ".Launcher_lavanta_white", byId.getValue("lavanta"), IconMark.WHITE),
     )
 
     val default: AppIcon get() = all[0]
 
-    /** The icon for a background and a mark, or null where that mark does not read on the background. */
-    fun of(background: IconBackground, mark: IconMark): AppIcon? = all.firstOrNull { it.background === background && it.mark == mark }
+    fun of(background: IconBackground, mark: IconMark): AppIcon = all.first { it.background === background && it.mark == mark }
 
     fun byId(id: String?): AppIcon = all.firstOrNull { it.id == id } ?: default
 }

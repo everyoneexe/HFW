@@ -1,7 +1,6 @@
 package dev.hfw.data
 
 import java.io.File
-import kotlin.math.pow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,7 +15,7 @@ class AppIconsTest {
         assertEquals(AppIcons.all.size, AppIcons.all.map { it.id }.toSet().size)
         assertEquals(AppIcons.all.size, AppIcons.all.map { it.aliasClass }.toSet().size)
         assertEquals(25, AppIcons.backgrounds.size)
-        assertTrue("40 to 60 icons, got ${AppIcons.all.size}", AppIcons.all.size in 40..60)
+        assertTrue("25 backgrounds x 3 marks, got ${AppIcons.all.size}", AppIcons.all.size == 75)
         assertEquals(".LauncherDefault", AppIcons.default.aliasClass)
     }
 
@@ -33,41 +32,26 @@ class AppIconsTest {
     }
 
     @Test
-    fun everyBackgroundHasItsBaseIcon() {
+    fun everyBackgroundTakesEveryMark() {
         for (b in AppIcons.backgrounds) {
-            val base = AppIcons.of(b, b.baseMark)
-            assertTrue("${b.id} base icon", base != null)
-            assertEquals(b.id, base!!.id)
-            // a mark without an icon on this background is off in the picker, never a missing alias
-            for (m in IconMark.entries) {
-                val icon = AppIcons.of(b, m)
-                if (icon != null) assertEquals(m, icon.mark)
-            }
+            for (m in IconMark.entries) assertEquals(m, AppIcons.of(b, m).mark)
+            // the base icon keeps the bare id, so a choice made in an earlier release still resolves
+            assertEquals(b.id, AppIcons.of(b, b.baseMark).id)
         }
     }
 
     @Test
-    fun textReadsOnItsBackground() {
-        fun lum(c: Int): Double {
-            fun ch(v: Int): Double { val x = v / 255.0; return if (x <= 0.03928) x / 12.92 else ((x + 0.055) / 1.055).pow(2.4) }
-            return 0.2126 * ch((c shr 16) and 255) + 0.7152 * ch((c shr 8) and 255) + 0.0722 * ch(c and 255)
-        }
-        for (i in AppIcons.all) {
-            val need = if (i.mark == IconMark.OPAL) 2.2 else 3.0
-            for (m in i.markColors) {
-                val a = lum(i.bg); val b = lum(m)
-                val ratio = (maxOf(a, b) + 0.05) / (minOf(a, b) + 0.05)
-                assertTrue("${i.id} contrast $ratio", ratio >= need)
-            }
-        }
+    fun defaultIsOpalOnLightGray() {
+        assertEquals(0xFFEEEEEE.toInt(), AppIcons.default.bg)
+        assertEquals(IconMark.OPAL, AppIcons.default.mark)
     }
 
     @Test
     fun nameAddsTheMarkOnlyWhenItIsNotTheBaseOne() {
-        val plum = AppIcons.default
-        assertEquals("Plum", plum.name)
-        val white = AppIcons.of(plum.background, IconMark.WHITE)!!
-        assertEquals("Plum \u00b7 White", white.name)
+        val base = AppIcons.default
+        assertEquals("Light gray", base.name)
+        val white = AppIcons.of(base.background, IconMark.WHITE)
+        assertEquals("Light gray \u00b7 White", white.name)
     }
 
     @Test

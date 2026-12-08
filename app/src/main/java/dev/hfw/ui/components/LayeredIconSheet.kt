@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +29,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -45,12 +48,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -117,101 +120,112 @@ fun LayeredIconSheet(
         else -> null
     }
 
+    val apply = {
+        onApply(fg, if (bgMode == BG_IMAGE) bg else null, if (bgMode == BG_COLOR) bgColor else null, mono)
+        onDismiss()
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(
-            modifier = Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(stringResource(R.string.layered_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(
-                stringResource(R.string.layered_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                PreviewTile(stringResource(R.string.layered_preview_normal)) {
-                    Layers(fgImg, if (bgMode == BG_IMAGE) bgImg else null, if (bgMode == BG_COLOR) Color(bgColor) else null, null, null)
+        // same layout as the settings pickers: left title, blocks in the app's card colour, Cancel / Apply at the bottom
+        Column(Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp)) {
+            Text(stringResource(R.string.layered_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text(stringResource(R.string.layered_hint), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            Spacer(Modifier.height(14.dp))
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                Surface(shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PreviewTile(stringResource(R.string.layered_preview_normal)) {
+                            Layers(fgImg, if (bgMode == BG_IMAGE) bgImg else null, if (bgMode == BG_COLOR) Color(bgColor) else null, null, null)
+                        }
+                        PreviewTile(stringResource(R.string.layered_preview_themed)) {
+                            Layers(null, null, scheme.primaryContainer, monoImg ?: fgImg, scheme.onPrimaryContainer)
+                        }
+                    }
                 }
-                PreviewTile(stringResource(R.string.layered_preview_themed)) {
-                    Layers(null, null, scheme.primaryContainer, monoImg ?: fgImg, scheme.onPrimaryContainer)
+                Spacer(Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    SlotCard(
+                        shape = segmentShape(0, 3),
+                        title = stringResource(R.string.layered_fg),
+                        text = if (i != null && !i.adaptive) stringResource(R.string.layered_state_flat) else stringResource(R.string.layered_state_own),
+                        thumb = fgImg,
+                        chosen = fg != null,
+                        onClear = { fg = null },
+                        onClick = { pick(SLOT_FG) },
+                    )
+                    SlotCard(
+                        shape = segmentShape(1, 3),
+                        title = stringResource(R.string.layered_bg),
+                        text = when {
+                            bgMode == BG_OWN && i != null && i.backgroundForeign -> stringResource(R.string.layered_state_system_bg)
+                            bgMode == BG_OWN -> stringResource(R.string.layered_state_own)
+                            bgMode == BG_COLOR -> stringResource(R.string.layered_bg_color)
+                            else -> stringResource(R.string.layered_not_chosen)
+                        },
+                        thumb = if (bgMode == BG_IMAGE) bgImg else null,
+                        swatch = if (bgMode == BG_COLOR) Color(bgColor) else null,
+                        chosen = bgMode == BG_IMAGE && bg != null,
+                        onClear = { bg = null },
+                        onClick = { if (bgMode == BG_IMAGE) pick(SLOT_BG) },
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = bgMode == BG_IMAGE, onClick = { bgMode = BG_IMAGE }, label = { Text(stringResource(R.string.layered_bg_image)) })
+                            FilterChip(selected = bgMode == BG_COLOR, onClick = { bgMode = BG_COLOR }, label = { Text(stringResource(R.string.layered_bg_color)) })
+                            FilterChip(selected = bgMode == BG_OWN, onClick = { bgMode = BG_OWN }, label = { Text(stringResource(R.string.layered_own_chip)) })
+                        }
+                        if (bgMode == BG_COLOR) {
+                            HfwColorPicker(
+                                color = bgColor,
+                                onColor = { bgColor = it },
+                                onValidChange = { colorValid = it },
+                                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                            )
+                        }
+                    }
+                    SlotCard(
+                        shape = segmentShape(2, 3),
+                        title = stringResource(R.string.layered_mono),
+                        text = when {
+                            i != null && !i.hasMonochrome -> stringResource(R.string.layered_state_no_mono)
+                            i != null && i.monochromeShared -> stringResource(R.string.layered_state_shared)
+                            fg != null -> stringResource(R.string.layered_state_auto)
+                            else -> stringResource(R.string.layered_state_own)
+                        },
+                        thumb = monoImg,
+                        chosen = mono != null,
+                        onClear = { mono = null },
+                        onClick = { pick(SLOT_MONO) },
+                    )
+                }
+                Text(
+                    stringResource(R.string.layered_safe_zone),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 12.dp),
+                )
+                if (blocked != null) {
+                    Text(
+                        stringResource(blocked),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.error,
+                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp),
+                    )
                 }
             }
             Spacer(Modifier.height(16.dp))
-            SlotRow(
-                title = stringResource(R.string.layered_fg),
-                text = if (i != null && !i.adaptive) stringResource(R.string.layered_state_flat) else stringResource(R.string.layered_state_own),
-                thumb = fgImg,
-                chosen = fg != null,
-                onClear = { fg = null },
-                onClick = { pick(SLOT_FG) },
-            )
-            SlotRow(
-                title = stringResource(R.string.layered_bg),
-                text = when {
-                    bgMode == BG_OWN && i != null && i.backgroundForeign -> stringResource(R.string.layered_state_system_bg)
-                    bgMode == BG_OWN -> stringResource(R.string.layered_state_own)
-                    bgMode == BG_COLOR -> stringResource(R.string.layered_bg_color)
-                    else -> stringResource(R.string.layered_not_chosen)
-                },
-                thumb = if (bgMode == BG_IMAGE) bgImg else null,
-                swatch = if (bgMode == BG_COLOR) Color(bgColor) else null,
-                chosen = bgMode == BG_IMAGE && bg != null,
-                onClear = { bg = null },
-                onClick = { if (bgMode == BG_IMAGE) pick(SLOT_BG) },
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-                FilterChip(selected = bgMode == BG_IMAGE, onClick = { bgMode = BG_IMAGE }, label = { Text(stringResource(R.string.layered_bg_image)) })
-                FilterChip(selected = bgMode == BG_COLOR, onClick = { bgMode = BG_COLOR }, label = { Text(stringResource(R.string.layered_bg_color)) })
-                FilterChip(selected = bgMode == BG_OWN, onClick = { bgMode = BG_OWN }, label = { Text(stringResource(R.string.layered_own_chip)) })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.protected_cancel)) }
+                Button(
+                    onClick = apply,
+                    enabled = anyLayer && blocked == null && !(bgMode == BG_COLOR && !colorValid),
+                    modifier = Modifier.weight(1f),
+                ) { Text(stringResource(R.string.layered_apply)) }
             }
-            if (bgMode == BG_COLOR) {
-                HfwColorPicker(
-                    color = bgColor,
-                    onColor = { bgColor = it },
-                    onValidChange = { colorValid = it },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                )
-            }
-            SlotRow(
-                title = stringResource(R.string.layered_mono),
-                text = when {
-                    i != null && !i.hasMonochrome -> stringResource(R.string.layered_state_no_mono)
-                    i != null && i.monochromeShared -> stringResource(R.string.layered_state_shared)
-                    fg != null -> stringResource(R.string.layered_state_auto)
-                    else -> stringResource(R.string.layered_state_own)
-                },
-                thumb = monoImg,
-                chosen = mono != null,
-                onClear = { mono = null },
-                onClick = { pick(SLOT_MONO) },
-            )
-            Text(
-                stringResource(R.string.layered_safe_zone),
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
-            )
-            if (blocked != null) {
-                Text(
-                    stringResource(blocked),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.error,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-            }
-            Button(
-                onClick = {
-                    onApply(fg, if (bgMode == BG_IMAGE) bg else null, if (bgMode == BG_COLOR) bgColor else null, mono)
-                    onDismiss()
-                },
-                enabled = anyLayer && blocked == null && !(bgMode == BG_COLOR && !colorValid),
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-            ) { Text(stringResource(R.string.layered_apply)) }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -226,9 +240,13 @@ private fun rememberLayerBitmap(uri: Uri?): androidx.compose.runtime.State<Image
     }
 }
 
-/** One layer: its name, and either a note ("App's own", what this app allows) or a small picture of the chosen file with a clear button. */
+/**
+ * One layer as a card of the settings style: its name, and either a note ("App's own", what this app allows) or a small
+ * picture of the chosen file with a clear button. [extra] sits under the row inside the same card.
+ */
 @Composable
-private fun SlotRow(
+private fun SlotCard(
+    shape: Shape,
     title: String,
     text: String,
     thumb: ImageBitmap?,
@@ -236,31 +254,34 @@ private fun SlotRow(
     onClear: () -> Unit,
     onClick: () -> Unit,
     swatch: Color? = null,
+    extra: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        if (swatch != null) {
-            Box(Modifier.size(32.dp).clip(CircleShape).background(swatch))
-        } else if (chosen && thumb != null) {
-            Image(
-                bitmap = thumb,
-                contentDescription = null,
-                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-            )
-            IconButton(onClick = onClear, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.layered_clear), modifier = Modifier.size(20.dp))
+    Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    if (!(chosen && thumb != null)) {
+                        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (swatch != null) {
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(swatch))
+                } else if (chosen && thumb != null) {
+                    Image(
+                        bitmap = thumb,
+                        contentDescription = null,
+                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                    )
+                    IconButton(onClick = onClear, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.layered_clear), modifier = Modifier.size(20.dp))
+                    }
+                }
             }
-        } else {
-            Text(
-                text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.End,
-                modifier = Modifier.weight(1.2f),
-            )
+            extra?.invoke(this)
         }
     }
 }
