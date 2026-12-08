@@ -19,6 +19,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -103,6 +105,7 @@ import dev.hfw.HfwViewModel
 import dev.hfw.BuildConfig
 import dev.hfw.data.AppIcon
 import dev.hfw.data.AppIcons
+import dev.hfw.data.IconMark
 import dev.hfw.data.Caps
 import dev.hfw.data.IconHealth
 import dev.hfw.data.IconSize
@@ -1063,20 +1066,27 @@ private fun ThemeColorSheet(initial: Int, onDismiss: () -> Unit, onApply: (Int) 
     }
 }
 
+private fun IconMark.stops(): List<Int> = when (this) {
+    IconMark.BLACK -> listOf(0xFF000000.toInt())
+    IconMark.WHITE -> listOf(0xFFFFFFFF.toInt())
+    IconMark.OPAL -> AppIcons.OPAL
+}
+
+/** The launcher icon drawn like a launcher shows it: the middle 72 dp of the 108 dp layers, cut to a circle. */
 @Composable
-private fun HfwIconPreview(icon: AppIcon, sizeDp: Int) {
+private fun HfwIconPreview(bg: Int, mark: IconMark, sizeDp: Int, modifier: Modifier = Modifier) {
     val glyph = remember { androidx.compose.ui.graphics.vector.PathParser().parsePathString(dev.hfw.ui.components.HfwGlyph.PATH).toPath() }
-    val mod = Modifier
+    val mod = modifier
         .size(sizeDp.dp)
         .clip(androidx.compose.foundation.shape.CircleShape)
-        .background(Color(icon.bg))
+        .background(Color(bg))
     androidx.compose.foundation.Canvas(mod) {
         val k = size.minDimension / 72f
         withTransform({
             scale(k, k, androidx.compose.ui.geometry.Offset.Zero)
             translate(-18f, -18f)
         }) {
-            val stops = icon.markColors.map { Color(it) }
+            val stops = mark.stops().map { Color(it) }
             if (stops.size == 1) {
                 drawPath(glyph, stops[0], style = androidx.compose.ui.graphics.drawscope.Fill)
             } else {
@@ -1092,14 +1102,20 @@ private fun HfwIconPreview(icon: AppIcon, sizeDp: Int) {
     }
 }
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/**
+ * Settings row with the icon in use. It opens a picker where the icon is built from a background (a strip to swipe through)
+ * and a text style (three cards): a text style that does not read on the background is off. Applying asks first because the
+ * app restarts to switch.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun AppIconRow(vm: HfwViewModel) {
     var showPicker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<AppIcon?>(null) }
     val cur = vm.appIcon
     RowCard(onClick = { showPicker = true }) {
         SettingItem(
-            leadingContent = { HfwIconPreview(cur, 32) },
+            leadingContent = { HfwIconPreview(cur.bg, cur.mark, 32) },
             headlineContent = { Text(stringResource(R.string.set_app_icon), fontWeight = FontWeight.Medium) },
             supportingContent = { Text(cur.name) },
             trailingContent = {
@@ -1108,44 +1124,115 @@ private fun AppIconRow(vm: HfwViewModel) {
         )
     }
     if (showPicker) {
-        var selected by remember { mutableStateOf(cur) }
+        var bg by remember { mutableStateOf(cur.background) }
+        var mark by remember { mutableStateOf(cur.mark) }
+        val pending = AppIcons.of(bg, mark)
         PickerSheet(
             title = stringResource(R.string.set_app_icon),
             onDismiss = { showPicker = false },
-            applyEnabled = selected.id != cur.id,
-            onApply = {
-                showPicker = false
-                vm.setAppIcon(selected)
-            },
+            applyEnabled = pending != null && pending.id != cur.id,
+            onApply = { confirm = pending },
         ) {
-            Text(selected.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-            androidx.compose.foundation.layout.FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                AppIcons.all.forEach { icon ->
-                    val on = icon.id == selected.id
-                    Box(
-                        Modifier
-                            .size(56.dp)
-                            .clip(androidx.compose.foundation.shape.CircleShape)
-                            .border(
-                                width = if (on) 3.dp else 0.dp,
-                                color = if (on) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                shape = androidx.compose.foundation.shape.CircleShape,
-                            )
-                            .padding(if (on) 4.dp else 0.dp)
-                            .clickable { selected = icon }
-                            .semantics { semanticsSelected = on; contentDescription = icon.name },
-                        contentAlignment = Alignment.Center,
-                    ) { HfwIconPreview(icon, if (on) 44 else 56) }
+            val backgrounds = AppIcons.backgrounds
+            val pagerState = androidx.compose.foundation.pager.rememberPagerState(initialPage = backgrounds.indexOf(bg)) { backgrounds.size }
+            val currentMark by androidx.compose.runtime.rememberUpdatedState(mark)
+            val currentBg by androidx.compose.runtime.rememberUpdatedState(bg)
+            // The strip is the source of the background. Turning to one that the chosen text does not read on switches to its own text.
+            androidx.compose.runtime.LaunchedEffect(pagerState) {
+                androidx.compose.runtime.snapshotFlow { pagerState.currentPage }.collect { page ->
+                    val next = backgrounds[page]
+                    if (next === currentBg) return@collect
+                    bg = next
+                    if (AppIcons.of(next, currentMark) == null) mark = next.baseMark
                 }
             }
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                HfwIconPreview(bg.color, mark, 132)
+            }
             Text(
-                stringResource(R.string.icon_restart_note),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                pending?.name ?: bg.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
+            Text(stringResource(R.string.icon_background), style = MaterialTheme.typography.titleSmall)
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val swatch = 56.dp
+                androidx.compose.foundation.pager.HorizontalPager(
+                    state = pagerState,
+                    pageSize = androidx.compose.foundation.pager.PageSize.Fixed(swatch + 16.dp),
+                    contentPadding = PaddingValues(horizontal = (maxWidth - swatch - 16.dp) / 2),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { page ->
+                    val b = backgrounds[page]
+                    val distance = kotlin.math.abs(pagerState.getOffsetDistanceInPages(page)).coerceAtMost(2f)
+                    // shown with the text chosen so far, or its own where that one does not read
+                    val m = if (AppIcons.of(b, mark) != null) mark else b.baseMark
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                val scale = 1f - 0.18f * distance
+                                scaleX = scale
+                                scaleY = scale
+                                alpha = 1f - 0.25f * distance
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        HfwIconPreview(
+                            b.color, m, 56,
+                            Modifier
+                                .clickable { scope.launch { pagerState.animateScrollToPage(page) } }
+                                .semantics { contentDescription = b.name },
+                        )
+                    }
+                }
+            }
+            Text(stringResource(R.string.icon_mark), style = MaterialTheme.typography.titleSmall)
+            androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                IconMark.entries.forEach { m ->
+                    val reads = AppIcons.of(bg, m) != null
+                    val on = mark == m
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .alpha(if (reads) 1f else 0.35f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(
+                                width = if (on) 2.dp else 1.dp,
+                                color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                shape = RoundedCornerShape(16.dp),
+                            )
+                            .clickable(enabled = reads) { mark = m }
+                            .padding(vertical = 12.dp)
+                            .semantics { semanticsSelected = on },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        HfwIconPreview(bg.color, m, 48)
+                        Text(m.label, style = MaterialTheme.typography.bodySmall, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                    }
+                }
+            }
         }
+    }
+    confirm?.let { icon ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text(stringResource(R.string.icon_change_title)) },
+            text = { Text(stringResource(R.string.icon_change_restarts, icon.name)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirm = null
+                    showPicker = false
+                    vm.setAppIcon(icon)
+                }) { Text(stringResource(R.string.icon_change_confirm)) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.protected_cancel)) }
+            },
+        )
     }
 }

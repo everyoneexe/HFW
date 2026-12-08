@@ -292,7 +292,11 @@
     <string name="pal_graphite">Graphite</string>
     <string name="set_palette">Color palette</string>
     <string name="set_app_icon">App icon</string>
-    <string name="icon_restart_note">The app restarts to change the icon. Some launchers need a moment to refresh.</string>
+    <string name="icon_background">Background</string>
+    <string name="icon_mark">Text</string>
+    <string name="icon_change_title">Change app icon?</string>
+    <string name="icon_change_restarts">HFW restarts to switch to %1$s.</string>
+    <string name="icon_change_confirm">Change icon</string>
     <string name="set_palette_note">Picking a palette turns the system colors off automatically.</string>
     <string name="set_reduce_motion">Reduce animations</string>
     <string name="set_reduce_motion_sub">Calmer transitions</string>

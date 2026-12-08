@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.res.Configuration
 import dev.hfw.data.ActivityEntry
 import dev.hfw.data.ActivityKind
-import dev.hfw.data.AppIcons
 import dev.hfw.data.AppSort
 import dev.hfw.data.IconSize
 import dev.hfw.data.ThemeMode
@@ -32,10 +31,6 @@ class Prefs(ctx: Context) {
     var customColor: Int
         get() = sp.getInt("customColor", 0xFF4F7CAC.toInt())
         set(v) = sp.edit().putInt("customColor", v).apply()
-    /** Id of the launcher icon in [AppIcons]. */
-    var appIconId: String
-        get() = sp.getString("appIconId", null) ?: AppIcons.default.id
-        set(v) = sp.edit().putString("appIconId", v).apply()
     var palette: Int
         get() = sp.getInt("palette", 0)
         set(v) = sp.edit().putInt("palette", v).apply()

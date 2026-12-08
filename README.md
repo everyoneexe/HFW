@@ -61,7 +61,7 @@ Names and icons work like hiding: set them globally or per profile, and reset th
 - [x] **Icons** — pick any image (it is cropped to a square) as an app's icon; system apps are supported too. On Android 14+ this needs the bundled SELinux module.
 - [x] **Adaptive icons** — build an icon from your own layer files (foreground, background, optional monochrome); see below.
 - [x] **Profiles** — change one profile only, or apply the name and icon to all profiles at once.
-- [x] **HFW's own icon** — pick one of 25 soft background colors, each with the text styles that read on it (opal gradient, black or white): 45 ready-made icons. The choice switches the launcher entry, so it works on every Android version without a module or SELinux.
+- [x] **HFW's own icon** — build the icon from 25 soft background colors and a text style (opal gradient, black or white). A text style that does not read on the chosen background is off. The choice switches the launcher entry, so it works on every Android version without a module or SELinux.
 
 #### Apps that let you pick their own icon
 

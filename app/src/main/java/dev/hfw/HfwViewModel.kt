@@ -124,8 +124,9 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var palette: Int get() = _palette; set(v) { _palette = v; prefs.palette = v }
     private var _customColor by mutableStateOf(prefs.customColor)
     var customColor: Int get() = _customColor; set(v) { _customColor = v; prefs.customColor = v }
-    private var _appIconId by mutableStateOf(prefs.appIconId)
-    val appIcon: AppIcon get() = AppIcons.byId(_appIconId)
+    /** The icon the launcher shows. The package manager's enabled alias is the one truth, nothing is saved beside it. */
+    private var _appIcon by mutableStateOf(readCurrentIcon())
+    val appIcon: AppIcon get() = _appIcon
     private val iconMutex = Mutex()
     private var _reduce by mutableStateOf(prefs.reduceMotion)
     var reduceMotion: Boolean get() = _reduce; set(v) { _reduce = v; prefs.reduceMotion = v }
@@ -667,9 +668,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
      * enable the new one with flag 0 so the system restarts the process cleanly instead of leaving it half-switched.
      */
     fun setAppIcon(icon: AppIcon) {
-        // Save the choice first: enabling the alias restarts the process, so nothing after it is guaranteed to run.
-        _appIconId = icon.id
-        prefs.appIconId = icon.id
+        _appIcon = icon
         viewModelScope.launch {
             iconMutex.withLock {
                 withContext(Dispatchers.IO) { switchLauncherAlias(icon, restart = true) }
@@ -677,16 +676,24 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun readCurrentIcon(): AppIcon {
+        val ctx = getApplication<Application>()
+        val pm = ctx.packageManager
+        return AppIcons.all.firstOrNull {
+            pm.getComponentEnabledSetting(aliasComponent(ctx.packageName, it)) ==
+                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } ?: AppIcons.default
+    }
+
     /**
-     * Makes sure the saved icon is the one enabled, without restarting anything. An update that removes an alias the user
-     * had enabled would otherwise leave the app without a launcher entry.
+     * An update that removes the alias the user had enabled, or an interrupted switch, would leave the app without any
+     * launcher entry. If none is enabled the default one is switched on, without restarting anything.
      */
     private fun ensureLauncherAlias() {
         val ctx = getApplication<Application>()
         val pm = ctx.packageManager
-        val want = AppIcons.byId(prefs.appIconId)
-        if (isAliasEnabled(pm, ctx.packageName, want)) return
-        runCatching { switchLauncherAlias(want, restart = false) }
+        if (AppIcons.all.any { isAliasEnabled(pm, ctx.packageName, it) }) return
+        runCatching { switchLauncherAlias(AppIcons.default, restart = false) }
     }
 
     /**
