@@ -305,6 +305,9 @@ class StateTests {
         val decoded = StateCodec.decodeText(StateCodec.encodeText(cloneOn))!!
         assertEquals(cloneOn.autoHideCategories, decoded.autoHideCategories)
         assertEquals(Canonical.hash(cloneOn), Canonical.hash(decoded))
+
+        assertNull(StateCodec.decodeText("""{"schema":1,"autoHideCategories":-1}""", strict = true))
+        assertNull(StateCodec.decodeText("""{"schema":1,"autoHideCategories":${HideCategory.ALL + 1}}""", strict = true))
     }
 
     private object Identityless { const val SELF = "dev.everyoneexe.hfw" }

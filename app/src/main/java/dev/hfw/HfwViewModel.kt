@@ -424,7 +424,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     fun bulk(action: BulkAction) {
         val items = selection.mapNotNull { find(it) }
         val s = store.state
-        val auto = StateData(autoHide = s.autoHide, autoHideClone = s.autoHideClone)
+        val auto = StateData(autoHide = s.autoHide, autoHideClone = s.autoHideClone, autoHideCategories = s.autoHideCategories)
         val ops = ArrayList<Op>()
         val extraIcons = ArrayList<Pair<String, ByteArray>>()
         val touched = ArrayList<Pair<ActivityKind, AppItem>>()

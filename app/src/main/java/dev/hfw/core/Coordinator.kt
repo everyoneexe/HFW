@@ -165,15 +165,16 @@ internal object Coordinator {
                 for (pkg in ModuleCache.getDetectedModulePackages()) for (id in byId.keys) candidates.add(id to pkg)
                 val catUnion = before.autoHideCategories or after.autoHideCategories
                 if (catUnion != 0) {
-                    for (pkg in ModuleCache.packagesMatchingCategories(catUnion, ctx)) for (id in byId.keys) candidates.add(id to pkg)
+                    for (pkg in ModuleCache.packagesMatchingCategories(catUnion, ctx, byId.keys)) for (id in byId.keys) candidates.add(id to pkg)
                 }
             }
             if (before.hideWidgets != after.hideWidgets) {
                 for ((uid, pkgs) in after.hide) for (pkg in pkgs.keys) candidates.add(uid to pkg)
             }
+            val needModule = before.autoHide || after.autoHide
             for ((id, pkg) in candidates) {
                 val profile = byId[id] ?: continue
-                val mod = isModule(id, pkg, profile)
+                val mod = if (needModule) isModule(id, pkg, profile) else false
                 val cat = catMask(id, pkg, profile)
                 if (before.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat) != after.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat)) {
                     hideShow.getOrPut(id) { ArrayList() }.add(pkg)
@@ -224,7 +225,7 @@ internal object Coordinator {
             if (pkg in iconWork || pkg in removals || (id to pkg) in transitioned || (id to pkg) in userIconWork || (id to pkg) in userRemovals) continue
             val profile = byId[id] ?: continue
             if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
-            if (hideSupported && after.shouldHide(pkg, id, isModule(id, pkg, profile), catMask(id, pkg, profile))) continue
+            if (hideSupported && after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER, catMask(id, pkg, profile))) continue
             val list = nameSignals.getOrPut(id) { ArrayList() }
             if (pkg !in list) list.add(pkg)
         }

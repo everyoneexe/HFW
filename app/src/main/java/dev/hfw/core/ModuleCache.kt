@@ -37,6 +37,7 @@ object ModuleCache {
     private val pkgVerdictCache = ConcurrentHashMap<String, Boolean>(256)
     private val pkgCategoryCache = ConcurrentHashMap<String, Int>(256)
     private val asyncWarmups = ConcurrentHashMap.newKeySet<String>()
+    private val asyncCategoryWarmups = ConcurrentHashMap.newKeySet<String>()
 
     // Verdicts are persisted to disk so each boot does not re-open every APK on Binder threads.
     // Writes are debounced so the burst of first-boot detections lands in a single file write.
@@ -260,15 +261,72 @@ object ModuleCache {
 
     internal fun cachedCategoryMask(packageName: String): Int = pkgCategoryCache[packageName] ?: 0
 
+    internal fun invalidateCategory(packageName: String) {
+        pkgCategoryCache.remove(packageName)
+        asyncCategoryWarmups.remove(packageName)
+    }
+
+    private fun cachedCategoryMaskOrWarmAsync(
+        packageName: String,
+        context: Context?,
+        userHandle: UserHandle?,
+        backend: HookBackend,
+    ): Int {
+        pkgCategoryCache[packageName]?.let { return it }
+        if (!acceptingReload && asyncCategoryWarmups.add(packageName)) {
+            try {
+                persistExecutor.execute {
+                    try {
+                        categoryMaskOf(packageName, null, context, userHandle, backend)
+                    } catch (_: Throwable) {
+                    } finally {
+                        asyncCategoryWarmups.remove(packageName)
+                    }
+                }
+            } catch (_: Throwable) {
+                asyncCategoryWarmups.remove(packageName)
+            }
+        }
+        return 0
+    }
+
     internal fun packagesMatchingCategories(
         categoryMask: Int,
         context: Context?,
+        userIds: Collection<Int> = emptyList(),
     ): Set<String> {
         if (categoryMask == 0 || context == null) return emptySet()
         val token = Binder.clearCallingIdentity()
         return try {
+            val pm = context.packageManager
+            val b = backend
+            val apps = LinkedHashMap<String, ApplicationInfo>()
+            if (userIds.isEmpty() || b == null) {
+                for (ai in pm.getInstalledApplications(0)) {
+                    apps.putIfAbsent(ai.packageName, ai)
+                }
+            } else {
+                var anyUserQueried = false
+                for (uid in userIds) {
+                    val userApps = runCatching {
+                        @Suppress("UNCHECKED_CAST")
+                        b.callMethod(pm, "getInstalledApplicationsAsUser", 0, uid) as? List<ApplicationInfo>
+                    }.getOrNull()
+                    if (userApps != null) {
+                        anyUserQueried = true
+                        for (ai in userApps) {
+                            apps.putIfAbsent(ai.packageName, ai)
+                        }
+                    }
+                }
+                if (!anyUserQueried) {
+                    for (ai in pm.getInstalledApplications(0)) {
+                        apps.putIfAbsent(ai.packageName, ai)
+                    }
+                }
+            }
             val out = LinkedHashSet<String>()
-            for (ai in context.packageManager.getInstalledApplications(0)) {
+            for (ai in apps.values) {
                 if (ai.packageName == "android" || ai.packageName == dev.hfw.Identity.PACKAGE) continue
                 val m = dev.hfw.state.HideCategory.of(ai.category, ai.flags)
                 pkgCategoryCache[ai.packageName] = m
@@ -296,7 +354,7 @@ object ModuleCache {
         if (userId != 0 && !snap.autoHideClone) return false
         if (snap.autoHideCategories != 0) {
             val catMask = if (asyncOnly && appInfo == null) {
-                cachedCategoryMask(packageName)
+                cachedCategoryMaskOrWarmAsync(packageName, context, userHandle, backend)
             } else {
                 categoryMaskOf(packageName, appInfo, context, userHandle, backend)
             }

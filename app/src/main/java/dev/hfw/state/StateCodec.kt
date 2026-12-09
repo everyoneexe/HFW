@@ -188,6 +188,8 @@ object StateCodec {
                 }
                 if (m.isNotEmpty()) hideScopes[user] = m
             }
+            val rawCat = if (o.has("autoHideCategories")) o.optInt("autoHideCategories", 0) else 0
+            if (strict && (rawCat < 0 || rawCat > dev.hfw.state.HideCategory.ALL)) return null
             StateData(
                 rev = o.optLong("rev", 0L).coerceAtLeast(0L),
                 autoHide = o.optBoolean("autoHide", true),
@@ -200,7 +202,7 @@ object StateCodec {
                 hideNotifications = o.optBoolean("hideNotifications", false),
                 hideLauncher = o.optBoolean("hideLauncher", true),
                 hideSuggestions = o.optBoolean("hideSuggestions", true),
-                autoHideCategories = o.optInt("autoHideCategories", 0) and dev.hfw.state.HideCategory.ALL,
+                autoHideCategories = rawCat and dev.hfw.state.HideCategory.ALL,
                 hide = hide,
                 hideScopes = hideScopes,
                 apps = apps,

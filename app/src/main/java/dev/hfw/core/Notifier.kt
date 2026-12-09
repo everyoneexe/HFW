@@ -185,7 +185,7 @@ internal object Notifier {
             val be = Runtime.be()
             val hideSupported = android.os.Build.VERSION.SDK_INT >= 30
             if (hideSupported) {
-                val catPkgs = ModuleCache.packagesMatchingCategories(snap.autoHideCategories, ctx)
+                val catPkgs = ModuleCache.packagesMatchingCategories(snap.autoHideCategories, ctx, listOf(userId))
                 val hidden = snap.hiddenFor(userId, ModuleCache.getDetectedModulePackages(), catPkgs).filter { pkg ->
                     snap.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be))
                 }
