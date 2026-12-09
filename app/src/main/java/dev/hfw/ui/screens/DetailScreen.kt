@@ -72,10 +72,7 @@ import dev.hfw.data.AppProfile
 import dev.hfw.data.Caps
 import dev.hfw.data.IconHealth
 import dev.hfw.state.Overlay
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import dev.hfw.ui.components.AppIcon
-import dev.hfw.ui.components.IconPickerSheet
 import dev.hfw.ui.components.Pill
 import dev.hfw.ui.components.RenameSheet
 import dev.hfw.ui.components.SectionTitle
@@ -100,7 +97,6 @@ fun DetailScreen(
     var confirmReset by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
     var showIcons by remember { mutableStateOf(false) }
-    var showLayers by remember { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
     // warnings: system apps and HFW itself. 0 = none, 1 = name pending, 2 = icon pending, 3 = hide (HFW only) pending
     val isSelf = app.pkg == dev.hfw.Identity.PACKAGE
@@ -138,17 +134,6 @@ fun DetailScreen(
     val requestHide: (Boolean) -> Unit = { hide ->
         if (hide && isSelf && !vm.hideSelfWarning) pendingRisky = 3 else vm.setHidden(app, hide)
     }
-    var pendingIconKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingIconAll by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        val key = pendingIconKey
-        val all = pendingIconAll
-        pendingIconKey = null
-        if (uri != null && key != null) {
-            vm.find(key)?.let { vm.setIconFromUri(it, uri, all) }
-        }
-    }
-
     val density = androidx.compose.ui.platform.LocalDensity.current
     val scroll = rememberScrollState()
     val statusPx = WindowInsets.statusBars.getTop(density)
@@ -482,29 +467,17 @@ fun DetailScreen(
         RenameSheet(app = app, onSave = { vm.setCustomLabel(app, it, applyAll) }, onDismiss = { showRename = false })
     }
     if (showIcons) {
-        IconPickerSheet(
+        dev.hfw.ui.components.ChangeIconSheet(
             app = app,
-            onGallery = {
-                pendingIconKey = app.key
-                pendingIconAll = applyAll
-                picker.launch("image/*")
-                showIcons = false
-            },
-            onLayered = {
-                showIcons = false
-                showLayers = true
+            onApply = { fg, bg, bgColor, mono, picture, fit ->
+                // a plain picture that fills the icon keeps the original single-file path
+                if (picture && !fit && bg == null && bgColor == null && fg != null) vm.setIconFromUri(app, fg, applyAll)
+                else vm.setLayeredIcon(app, fg, bg, bgColor, mono, applyAll, fitPicture = picture && fit)
             },
             onReset = { vm.resetIcon(app, applyAll) },
             onDismiss = { showIcons = false },
             needsModuleBanner = vm.iconHealth == IconHealth.MODULE_MISSING || vm.iconHealth == IconHealth.INSTALLED_INEFFECTIVE,
             onSetupModule = onShowModule,
-        )
-    }
-    if (showLayers) {
-        dev.hfw.ui.components.LayeredIconSheet(
-            pkg = app.pkg,
-            onApply = { fg, bg, bgColor, mono -> vm.setLayeredIcon(app, fg, bg, bgColor, mono, applyAll) },
-            onDismiss = { showLayers = false },
         )
     }
 }

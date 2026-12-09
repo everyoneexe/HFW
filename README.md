@@ -58,32 +58,11 @@ Each app can use the global defaults from Settings or its own custom hide mask:
 Names and icons work like hiding: set them globally or per profile, and reset them at any time.
 
 - [x] **Rename** — give any app a new name; the original name is always shown inside HFW.
-- [x] **Icons** — pick any image (it is cropped to a square) as an app's icon; system apps are supported too. On Android 14+ this needs the bundled SELinux module.
-- [x] **Adaptive icons** — build an icon from your own layer files (foreground, background, optional monochrome); see below.
+- [x] **Icons** — pick an image as an app's icon. A plain picture fills the icon or fits inside it with a background; an icon or logo opens its layers (foreground, background, optional monochrome for themed icons). System apps are supported too. On Android 14+ this needs the bundled SELinux module.
 - [x] **Profiles** — change one profile only, or apply the name and icon to all profiles at once.
 - [x] **HFW's own icon** — build the icon from 25 soft background colors and a text style (opal gradient, black or white); every background takes every text style. The choice switches the launcher entry, so it works on every Android version without a module or SELinux.
 
-#### Apps that let you pick their own icon
-
-Some apps (BitChord, for example) ship several icons and switch between them from their own settings. HFW changes the icon the launcher is showing right now, so the app's own default icon is not the one to change: pick the icon you want in the app first, then change it in HFW. If you switch the icon in the app afterwards, apply the change again in HFW.
-
-#### Adaptive icon guide
-
-Choose **Adaptive icon (layers)** in the icon sheet and pick the files yourself. HFW does not read icon packs or APKs. Every layer is optional: what you leave as **App's own** stays as the app made it, so you can change the foreground alone, or only the background.
-
-| Layer | What to pick |
-|---|---|
-| Foreground | A square PNG or WebP with a transparent background, ideally 432×432 px. |
-| Background | A square PNG or WebP, one solid color, or **App's own**. |
-| Monochrome *(optional)* | A single-color silhouette on a transparent background, used by themed icons. If you skip it, HFW makes a clean one-color shape from your foreground (no soft shadows). |
-
-- Each row tells you what this app allows: whether the icon is layered at all, whether it has a monochrome layer, and whether that layer is the very same file as the foreground. When one file serves both, the foreground wins and the themed icon uses its shape. For such apps give the foreground a transparent background and keep **App's own** for the background.
-- A layer on its own (no foreground) needs something to replace: it does not work for icons that are not layered, for a background the app takes from the system, or for a monochrome layer the app does not have.
-- Layers are 108 dp squares, but the launcher's shape only shows the middle 72 dp (the middle two thirds). Keep the subject inside that area.
-- Images are cropped to a square and shrunk to fit; very large or very detailed layers are reduced automatically.
-- Layers replace the app's own icon layers, so the shape follows your launcher. If an app's icon is not built from replaceable layers, HFW uses a flat version of your icon instead (only when you picked a foreground).
-- Themed icons only change when the launcher supports them and **Themed icons** is turned on.
-- Calendar-style apps with a changing icon (date, clock) and XML or vector layers are not supported yet.
+For image sizes, layers, themed icons, apps that switch their own icon and HFW's 75 own icons, read the **[icon guide](docs/ICONS.md)**. The question mark on the icon screen opens a short version of it.
 
 ## Requirements
 

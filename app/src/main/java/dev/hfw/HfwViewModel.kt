@@ -602,14 +602,17 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Applies an adaptive custom icon built from the user's own layer files. [bgColor] replaces [bg] when the background is
-     * one solid colour; a missing [mono] makes the hook derive the themed-icon layer from the foreground.
+     * one solid colour; a missing [mono] makes the hook derive the themed-icon layer from the foreground. [fitPicture] shrinks
+     * the foreground to [IconCodec.FIT_FRACTION] of the visible window, for a plain picture that should show whole with a background around it.
      */
-    fun setLayeredIcon(item: AppItem, fg: Uri?, bg: Uri?, bgColor: Int?, mono: Uri?, allProfiles: Boolean = false) {
+    fun setLayeredIcon(item: AppItem, fg: Uri?, bg: Uri?, bgColor: Int?, mono: Uri?, allProfiles: Boolean = false, fitPicture: Boolean = false) {
         viewModelScope.launch {
             val png = withContext(Dispatchers.IO) {
                 val cr = getApplication<Application>().contentResolver
                 fun load(u: Uri) = IconCodec.decodeSampled({ cr.openInputStream(u) }, IconCodec.LAYER_PX)
-                val fgBmp = if (fg != null) load(fg) else null
+                val loaded = if (fg != null) load(fg) else null
+                // a picture that must show whole is drawn smaller inside the foreground layer
+                val fgBmp = if (fitPicture && loaded != null) IconCodec.inset(loaded, IconCodec.FIT_FRACTION).also { loaded.recycle() } else loaded
                 val bgBmp = if (bg != null) load(bg) else null
                 val monoBmp = if (mono != null) load(mono) else null
                 try {

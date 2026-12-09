@@ -46,6 +46,40 @@ object IconCodec {
         }
     }
 
+    /** True for a picture that fills its frame, false for an icon or logo with transparent room (see [ImageKind]). */
+    fun looksLikePicture(src: Bitmap): Boolean = try {
+        val small = Bitmap.createScaledBitmap(src, 64, 64, false)
+        val px = IntArray(64 * 64)
+        small.getPixels(px, 0, 64, 0, 0, 64, 64)
+        if (small !== src) small.recycle()
+        ImageKind.isPicture(IntArray(px.size) { px[it] ushr 24 })
+    } catch (_: Throwable) {
+        false
+    }
+
+    /**
+     * A picture as a foreground layer that shows whole: centre-cropped to a square and drawn at [fraction] of the 72 dp window
+     * the mask can reveal, with transparent room around it so a background colour or image shows.
+     */
+    fun inset(src: Bitmap, fraction: Float): Bitmap? = try {
+        val side = minOf(src.width, src.height)
+        val out = Bitmap.createBitmap(LAYER_PX, LAYER_PX, Bitmap.Config.ARGB_8888)
+        val target = (LAYER_PX * 2 / 3f * fraction).toInt()
+        val from = (LAYER_PX - target) / 2
+        Canvas(out).drawBitmap(
+            src,
+            Rect((src.width - side) / 2, (src.height - side) / 2, (src.width + side) / 2, (src.height + side) / 2),
+            Rect(from, from, from + target, from + target),
+            Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG),
+        )
+        out
+    } catch (_: Throwable) {
+        null
+    }
+
+    /** How much of the visible window a picture fills when it must show whole. */
+    const val FIT_FRACTION = 0.7f
+
     /** Side of one adaptive layer in px: 108 dp at xxxhdpi. */
     const val LAYER_PX = 432
 
