@@ -36,6 +36,8 @@ object ModuleCache {
     private val apkModuleCache = ConcurrentHashMap<String, Boolean>(256)
     private val pkgVerdictCache = ConcurrentHashMap<String, Boolean>(256)
     private val pkgCategoryCache = ConcurrentHashMap<String, Int>(256)
+    private val pkgCategoryGen = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong>(256)
+    private val globalCategoryGen = java.util.concurrent.atomic.AtomicLong(0L)
     private val asyncWarmups = ConcurrentHashMap.newKeySet<String>()
     private val asyncCategoryWarmups = ConcurrentHashMap.newKeySet<String>()
 
@@ -242,26 +244,44 @@ object ModuleCache {
         return false
     }
 
+    private fun categoryGenOf(packageName: String): java.util.concurrent.atomic.AtomicLong =
+        pkgCategoryGen.computeIfAbsent(packageName) { java.util.concurrent.atomic.AtomicLong(0L) }
+
+    private fun publishCategoryMask(packageName: String, mask: Int, expectedGen: Long) {
+        val gen = categoryGenOf(packageName)
+        if (gen.get() == expectedGen) {
+            pkgCategoryCache[packageName] = mask
+            if (gen.get() != expectedGen) {
+                pkgCategoryCache.remove(packageName, mask)
+            }
+        }
+    }
+
     internal fun categoryMaskOf(
         packageName: String,
         appInfo: ApplicationInfo?,
         context: Context?,
         userHandle: UserHandle?,
         backend: HookBackend,
+        expectedGen: Long = categoryGenOf(packageName).get(),
     ): Int {
         if (packageName == "android" || packageName == dev.hfw.Identity.PACKAGE) return 0
+        if (appInfo == null) {
+            pkgCategoryCache[packageName]?.let { return it }
+        }
         val ai = appInfo
-            ?: pkgCategoryCache[packageName]?.let { return it }
             ?: resolveAppInfoSafely(packageName, context, userHandle, backend)
             ?: return 0
         val mask = dev.hfw.state.HideCategory.of(ai.category, ai.flags)
-        pkgCategoryCache[packageName] = mask
+        publishCategoryMask(packageName, mask, expectedGen)
         return mask
     }
 
     internal fun cachedCategoryMask(packageName: String): Int = pkgCategoryCache[packageName] ?: 0
 
     internal fun invalidateCategory(packageName: String) {
+        globalCategoryGen.incrementAndGet()
+        categoryGenOf(packageName).incrementAndGet()
         pkgCategoryCache.remove(packageName)
         asyncCategoryWarmups.remove(packageName)
     }
@@ -274,10 +294,11 @@ object ModuleCache {
     ): Int {
         pkgCategoryCache[packageName]?.let { return it }
         if (!acceptingReload && asyncCategoryWarmups.add(packageName)) {
+            val genBefore = categoryGenOf(packageName).get()
             try {
                 persistExecutor.execute {
                     try {
-                        categoryMaskOf(packageName, null, context, userHandle, backend)
+                        categoryMaskOf(packageName, null, context, userHandle, backend, genBefore)
                     } catch (_: Throwable) {
                     } finally {
                         asyncCategoryWarmups.remove(packageName)
@@ -296,6 +317,7 @@ object ModuleCache {
         userIds: Collection<Int> = emptyList(),
     ): Set<String> {
         if (categoryMask == 0 || context == null) return emptySet()
+        val globalGenBefore = globalCategoryGen.get()
         val token = Binder.clearCallingIdentity()
         return try {
             val pm = context.packageManager
@@ -329,7 +351,12 @@ object ModuleCache {
             for (ai in apps.values) {
                 if (ai.packageName == "android" || ai.packageName == dev.hfw.Identity.PACKAGE) continue
                 val m = dev.hfw.state.HideCategory.of(ai.category, ai.flags)
-                pkgCategoryCache[ai.packageName] = m
+                if (globalCategoryGen.get() == globalGenBefore) {
+                    pkgCategoryCache[ai.packageName] = m
+                    if (globalCategoryGen.get() != globalGenBefore) {
+                        pkgCategoryCache.remove(ai.packageName, m)
+                    }
+                }
                 if ((m and categoryMask) != 0) out.add(ai.packageName)
             }
             out

@@ -163,10 +163,6 @@ internal object Coordinator {
             val candidates = LinkedHashSet<Pair<Int, String>>(d.hide)
             if (d.autoChanged) {
                 for (pkg in ModuleCache.getDetectedModulePackages()) for (id in byId.keys) candidates.add(id to pkg)
-                val catUnion = before.autoHideCategories or after.autoHideCategories
-                if (catUnion != 0) {
-                    for (pkg in ModuleCache.packagesMatchingCategories(catUnion, ctx, byId.keys)) for (id in byId.keys) candidates.add(id to pkg)
-                }
             }
             if (before.hideWidgets != after.hideWidgets) {
                 for ((uid, pkgs) in after.hide) for (pkg in pkgs.keys) candidates.add(uid to pkg)
@@ -250,6 +246,33 @@ internal object Coordinator {
         if (impl != null) {
             for ((id, pkgs) in hideShow) byId[id]?.let { Notifier.hideShow(impl, it, pkgs) }
             for ((id, pkgs) in nameSignals) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
+        }
+        val catUnion = before.autoHideCategories or after.autoHideCategories
+        if (impl != null && hideSupported && d.autoChanged && catUnion != 0) {
+            val handledTransitioned = transitioned.toSet()
+            val handledWidgets = widgetRefresh.toSet()
+            val needModule = before.autoHide || after.autoHide
+            Work.execute {
+                val catPkgs = ModuleCache.packagesMatchingCategories(catUnion, ctx, byId.keys)
+                if (catPkgs.isEmpty()) return@execute
+                val catHideShow = LinkedHashMap<Int, MutableList<String>>()
+                val catWidgetRefresh = LinkedHashMap<Int, MutableList<String>>()
+                for (pkg in catPkgs) {
+                    for ((id, profile) in byId) {
+                        val key = id to pkg
+                        if (key in handledTransitioned || key in handledWidgets) continue
+                        val mod = if (needModule) ModuleCache.isXposedModule(pkg, null, ctx, profile, be) else false
+                        val cat = ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be)
+                        if (before.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat) != after.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat)) {
+                            catHideShow.getOrPut(id) { ArrayList() }.add(pkg)
+                        } else if (before.shouldHideScope(pkg, id, mod, HideScope.WIDGETS, cat) != after.shouldHideScope(pkg, id, mod, HideScope.WIDGETS, cat)) {
+                            catWidgetRefresh.getOrPut(id) { ArrayList() }.add(pkg)
+                        }
+                    }
+                }
+                for ((id, pkgs) in catHideShow) byId[id]?.let { Notifier.hideShow(impl, it, pkgs) }
+                for ((id, pkgs) in catWidgetRefresh) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
+            }
         }
         if (iconWork.isNotEmpty() || removals.isNotEmpty() || userIconWork.isNotEmpty() || userRemovals.isNotEmpty()) {
             Work.execute {
