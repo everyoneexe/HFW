@@ -30,6 +30,7 @@ class AppCatalog(private val ctx: Context, private val client: HookClient) {
         val profile: AppProfile,
         val isSystem: Boolean,
         val isModule: Boolean,
+        val categoryMask: Int = 0,
     ) {
         val key: String get() = "$userId:$pkg"
     }
@@ -139,6 +140,7 @@ class AppCatalog(private val ctx: Context, private val client: HookClient) {
                 version = pi?.versionName ?: arch?.first ?: "—",
                 profile = profile,
                 isSystem = isSystem(ai), isModule = isModule(pi?.applicationInfo ?: ai, pm),
+                categoryMask = dev.hfw.state.HideCategory.of(ai.category, ai.flags),
             )
             infoMap[key] = a
         }
@@ -156,6 +158,7 @@ class AppCatalog(private val ctx: Context, private val client: HookClient) {
                 sizeMb = sizeMb(ai), installedAt = pi.firstInstallTime, updatedAt = pi.lastUpdateTime,
                 version = pi.versionName ?: "—", profile = AppProfile.MAIN,
                 isSystem = isSystem(ai), isModule = true,
+                categoryMask = dev.hfw.state.HideCategory.of(ai.category, ai.flags),
             )
         }
         flushModuleCache()

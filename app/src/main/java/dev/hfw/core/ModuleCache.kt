@@ -35,6 +35,7 @@ object ModuleCache {
     // Lock-free reads on Binder threads; bounded to MAX_CACHE_ENTRIES.
     private val apkModuleCache = ConcurrentHashMap<String, Boolean>(256)
     private val pkgVerdictCache = ConcurrentHashMap<String, Boolean>(256)
+    private val pkgCategoryCache = ConcurrentHashMap<String, Int>(256)
     private val asyncWarmups = ConcurrentHashMap.newKeySet<String>()
 
     // Verdicts are persisted to disk so each boot does not re-open every APK on Binder threads.
@@ -238,6 +239,75 @@ object ModuleCache {
             }
         }
         return false
+    }
+
+    internal fun categoryMaskOf(
+        packageName: String,
+        appInfo: ApplicationInfo?,
+        context: Context?,
+        userHandle: UserHandle?,
+        backend: HookBackend,
+    ): Int {
+        if (packageName == "android" || packageName == dev.hfw.Identity.PACKAGE) return 0
+        val ai = appInfo
+            ?: pkgCategoryCache[packageName]?.let { return it }
+            ?: resolveAppInfoSafely(packageName, context, userHandle, backend)
+            ?: return 0
+        val mask = dev.hfw.state.HideCategory.of(ai.category, ai.flags)
+        pkgCategoryCache[packageName] = mask
+        return mask
+    }
+
+    internal fun cachedCategoryMask(packageName: String): Int = pkgCategoryCache[packageName] ?: 0
+
+    internal fun packagesMatchingCategories(
+        categoryMask: Int,
+        context: Context?,
+    ): Set<String> {
+        if (categoryMask == 0 || context == null) return emptySet()
+        val token = Binder.clearCallingIdentity()
+        return try {
+            val out = LinkedHashSet<String>()
+            for (ai in context.packageManager.getInstalledApplications(0)) {
+                if (ai.packageName == "android" || ai.packageName == dev.hfw.Identity.PACKAGE) continue
+                val m = dev.hfw.state.HideCategory.of(ai.category, ai.flags)
+                pkgCategoryCache[ai.packageName] = m
+                if ((m and categoryMask) != 0) out.add(ai.packageName)
+            }
+            out
+        } catch (_: Throwable) {
+            emptySet()
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    internal fun matchesAutoHide(
+        packageName: String,
+        appInfo: ApplicationInfo?,
+        context: Context?,
+        userHandle: UserHandle?,
+        backend: HookBackend,
+        snap: dev.hfw.state.StateData,
+        userId: Int,
+        asyncOnly: Boolean = false,
+    ): Boolean {
+        if (packageName == "android" || packageName == dev.hfw.Identity.PACKAGE) return false
+        if (userId != 0 && !snap.autoHideClone) return false
+        if (snap.autoHideCategories != 0) {
+            val catMask = if (asyncOnly && appInfo == null) {
+                cachedCategoryMask(packageName)
+            } else {
+                categoryMaskOf(packageName, appInfo, context, userHandle, backend)
+            }
+            if ((snap.autoHideCategories and catMask) != 0) return true
+        }
+        if (!snap.autoHide) return false
+        return if (asyncOnly) {
+            isCachedModuleOrWarmAsync(packageName, context, userHandle, backend)
+        } else {
+            isXposedModule(packageName, appInfo, context, userHandle, backend)
+        }
     }
 
     private fun resolveAppInfoSafely(

@@ -185,8 +185,9 @@ internal object Notifier {
             val be = Runtime.be()
             val hideSupported = android.os.Build.VERSION.SDK_INT >= 30
             if (hideSupported) {
-                val hidden = snap.hiddenFor(userId, ModuleCache.getDetectedModulePackages()).filter { pkg ->
-                    snap.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER)
+                val catPkgs = ModuleCache.packagesMatchingCategories(snap.autoHideCategories, ctx)
+                val hidden = snap.hiddenFor(userId, ModuleCache.getDetectedModulePackages(), catPkgs).filter { pkg ->
+                    snap.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be))
                 }
                 if (hidden.isNotEmpty()) {
                     HealthLog.event("reconciliation pulse for user $userId (${hidden.size} hidden)")
@@ -197,7 +198,7 @@ internal object Notifier {
             unconfirmed.entries.removeIf { it.value < cutoff }
             val pending = unconfirmed.keys.filter { pkg ->
                 (snap.apps[pkg] != null || snap.labelOf(pkg, userId) != null || snap.icons[userId]?.get(pkg) != null) &&
-                    (!hideSupported || !snap.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER))
+                    (!hideSupported || !snap.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be)))
             }
             if (pending.isNotEmpty()) {
                 HealthLog.event("re-announcing ${pending.size} unconfirmed name/icon change(s) for user $userId")
@@ -241,7 +242,7 @@ internal object Notifier {
         val userId = userIdOf(profile, be)
         val snap = StateStore.snapshot
         val (hidden, shown) = pkgs.distinct().partition { pkg ->
-            snap.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER)
+            snap.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be))
         }
         val emptySlice = if (hidden.isNotEmpty()) runCatching {
             be.callStaticMethod(Class.forName("android.content.pm.ParceledListSlice"), "emptyList")

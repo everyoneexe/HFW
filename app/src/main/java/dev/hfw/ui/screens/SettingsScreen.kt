@@ -126,6 +126,7 @@ fun SettingsScreen(
     var confirmImport by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     var showIconDetails by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     var showRebootInfo by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    var showCategories by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (confirmImport) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmImport = false },
@@ -330,7 +331,19 @@ fun SettingsScreen(
 
             // ---- hiding ----
             if (Caps.hide) item(key = "hiding") {
-                Group(R.string.group_hiding, 2) {
+                val catMask = vm.autoHideCategories
+                val activeCatNames = buildList {
+                    if ((catMask and dev.hfw.state.HideCategory.GAME) != 0) add(stringResource(R.string.cat_games))
+                    if ((catMask and dev.hfw.state.HideCategory.SOCIAL) != 0) add(stringResource(R.string.cat_social))
+                    if ((catMask and dev.hfw.state.HideCategory.PRODUCTIVITY) != 0) add(stringResource(R.string.cat_productivity))
+                    if ((catMask and dev.hfw.state.HideCategory.AUDIO) != 0) add(stringResource(R.string.cat_audio))
+                    if ((catMask and dev.hfw.state.HideCategory.VIDEO) != 0) add(stringResource(R.string.cat_video))
+                    if ((catMask and dev.hfw.state.HideCategory.IMAGE) != 0) add(stringResource(R.string.cat_images))
+                    if ((catMask and dev.hfw.state.HideCategory.MAPS) != 0) add(stringResource(R.string.cat_maps))
+                    if ((catMask and dev.hfw.state.HideCategory.NEWS) != 0) add(stringResource(R.string.cat_news))
+                }
+                val catSub = if (activeCatNames.isEmpty()) stringResource(R.string.set_auto_categories_off) else activeCatNames.joinToString(", ")
+                Group(R.string.group_hiding, 3) {
                     SwitchRow(
                         icon = Icons.Rounded.Extension,
                         title = stringResource(R.string.set_auto_modules),
@@ -344,6 +357,14 @@ fun SettingsScreen(
                         subtitle = stringResource(R.string.set_auto_clones_sub),
                         checked = vm.autoHideClones,
                         onChange = { vm.autoHideClones = it },
+                    )
+                    InfoRow(
+                        icon = Icons.Rounded.Widgets,
+                        title = stringResource(R.string.set_auto_categories),
+                        subtitle = catSub,
+                        ok = catMask != 0,
+                        chevron = true,
+                        onClick = { showCategories = true },
                     )
                 }
             }
@@ -536,6 +557,47 @@ fun SettingsScreen(
                             .clickable { runCatching { uriHandler.openUri("https://github.com/everyoneexe/HFW") } }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     )
+                }
+            }
+        }
+    }
+    if (showCategories) {
+        val catItems = listOf(
+            dev.hfw.state.HideCategory.GAME to R.string.cat_games,
+            dev.hfw.state.HideCategory.SOCIAL to R.string.cat_social,
+            dev.hfw.state.HideCategory.PRODUCTIVITY to R.string.cat_productivity,
+            dev.hfw.state.HideCategory.AUDIO to R.string.cat_audio,
+            dev.hfw.state.HideCategory.VIDEO to R.string.cat_video,
+            dev.hfw.state.HideCategory.IMAGE to R.string.cat_images,
+            dev.hfw.state.HideCategory.MAPS to R.string.cat_maps,
+            dev.hfw.state.HideCategory.NEWS to R.string.cat_news,
+        )
+        androidx.compose.material3.ModalBottomSheet(
+            onDismissRequest = { showCategories = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+            ) {
+                Text(stringResource(R.string.set_auto_categories), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(4.dp))
+                Text(stringResource(R.string.set_auto_categories_sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(14.dp))
+                Group(R.string.set_auto_categories, catItems.size) {
+                    for ((flag, labelRes) in catItems) {
+                        val checked = (vm.autoHideCategories and flag) != 0
+                        SwitchRow(
+                            icon = Icons.Rounded.Widgets,
+                            title = stringResource(labelRes),
+                            subtitle = "",
+                            checked = checked,
+                            onChange = { vm.toggleAutoHideCategory(flag) },
+                        )
+                    }
                 }
             }
         }

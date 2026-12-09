@@ -70,6 +70,7 @@ object StateCodec {
             put("hideNotifications", d.hideNotifications)
             put("hideLauncher", d.hideLauncher)
             put("hideSuggestions", d.hideSuggestions)
+            if (d.autoHideCategories != 0) put("autoHideCategories", d.autoHideCategories)
             put("hide", hide)
             if (d.hideScopes.isNotEmpty()) {
                 val hs = JSONObject()
@@ -199,6 +200,7 @@ object StateCodec {
                 hideNotifications = o.optBoolean("hideNotifications", false),
                 hideLauncher = o.optBoolean("hideLauncher", true),
                 hideSuggestions = o.optBoolean("hideSuggestions", true),
+                autoHideCategories = o.optInt("autoHideCategories", 0) and dev.hfw.state.HideCategory.ALL,
                 hide = hide,
                 hideScopes = hideScopes,
                 apps = apps,
@@ -232,6 +234,7 @@ object Canonical {
             .append('|').append(d.hideNotifications)
             .append('|').append(d.hideLauncher)
             .append('|').append(d.hideSuggestions)
+            .append('|').append(d.autoHideCategories)
             .append('\n')
         for (user in d.hide.keys.sorted()) {
             val m = d.hide.getValue(user)

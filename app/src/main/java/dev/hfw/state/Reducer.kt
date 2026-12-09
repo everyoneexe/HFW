@@ -34,6 +34,7 @@ object Reducer {
         var hideNotifications = base.hideNotifications
         var hideLauncher = base.hideLauncher
         var hideSuggestions = base.hideSuggestions
+        var autoHideCategories = base.autoHideCategories
         val refresh = LinkedHashSet<String>()
         var force = false
 
@@ -95,6 +96,7 @@ object Reducer {
                 op.hideNotifications?.let { hideNotifications = it }
                 op.hideLauncher?.let { hideLauncher = it }
                 op.hideSuggestions?.let { hideSuggestions = it }
+                op.autoHideCategories?.let { autoHideCategories = it }
             }
             is Op.Forget -> {
                 for (m in hide.values) m.remove(op.pkg)
@@ -131,6 +133,7 @@ object Reducer {
                 hideNotifications = op.data.hideNotifications
                 hideLauncher = op.data.hideLauncher
                 hideSuggestions = op.data.hideSuggestions
+                autoHideCategories = op.data.autoHideCategories
                 val next = LinkedHashMap<String, AppRule>()
                 for ((pkg, want) in op.data.apps) {
                     if (!want.isActive || Pkg.isProtectedForLook(pkg)) continue
@@ -200,6 +203,7 @@ object Reducer {
             hideNotifications,
             hideLauncher,
             hideSuggestions,
+            autoHideCategories,
             hide.mapValues { it.value.toMap() },
             hideScopes.mapValues { it.value.toMap() },
             apps,
@@ -270,7 +274,7 @@ class Diff(
             // default scopes (shortcuts, shortcut configs, chooser, share targets, notifications) are applied when they are queried;
             // Coordinator has no launcher signal for them, so listing them here would only cost work.
             val autoChanged = old.autoHide != new.autoHide || old.autoHideClone != new.autoHideClone ||
-                old.hideWidgets != new.hideWidgets
+                old.hideWidgets != new.hideWidgets || old.autoHideCategories != new.autoHideCategories
             return Diff(hide, autoChanged, names, icons, nameUsers, iconUsers)
         }
     }
