@@ -17,6 +17,7 @@ import dev.hfw.app.ImportResult
 import dev.hfw.app.Services
 import dev.hfw.app.Syncer
 import dev.hfw.app.IconCodec
+import dev.hfw.app.IconPlan
 import dev.hfw.data.ActivityEntry
 import dev.hfw.data.ActivityKind
 import dev.hfw.data.AppFilter
@@ -596,6 +597,24 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             if (apply(ops, extraIcons = icons)) {
                 log(ActivityKind.ICON_CHANGED, item)
                 watchOverlay()
+            }
+        }
+    }
+
+    /**
+     * The one entry point of the Change icon sheet. Looks at the chosen icon file and picks the encoding ([IconPlan]); the
+     * person only chose files, a background and "shrink to fit".
+     */
+    fun setIcon(item: AppItem, fg: Uri?, bg: Uri?, bgColor: Int?, mono: Uri?, fit: Boolean, allProfiles: Boolean = false) {
+        viewModelScope.launch {
+            val opaque = if (fg == null) false else withContext(Dispatchers.IO) {
+                val cr = getApplication<Application>().contentResolver
+                val bmp = IconCodec.decodeSampled({ cr.openInputStream(fg) }, 128)
+                try { bmp != null && IconCodec.looksLikePicture(bmp) } finally { bmp?.recycle() }
+            }
+            when (IconPlan.decide(opaque, fit, bg != null || bgColor != null, mono != null, fg != null)) {
+                IconPlan.Kind.FLAT -> setIconFromUri(item, fg!!, allProfiles)
+                IconPlan.Kind.LAYERED -> setLayeredIcon(item, fg, bg, bgColor, mono, allProfiles, fitPicture = fit)
             }
         }
     }

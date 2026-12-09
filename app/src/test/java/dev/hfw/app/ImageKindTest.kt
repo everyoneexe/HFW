@@ -27,3 +27,22 @@ class ImageKindTest {
         assertFalse(ImageKind.isPicture(IntArray(0)))
     }
 }
+
+class IconPlanTest {
+    private fun plan(opaque: Boolean, fit: Boolean = false, bg: Boolean = false, themed: Boolean = false, icon: Boolean = true) =
+        IconPlan.decide(opaque, fit, bg, themed, icon)
+
+    @Test
+    fun plainPictureStaysFlat() {
+        assertTrue(plan(opaque = true) == IconPlan.Kind.FLAT)
+    }
+
+    @Test
+    fun anythingElseIsLayered() {
+        assertTrue(plan(opaque = false) == IconPlan.Kind.LAYERED)
+        assertTrue(plan(opaque = true, fit = true) == IconPlan.Kind.LAYERED)
+        assertTrue(plan(opaque = true, bg = true) == IconPlan.Kind.LAYERED)
+        assertTrue(plan(opaque = true, themed = true) == IconPlan.Kind.LAYERED)
+        assertTrue(plan(opaque = true, icon = false) == IconPlan.Kind.LAYERED)
+    }
+}

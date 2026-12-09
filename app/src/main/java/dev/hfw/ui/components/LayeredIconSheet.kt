@@ -37,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -82,14 +83,14 @@ private const val BG_OWN = 2
 private const val GUIDE_URL = "https://github.com/everyoneexe/HFW/blob/main/docs/ICONS.md"
 
 /**
- * The one place to change an app's icon. A plain picture (fills its frame) leaves only the background to set and can fill
- * the icon or fit inside it; an icon or logo (transparent room around it) opens the three layers: foreground, background
- * and an optional monochrome one for themed icons. The kind is guessed from the file and can be switched by hand.
+ * The one place to change an app's icon: three rows, always the same. The icon itself (a file now, an icon pack later), its
+ * background, and an optional themed (monochrome) layer. Nothing switches by itself; what to do with the pixels (size, crop,
+ * transparent room, silhouette) is decided afterwards by the backend, see [IconPlan].
  */
 @Composable
 fun ChangeIconSheet(
     app: AppItem,
-    onApply: (fg: Uri?, bg: Uri?, bgColor: Int?, mono: Uri?, picture: Boolean, fit: Boolean) -> Unit,
+    onApply: (fg: Uri?, bg: Uri?, bgColor: Int?, mono: Uri?, fit: Boolean) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
     needsModuleBanner: Boolean = false,
@@ -106,14 +107,12 @@ fun ChangeIconSheet(
     var bgColor by rememberSaveable { mutableStateOf(0xFF3B6FD9.toInt()) }
     var colorValid by remember { mutableStateOf(true) }
     var slot by rememberSaveable { mutableStateOf(0) }
-    var picture by rememberSaveable { mutableStateOf(false) }
     var fit by rememberSaveable { mutableStateOf(false) }
-    var modeFor by rememberSaveable { mutableStateOf<Uri?>(null) }
     var help by rememberSaveable { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) when (slot) {
-            SLOT_FG -> { fg = uri; modeFor = null }
+            SLOT_FG -> fg = uri
             SLOT_BG -> bg = uri
             SLOT_MONO -> mono = uri
         }
@@ -126,32 +125,19 @@ fun ChangeIconSheet(
     // how this app builds its icon: decides what each row says and which combinations can work
     val info by produceState<AdaptiveInfo?>(null, pkg) { value = withContext(Dispatchers.IO) { AdaptiveInfo.read(ctx.packageManager, pkg) } }
 
-    // guess the kind once per chosen file; a switch made by hand is kept
-    val fgBitmap = fgImg
-    LaunchedEffect(fg, fgBitmap != null) {
-        if (fg != null && fgBitmap != null && modeFor != fg) {
-            picture = withContext(Dispatchers.Default) { IconCodec.looksLikePicture(fgBitmap.asAndroidBitmap()) }
-            fit = false
-            modeFor = fg
-        }
-    }
     val bgChosen = (bgMode == BG_COLOR && colorValid) || (bgMode == BG_IMAGE && bg != null)
-    // a background only shows around a picture that is fitted, so choosing one fits it
-    LaunchedEffect(bgChosen) { if (picture && bgChosen) fit = true }
-    val isPicture = picture && fg != null
-
     val anyLayer = fg != null || mono != null || bgChosen
     val i = info
     // a layer on its own needs something to replace; say why when it cannot work instead of applying nothing
     val blocked: Int? = when {
-        isPicture || fg != null || i == null || !anyLayer -> null
+        fg != null || i == null || !anyLayer -> null
         !i.adaptive -> R.string.layered_need_fg_flat
         bgChosen && i.backgroundForeign -> R.string.layered_need_fg_system_bg
         !bgChosen && mono != null && i.monochromeShared -> R.string.layered_need_fg_shared
         !bgChosen && mono != null && !i.hasMonochrome -> R.string.layered_need_fg_no_mono
         else -> null
     }
-    val showFit = isPicture && fit
+    val showFit = fg != null && fit
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         // same layout as the settings pickers: left title, blocks in the app's card colour, Cancel / Apply at the bottom
@@ -196,49 +182,33 @@ fun ChangeIconSheet(
                                 null, null, fitFraction = if (showFit) IconCodec.FIT_FRACTION else null,
                             )
                         }
-                        if (!isPicture) {
-                            PreviewTile(stringResource(R.string.layered_preview_themed)) {
-                                Layers(null, null, scheme.primaryContainer, monoImg ?: fgImg, scheme.onPrimaryContainer)
-                            }
+                        PreviewTile(stringResource(R.string.layered_preview_themed)) {
+                            Layers(null, null, scheme.primaryContainer, monoImg ?: fgImg, scheme.onPrimaryContainer)
                         }
                     }
                 }
-                if (fg != null) {
-                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = picture,
-                            onClick = { picture = true; modeFor = fg },
-                            label = { Text(stringResource(R.string.icon_kind_picture)) },
-                        )
-                        FilterChip(
-                            selected = !picture,
-                            onClick = { picture = false; fit = false; modeFor = fg },
-                            label = { Text(stringResource(R.string.icon_kind_icon)) },
-                        )
-                    }
-                    Text(
-                        stringResource(if (picture) R.string.icon_kind_picture_note else R.string.icon_kind_icon_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp),
-                    )
-                }
                 Spacer(Modifier.height(10.dp))
-                val count = if (isPicture) 2 else 3
+                val count = 3
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     SlotCard(
                         shape = segmentShape(0, count),
-                        title = stringResource(if (isPicture) R.string.icon_picture else R.string.layered_fg),
-                        text = if (i != null && !i.adaptive && !isPicture) stringResource(R.string.layered_state_flat) else stringResource(R.string.layered_state_own),
+                        title = stringResource(R.string.layered_fg),
+                        text = if (i != null && !i.adaptive) stringResource(R.string.layered_state_flat) else stringResource(R.string.layered_state_own),
                         thumb = fgImg,
                         chosen = fg != null,
-                        onClear = { fg = null; picture = false; fit = false },
+                        onClear = { fg = null; fit = false },
                         onClick = { pick(SLOT_FG) },
                     ) {
-                        if (isPicture) {
-                            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(selected = !fit, onClick = { fit = false }, label = { Text(stringResource(R.string.icon_fill)) })
-                                FilterChip(selected = fit, onClick = { fit = true }, label = { Text(stringResource(R.string.icon_fit)) })
+                        if (fg != null) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text(stringResource(R.string.icon_fit), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    Text(stringResource(R.string.icon_fit_note), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                                }
+                                Switch(checked = fit, onCheckedChange = { fit = it })
                             }
                         }
                     }
@@ -246,8 +216,7 @@ fun ChangeIconSheet(
                         shape = segmentShape(1, count),
                         title = stringResource(R.string.layered_bg),
                         text = when {
-                            bgMode == BG_OWN && !isPicture && i != null && i.backgroundForeign -> stringResource(R.string.layered_state_system_bg)
-                            bgMode == BG_OWN && isPicture -> stringResource(R.string.icon_bg_none)
+                            bgMode == BG_OWN && i != null && i.backgroundForeign -> stringResource(R.string.layered_state_system_bg)
                             bgMode == BG_OWN -> stringResource(R.string.layered_state_own)
                             bgMode == BG_COLOR -> stringResource(R.string.layered_bg_color)
                             else -> stringResource(R.string.layered_not_chosen)
@@ -264,7 +233,7 @@ fun ChangeIconSheet(
                             FilterChip(
                                 selected = bgMode == BG_OWN,
                                 onClick = { bgMode = BG_OWN },
-                                label = { Text(stringResource(if (isPicture) R.string.icon_bg_none else R.string.layered_own_chip)) },
+                                label = { Text(stringResource(R.string.layered_own_chip)) },
                             )
                         }
                         if (bgMode == BG_COLOR) {
@@ -276,22 +245,20 @@ fun ChangeIconSheet(
                             )
                         }
                     }
-                    if (!isPicture) {
-                        SlotCard(
-                            shape = segmentShape(2, 3),
-                            title = stringResource(R.string.layered_mono),
-                            text = when {
-                                i != null && !i.hasMonochrome -> stringResource(R.string.layered_state_no_mono)
-                                i != null && i.monochromeShared -> stringResource(R.string.layered_state_shared)
-                                fg != null -> stringResource(R.string.layered_state_auto)
-                                else -> stringResource(R.string.layered_state_own)
-                            },
-                            thumb = monoImg,
-                            chosen = mono != null,
-                            onClear = { mono = null },
-                            onClick = { pick(SLOT_MONO) },
-                        )
-                    }
+                    SlotCard(
+                        shape = segmentShape(2, 3),
+                        title = stringResource(R.string.layered_mono),
+                        text = when {
+                            i != null && !i.hasMonochrome -> stringResource(R.string.layered_state_no_mono)
+                            i != null && i.monochromeShared -> stringResource(R.string.layered_state_shared)
+                            fg != null -> stringResource(R.string.layered_state_auto)
+                            else -> stringResource(R.string.layered_state_own)
+                        },
+                        thumb = monoImg,
+                        chosen = mono != null,
+                        onClear = { mono = null },
+                        onClick = { pick(SLOT_MONO) },
+                    )
                 }
                 Text(
                     stringResource(R.string.layered_safe_zone),
@@ -318,7 +285,7 @@ fun ChangeIconSheet(
                 OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.protected_cancel)) }
                 Button(
                     onClick = {
-                        onApply(fg, if (bgMode == BG_IMAGE) bg else null, if (bgMode == BG_COLOR) bgColor else null, if (isPicture) null else mono, isPicture, isPicture && fit)
+                        onApply(fg, if (bgMode == BG_IMAGE) bg else null, if (bgMode == BG_COLOR) bgColor else null, mono, fit)
                         onDismiss()
                     },
                     enabled = anyLayer && blocked == null && !(bgMode == BG_COLOR && !colorValid),

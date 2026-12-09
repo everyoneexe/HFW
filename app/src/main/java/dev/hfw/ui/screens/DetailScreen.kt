@@ -469,11 +469,7 @@ fun DetailScreen(
     if (showIcons) {
         dev.hfw.ui.components.ChangeIconSheet(
             app = app,
-            onApply = { fg, bg, bgColor, mono, picture, fit ->
-                // a plain picture that fills the icon keeps the original single-file path
-                if (picture && !fit && bg == null && bgColor == null && fg != null) vm.setIconFromUri(app, fg, applyAll)
-                else vm.setLayeredIcon(app, fg, bg, bgColor, mono, applyAll, fitPicture = picture && fit)
-            },
+            onApply = { fg, bg, bgColor, mono, fit -> vm.setIcon(app, fg, bg, bgColor, mono, fit, applyAll) },
             onReset = { vm.resetIcon(app, applyAll) },
             onDismiss = { showIcons = false },
             needsModuleBanner = vm.iconHealth == IconHealth.MODULE_MISSING || vm.iconHealth == IconHealth.INSTALLED_INEFFECTIVE,

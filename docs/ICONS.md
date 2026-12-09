@@ -4,31 +4,25 @@ HFW can change the icon of any app, and it has an icon of its own that you can r
 
 ## Changing another app's icon
 
-Open an app in HFW and tap its icon. HFW shows one **Change icon** screen. Pick an image, and HFW looks at it and decides what kind it is. You can switch the guess with the **Picture** and **Icon or logo** chips.
+Open an app in HFW and tap its icon. HFW shows one **Change icon** screen with three rows, always the same:
 
-### A picture
-
-A picture is a photo or any image that fills its whole frame (no transparent areas).
-
-- **Fill the icon** uses the picture as the entire icon. This is the default.
-- **Fit inside** shrinks the picture to about 70% of the icon and puts a background around it. Choosing a background color or image switches to this on its own.
-- Only the **Background** can be set. The other layers are not used.
-
-Good size: a square image, at least 512 x 512 px, ideally 1024 x 1024 px. Other shapes are cropped to a square from the middle.
-
-### An icon or logo
-
-An icon or logo has transparent room around the subject. HFW then opens three layers, and each one is optional. Whatever you leave as **App's own** stays as the app made it, so you can change only the foreground, or only the background.
-
-| Layer | What to pick | Best size |
+| Row | What to pick | Best size |
 |---|---|---|
-| **Foreground** | The subject, on a transparent background. | 432 x 432 px PNG or WebP |
-| **Background** | A solid color or a square image. | 432 x 432 px image, or just pick a color |
-| **Monochrome** (optional) | A one-color silhouette on a transparent background. Used by themed icons. | 432 x 432 px PNG or WebP |
+| **Icon** | The picture or logo that becomes the icon. | Square PNG or WebP, 432 x 432 px |
+| **Background** | A solid color, an image, or leave it as the app's own. | 432 x 432 px image, or just pick a color |
+| **Themed icon** (optional) | A one-color silhouette for themed icons. | 432 x 432 px PNG or WebP, transparent background |
 
-- **Keep the subject in the middle.** A layer is a 108 dp square, but your launcher's shape only shows the middle two thirds. At 432 x 432 px that means the subject should stay inside the middle 288 x 288 px. Anything outside is cut off.
-- **Monochrome is optional.** If you skip it, HFW makes a clean one-color shape from your foreground.
-- Very large or very detailed images are shrunk automatically.
+Nothing switches by itself. You choose files and a background, and HFW prepares the pixels: it crops to a square, resizes, builds the themed silhouette when you skip that row, and picks the encoding that fits what you chose. The preview shows the normal and the themed look before you apply.
+
+- **A picture that fills its frame** (a photo, or any image with no transparent areas) becomes the whole icon.
+- **Shrink to fit** (a switch in the Icon row) shrinks the picture to about 70% and shows the background around it. Turn it on when you want a background to be visible behind a picture.
+- **An image with a transparent background** works as a layer on top of the background you chose.
+- **Leave a row as the app's own** to keep what the app made. You can change only the background, for example.
+
+Good sizes:
+- Use square images. Other shapes are cropped to a square from the middle.
+- Keep the subject inside the middle 288 x 288 px of a 432 x 432 px layer. A launcher's shape only shows the middle two thirds, so anything outside is cut off.
+- A plain picture can be larger, ideally 1024 x 1024 px. Very large or very detailed images are shrunk automatically.
 
 ### What each app allows
 
@@ -75,6 +69,6 @@ The icon is changed by switching which launcher entry of HFW is on, so it works 
 
 **My themed icon looks small or like a plain square.** The launcher draws the monochrome layer. Give it a bold one-color shape that fills the middle area, and it will look larger.
 
-**I picked a picture and the background does not show.** The picture fills the whole icon. Choose **Fit inside** to see the background around it.
+**I picked a picture and the background does not show.** The picture fills the whole icon. Turn on **Shrink to fit** to see the background around it.
 
 **How do I go back?** Open the app in HFW, tap its icon and choose **Restore original icon**.
