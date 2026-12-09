@@ -67,6 +67,15 @@
     <string name="layered_hint">Choose the icon, a background and an optional themed layer. HFW adjusts size, crop and shape for you. Whatever you leave as the app\'s own stays as it is.</string>
     <string name="icon_fit">Shrink to fit</string>
     <string name="icon_fit_note">Shows the whole picture with the background around it</string>
+    <string name="icon_source_gallery">Pick an image</string>
+    <string name="icon_source_pack">Choose from an icon pack</string>
+    <string name="icon_pack_title">Icon packs</string>
+    <string name="icon_pack_none">No icon packs found. Install one (ADW, Nova, Apex, Go or Lawnchair style) and it appears here.</string>
+    <string name="icon_pack_back">Back</string>
+    <string name="icon_pack_unreadable">This pack has no readable icon list.</string>
+    <string name="icon_pack_search">Search</string>
+    <string name="icon_pack_suggested">Suggested for this app</string>
+    <string name="icon_pack_all">All icons (%d)</string>
     <string name="icon_help_cd">Help</string>
     <string name="icon_help_title">Changing an icon</string>
     <string name="icon_help_body">Pick an icon image, then optionally a background (a color or an image) and a themed layer. A picture that fills its frame becomes the whole icon, or turn on Shrink to fit to see the background around it. An image with a transparent background works as a layer. HFW resizes, crops and builds the themed shape for you. Images work best as square PNG or WebP files, 432 x 432 px, with the subject inside the middle 288 px.</string>

@@ -38,6 +38,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
+import dev.hfw.app.IconPackRepo
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Surface
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -90,6 +92,7 @@ private const val GUIDE_URL = "https://github.com/everyoneexe/HFW/blob/main/docs
 @Composable
 fun ChangeIconSheet(
     app: AppItem,
+    packs: IconPackRepo? = null,
     onApply: (fg: Uri?, bg: Uri?, bgColor: Int?, mono: Uri?, fit: Boolean) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
@@ -109,6 +112,9 @@ fun ChangeIconSheet(
     var slot by rememberSaveable { mutableStateOf(0) }
     var fit by rememberSaveable { mutableStateOf(false) }
     var help by rememberSaveable { mutableStateOf(false) }
+    var sourceMenu by remember { mutableStateOf(false) }
+    var packSheet by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) when (slot) {
@@ -197,7 +203,7 @@ fun ChangeIconSheet(
                         thumb = fgImg,
                         chosen = fg != null,
                         onClear = { fg = null; fit = false },
-                        onClick = { pick(SLOT_FG) },
+                        onClick = { if (packs != null) sourceMenu = true else pick(SLOT_FG) },
                     ) {
                         if (fg != null) {
                             Row(
@@ -294,6 +300,51 @@ fun ChangeIconSheet(
             }
             Spacer(Modifier.height(8.dp))
         }
+    }
+    if (sourceMenu) {
+        AlertDialog(
+            onDismissRequest = { sourceMenu = false },
+            title = { Text(stringResource(R.string.layered_fg)) },
+            text = {
+                Column {
+                    TextButton(onClick = { sourceMenu = false; pick(SLOT_FG) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.icon_source_gallery)) }
+                    TextButton(onClick = { sourceMenu = false; packSheet = true }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.icon_source_pack)) }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { sourceMenu = false }) { Text(stringResource(R.string.icon_help_close)) } },
+        )
+    }
+    if (packSheet && packs != null) {
+        IconPackSheet(
+            repo = packs,
+            suggestFor = pkg,
+            onPick = { pack, drawable ->
+                packSheet = false
+                scope.launch {
+                    val files = withContext(Dispatchers.IO) { packs.export(pack, drawable) }
+                    if (files != null) {
+                        // an adaptive pack icon fills all three rows, a flat one only the icon row; each row stays editable
+                        fit = false
+                        if (files.adaptive) {
+                            fg = files.foreground
+                            mono = files.monochrome
+                            when {
+                                files.backgroundColor != null -> { bgMode = BG_COLOR; bgColor = files.backgroundColor }
+                                files.background != null -> { bgMode = BG_IMAGE; bg = files.background }
+                                else -> { bgMode = BG_OWN; bg = null }
+                            }
+                        } else {
+                            fg = files.flat
+                            mono = null
+                            bg = null
+                            bgMode = BG_OWN
+                        }
+                    }
+                }
+            },
+            onDismiss = { packSheet = false },
+        )
     }
     if (help) {
         AlertDialog(

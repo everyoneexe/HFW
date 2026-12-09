@@ -24,6 +24,15 @@ Good sizes:
 - Keep the subject inside the middle 288 x 288 px of a 432 x 432 px layer. A launcher's shape only shows the middle two thirds, so anything outside is cut off.
 - A plain picture can be larger, ideally 1024 x 1024 px. Very large or very detailed images are shrunk automatically.
 
+### Icons from an icon pack
+
+Tap the **Icon** row and choose **Choose from an icon pack**. HFW lists the packs installed on your device (ADW, Nova, Apex, Go and Lawnchair style packs), suggests the icon the pack made for this app first, and shows the rest in a searchable grid. For a calendar app, the suggestion is the icon for today's date.
+
+- If the pack's icon is an **adaptive icon**, its foreground, background and themed layer fill the three rows. If it is a plain picture, only the Icon row is filled.
+- Every row stays editable afterwards, so you can keep the pack's icon and change only the background.
+- HFW only reads the pack's pictures and its icon list. It never runs the pack's code.
+- A pack with no readable icon list (no `appfilter.xml`) shows a short note instead of icons.
+
 ### What each app allows
 
 Under each layer, HFW tells you what that app allows:

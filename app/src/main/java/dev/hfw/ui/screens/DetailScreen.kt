@@ -469,6 +469,7 @@ fun DetailScreen(
     if (showIcons) {
         dev.hfw.ui.components.ChangeIconSheet(
             app = app,
+            packs = vm.iconPackRepo,
             onApply = { fg, bg, bgColor, mono, fit -> vm.setIcon(app, fg, bg, bgColor, mono, fit, applyAll) },
             onReset = { vm.resetIcon(app, applyAll) },
             onDismiss = { showIcons = false },

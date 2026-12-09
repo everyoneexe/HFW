@@ -601,6 +601,9 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Reads icon packs for the Change icon sheet. */
+    val iconPackRepo = dev.hfw.app.IconPackRepo(application)
+
     /**
      * The one entry point of the Change icon sheet. Looks at the chosen icon file and picks the encoding ([IconPlan]); the
      * person only chose files, a background and "shrink to fit".
