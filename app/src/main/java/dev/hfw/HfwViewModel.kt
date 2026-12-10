@@ -467,6 +467,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         clearSelection()
         if (batch.isEmpty()) { _messages.trySend(R.string.msg_bulk_nothing); return }
         if (apply(batch, extraIcons = extraIcons)) {
+            if (action == BulkAction.RESET_ICON || action == BulkAction.RESET_ALL) untagPackIcons(items)
             touched.take(5).forEach { (kind, item) -> log(kind, item) }
             _messages.trySend(R.string.msg_bulk_done)
         }

@@ -159,8 +159,37 @@ internal object Notifier {
         if (pkgs.isEmpty()) return
         val now = android.os.SystemClock.uptimeMillis()
         pkgs.forEach { unconfirmed[it] = now }
-        post(impl, 0) { deliverChanged(impl, profile, pkgs) }
-        if (intentBroadcast) Work.execute { packageChangedIntent(pkgs, profile) }
+        val userId = userIdOf(profile, Runtime.be())
+        val schedule: Boolean
+        synchronized(pendingChanged) {
+            val p = pendingChanged.getOrPut(userId) { Pending() }
+            p.pkgs.addAll(pkgs)
+            if (intentBroadcast) p.intent = true
+            schedule = !p.scheduled
+            p.scheduled = true
+        }
+        // One delivery for everything that changed within the settle window: an apply followed quickly by a removal (or a
+        // batch apply) reaches the launcher once, with the final state, instead of as several long queues it must chew through.
+        if (schedule) post(impl, SETTLE_MS) { drainChanged(impl, profile, userId) }
+    }
+
+    private class Pending { val pkgs = LinkedHashSet<String>(); var intent = false; var scheduled = false }
+    private val pendingChanged = HashMap<Int, Pending>()
+
+    private fun drainChanged(impl: Any, profile: UserHandle, userId: Int) {
+        val list: List<String>
+        val intent: Boolean
+        synchronized(pendingChanged) {
+            val p = pendingChanged[userId] ?: return
+            list = p.pkgs.toList(); intent = p.intent
+            p.pkgs.clear(); p.intent = false; p.scheduled = false
+        }
+        if (list.isEmpty()) return
+        deliverChanged(impl, profile, list)
+        if (intent) Work.execute { packageChangedIntent(list, profile) }
+        // A big change is also announced once more a little later: a launcher busy with the first wave can miss icons it
+        // loaded while the system was still switching resources.
+        if (list.size >= MASS_CHANGE) post(impl, SECOND_PASS_MS) { deliverChanged(impl, profile, list) }
     }
 
     /** A launcher asked about [pkg] itself: it has seen the change. */
@@ -302,4 +331,8 @@ internal object Notifier {
         }
         HealthLog.event("ACTION_PACKAGE_CHANGED broadcast for $sent package(s)")
     }
+
+    private const val SETTLE_MS = 1_200L
+    private const val SECOND_PASS_MS = 5_000L
+    private const val MASS_CHANGE = 12
 }
