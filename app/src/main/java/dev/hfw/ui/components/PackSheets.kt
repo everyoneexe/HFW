@@ -12,7 +12,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.runtime.CompositionLocalProvider
+import dev.hfw.ui.screens.RowCard
+import dev.hfw.ui.screens.RowIcon
+import dev.hfw.ui.screens.SettingItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -43,7 +55,9 @@ private fun SheetFrame(title: String, onDismiss: () -> Unit, content: @Composabl
         Column(Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(12.dp))
-            content()
+            CompositionLocalProvider(LocalSegments provides null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+            }
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -51,9 +65,34 @@ private fun SheetFrame(title: String, onDismiss: () -> Unit, content: @Composabl
 
 @Composable
 private fun PackLine(text: String, sub: String? = null, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp)) {
-        Text(text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-        if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    RowCard(onClick = onClick) {
+        SettingItem(
+            leadingContent = {},
+            headlineContent = { Text(text, fontWeight = FontWeight.Medium) },
+            supportingContent = sub?.let { { Text(it) } },
+            trailingContent = {},
+        )
+    }
+}
+
+/** Where a new foreground icon comes from. A sheet from the bottom, like every other chooser here. */
+@Composable
+fun IconSourceSheet(onGallery: () -> Unit, onPack: () -> Unit, onDismiss: () -> Unit) {
+    SheetFrame(stringResource(R.string.layered_fg), onDismiss) {
+        RowCard(onClick = onGallery) {
+            SettingItem(
+                leadingContent = { RowIcon(Icons.Rounded.Image) },
+                headlineContent = { Text(stringResource(R.string.icon_source_gallery), fontWeight = FontWeight.Medium) },
+                trailingContent = {},
+            )
+        }
+        RowCard(onClick = onPack) {
+            SettingItem(
+                leadingContent = { RowIcon(Icons.Rounded.Apps) },
+                headlineContent = { Text(stringResource(R.string.icon_source_pack), fontWeight = FontWeight.Medium) },
+                trailingContent = {},
+            )
+        }
     }
 }
 
@@ -79,7 +118,7 @@ fun PackChooserSheet(
 
     SheetFrame(if (manual) stringResource(R.string.pack_add_manual_title) else title, onDismiss) {
         if (!manual) {
-            LazyColumn(Modifier.fillMaxWidth().height(380.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().height(380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (allowNone) item { PackLine(stringResource(R.string.pack_none)) { onPick(null) } }
                 val list = packs
                 if (list == null) item { Text(stringResource(R.string.pack_loading)) }
@@ -94,7 +133,7 @@ fun PackChooserSheet(
                 label = { Text(stringResource(R.string.pack_search)) }, modifier = Modifier.fillMaxWidth(),
             )
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
-            LazyColumn(Modifier.fillMaxWidth().height(340.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val list = apps
                 if (list == null) item { Text(stringResource(R.string.pack_loading)) }
                 else items(list.filter { it.pkg !in exclude && (query.isBlank() || it.label.contains(query, true) || it.pkg.contains(query, true)) }, key = { it.pkg }) { a ->
@@ -118,13 +157,26 @@ fun FallbackPacksSheet(vm: HfwViewModel, onDismiss: () -> Unit) {
     SheetFrame(stringResource(R.string.pack_fallbacks_title), onDismiss) {
         Text(stringResource(R.string.pack_fallbacks_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
-        if (list.isEmpty()) Text(stringResource(R.string.pack_fallbacks_empty), modifier = Modifier.padding(vertical = 12.dp))
+        if (list.isEmpty()) Text(stringResource(R.string.pack_fallbacks_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
         list.forEachIndexed { i, pkg ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("${i + 1}. ${vm.packLabel(pkg) ?: pkg}", Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                TextButton(onClick = { vm.chooseFallbackPacks(list.toMutableList().also { it.add(i - 1, it.removeAt(i)) }) }, enabled = i > 0) { Text("↑") }
-                TextButton(onClick = { vm.chooseFallbackPacks(list.toMutableList().also { it.add(i + 1, it.removeAt(i)) }) }, enabled = i < list.lastIndex) { Text("↓") }
-                TextButton(onClick = { vm.chooseFallbackPacks(list - pkg) }) { Text(stringResource(R.string.pack_remove)) }
+            RowCard {
+                SettingItem(
+                    leadingContent = { Text("${i + 1}", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary) },
+                    headlineContent = { Text(vm.packLabel(pkg) ?: pkg, fontWeight = FontWeight.Medium) },
+                    trailingContent = {
+                        Row {
+                            IconButton(onClick = { vm.chooseFallbackPacks(list.toMutableList().also { it.add(i - 1, it.removeAt(i)) }) }, enabled = i > 0) {
+                                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null)
+                            }
+                            IconButton(onClick = { vm.chooseFallbackPacks(list.toMutableList().also { it.add(i + 1, it.removeAt(i)) }) }, enabled = i < list.lastIndex) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null)
+                            }
+                            IconButton(onClick = { vm.chooseFallbackPacks(list - pkg) }) {
+                                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.pack_remove))
+                            }
+                        }
+                    },
+                )
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -153,14 +205,37 @@ fun PackApplySheet(vm: HfwViewModel, onDismiss: () -> Unit) {
             progress != null -> {
                 Text(stringResource(R.string.pack_progress, progress.first, progress.second))
                 Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(progress = { if (progress.second == 0) 0f else progress.first / progress.second.toFloat() }, modifier = Modifier.fillMaxWidth())
+                LinearWavyProgressIndicator(progress = { if (progress.second == 0) 0f else progress.first / progress.second.toFloat() }, modifier = Modifier.fillMaxWidth())
             }
-            vm.packPlanning || plan == null -> Text(stringResource(R.string.pack_planning))
+            vm.packPlanning || plan == null -> {
+                Text(stringResource(R.string.pack_planning))
+                LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+            }
             else -> {
-                Text(stringResource(R.string.pack_plan_total, plan.matches.size), fontWeight = FontWeight.Medium)
-                plan.perPack.forEach { (pack, n) -> Text("• ${vm.packLabel(pack) ?: pack}: $n") }
-                if (plan.unmatched.isNotEmpty()) Text(stringResource(R.string.pack_plan_unmatched, plan.unmatched.size))
-                if (plan.skipped.isNotEmpty()) Text(stringResource(R.string.pack_plan_skipped, plan.skipped.size))
+                RowCard {
+                    SettingItem(
+                        leadingContent = {},
+                        headlineContent = { Text(stringResource(R.string.pack_plan_total, plan.matches.size), fontWeight = FontWeight.Medium) },
+                        supportingContent = if (plan.perPack.isEmpty()) null else {
+                            { Text(plan.perPack.entries.joinToString("\n") { "${vm.packLabel(it.key) ?: it.key}: ${it.value}" }) }
+                        },
+                        trailingContent = {},
+                    )
+                }
+                if (plan.unmatched.isNotEmpty() || plan.skipped.isNotEmpty()) RowCard {
+                    SettingItem(
+                        leadingContent = {},
+                        headlineContent = {
+                            Text(
+                                listOfNotNull(
+                                    plan.unmatched.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.pack_plan_unmatched, it.size) },
+                                    plan.skipped.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.pack_plan_skipped, it.size) },
+                                ).joinToString("\n"),
+                            )
+                        },
+                        trailingContent = {},
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.protected_cancel)) }

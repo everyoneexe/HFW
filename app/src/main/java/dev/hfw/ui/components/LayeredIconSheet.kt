@@ -302,17 +302,10 @@ fun ChangeIconSheet(
         }
     }
     if (sourceMenu) {
-        AlertDialog(
-            onDismissRequest = { sourceMenu = false },
-            title = { Text(stringResource(R.string.layered_fg)) },
-            text = {
-                Column {
-                    TextButton(onClick = { sourceMenu = false; pick(SLOT_FG) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.icon_source_gallery)) }
-                    TextButton(onClick = { sourceMenu = false; packSheet = true }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.icon_source_pack)) }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { sourceMenu = false }) { Text(stringResource(R.string.icon_help_close)) } },
+        IconSourceSheet(
+            onGallery = { sourceMenu = false; pick(SLOT_FG) },
+            onPack = { sourceMenu = false; packSheet = true },
+            onDismiss = { sourceMenu = false },
         )
     }
     if (packSheet && packs != null) {

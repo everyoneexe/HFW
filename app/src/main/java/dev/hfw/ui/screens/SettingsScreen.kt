@@ -680,7 +680,7 @@ private fun Group(titleRes: Int, count: Int, content: @Composable ColumnScope.()
 
 /** One setting: a box whose corners come from its position in the group. */
 @Composable
-private fun RowCard(onClick: (() -> Unit)? = null, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun RowCard(onClick: (() -> Unit)? = null, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val segments = LocalSegments.current
     val shape = remember(segments) { segments?.let { segmentShape(it.take(), it.count) } ?: RoundedCornerShape(24.dp) }
     val color = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -693,7 +693,7 @@ private fun RowCard(onClick: (() -> Unit)? = null, modifier: Modifier = Modifier
 
 /** Row with leading/trailing content centered against the whole text block (ListItem pins them to the top). */
 @Composable
-private fun SettingItem(
+internal fun SettingItem(
     leadingContent: @Composable () -> Unit,
     headlineContent: @Composable () -> Unit,
     supportingContent: (@Composable () -> Unit)? = null,
@@ -717,7 +717,7 @@ private fun SettingItem(
 }
 
 @Composable
-private fun RowIcon(icon: ImageVector) {
+internal fun RowIcon(icon: ImageVector) {
     Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
 }
 
