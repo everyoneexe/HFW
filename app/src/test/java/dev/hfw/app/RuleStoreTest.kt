@@ -49,6 +49,26 @@ class RuleStoreTest {
         }
     }
 
+    @Test fun existingOversizedStoreCanShrinkInsteadOfBeingTrapped() {
+        val dir = Files.createTempDirectory("hfw-rules-shrink").toFile()
+        try {
+            val imported = TestStates.oversized()
+            File(dir, "rules.json").writeText(StateCodec.encodeText(imported, includeRuntime = false))
+            File(dir, "pending.json").writeText("{\"ops\":[]}")
+            val store = RuleStore(dir)
+            val before = StateCodec.encodeText(store.state, includeRuntime = false).toByteArray().size
+            val pkg = store.state.hide.getValue(0).keys.first()
+            assertTrue(before > Limits.MAX_RULES_BYTES)
+
+            assertTrue(store.apply(listOf(Op.Hide(0, pkg, null))))
+            val after = StateCodec.encodeText(store.state, includeRuntime = false).toByteArray().size
+            assertTrue(after < before)
+            assertTrue(store.pendingCount > 0)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun acknowledgmentIsDurableForAnExistingOversizedStore() {
         val dir = Files.createTempDirectory("hfw-ack-limit").toFile()
         try {

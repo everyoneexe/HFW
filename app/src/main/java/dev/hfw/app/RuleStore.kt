@@ -116,7 +116,7 @@ class RuleStore(private val dir: File) {
         val next = local(reduced.data)
         var q = PendingQueue.coalesce(queue + ops)
         if (q.size > PendingQueue.MAX) q = listOf(Op.Replace(next))
-        if (!persist(next, q)) { rollback(); return false }
+        if (!persist(next, q, allowOversizedShrink = true)) { rollback(); return false }
         state = next
         queue = q
         cleanupIcons(next)
@@ -299,11 +299,15 @@ class RuleStore(private val dir: File) {
         }
     }
 
-    private fun persist(data: StateData, q: List<Op>): Boolean {
+    private fun persist(data: StateData, q: List<Op>, allowOversizedShrink: Boolean = false): Boolean {
         return try {
             val root = StateCodec.toJson(data, includeRuntime = false)
             val rulesOnly = root.toString().toByteArray(Charsets.UTF_8)
-            if (rulesOnly.size > Limits.MAX_RULES_BYTES) return false
+            if (rulesOnly.size > Limits.MAX_RULES_BYTES) {
+                val previousSize = StateCodec.encodeText(state, includeRuntime = false).toByteArray(Charsets.UTF_8).size
+                // An existing oversized store may shrink back toward the supported limit; other oversized writes are refused.
+                if (!allowOversizedShrink || rulesOnly.size >= previousSize) return false
+            }
             root.put("pending", OpCodec.encodeOps(q))
             val combined = root.toString().toByteArray(Charsets.UTF_8)
             dir.mkdirs()
