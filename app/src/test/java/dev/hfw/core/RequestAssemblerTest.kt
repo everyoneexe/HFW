@@ -27,7 +27,7 @@ class RequestAssemblerTest {
         var completed: String? = null
         for ((index, part) in parts.withIndex()) {
             assertTrue(part.length + 128 <= Limits.MAX_PAYLOAD_CHARS)
-            val result = assembler.add("session-1", index, parts.size, part)
+            val result = assembler.add(1, "session-1", index, parts.size, part)
             if (index + 1 == parts.size) {
                 assertEquals(RequestAssembler.Status.COMPLETE, result.status)
                 completed = result.payload
@@ -44,12 +44,31 @@ class RequestAssemblerTest {
 
     @Test fun interruptedOrOversizedUploadsAreRejectedAsAWhole() {
         val assembler = RequestAssembler()
-        assertEquals(RequestAssembler.Status.PART, assembler.add("one", 0, 2, "first").status)
-        assertEquals(RequestAssembler.Status.REJECTED, assembler.add("two", 1, 2, "wrong session").status)
-        assertEquals(RequestAssembler.Status.REJECTED, assembler.add("one", 1, 2, "cannot continue").status)
+        assertEquals(RequestAssembler.Status.PART, assembler.add(1, "one", 0, 2, "first").status)
+        assertEquals(RequestAssembler.Status.REJECTED, assembler.add(1, "two", 1, 2, "wrong session").status)
+        assertEquals(RequestAssembler.Status.REJECTED, assembler.add(1, "one", 1, 2, "cannot continue").status)
         assertEquals(
             RequestAssembler.Status.REJECTED,
-            assembler.add("three", 0, 2, "x".repeat(Limits.IPC_CHUNK_CHARS + 1)).status,
+            assembler.add(1, "three", 0, 2, "x".repeat(Limits.IPC_CHUNK_CHARS + 1)).status,
         )
+    }
+
+    @Test fun concurrentCallersDoNotReplaceEachOthersUploads() {
+        val assembler = RequestAssembler()
+        assertEquals(RequestAssembler.Status.PART, assembler.add(1, "one", 0, 2, "left").status)
+        assertEquals(RequestAssembler.Status.PART, assembler.add(2, "two", 0, 2, "right").status)
+        assertEquals("left-done", assembler.add(1, "one", 1, 2, "-done").payload)
+        assertEquals("right-done", assembler.add(2, "two", 1, 2, "-done").payload)
+    }
+
+    @Test fun uploadSlotsAreBoundedWithoutEvictingActiveCallers() {
+        val assembler = RequestAssembler()
+        repeat(RequestAssembler.MAX_CALLERS) { caller ->
+            assertEquals(RequestAssembler.Status.PART, assembler.add(caller, "s$caller", 0, 2, "first").status)
+        }
+        assertEquals(RequestAssembler.Status.REJECTED, assembler.add(99, "s99", 0, 2, "first").status)
+        assertEquals("first-done", assembler.add(0, "s0", 1, 2, "-done").payload)
+        assertEquals("first-done", assembler.add(1, "s1", 1, 2, "-done").payload)
+        assertEquals(RequestAssembler.Status.PART, assembler.add(99, "s99", 0, 2, "first").status)
     }
 }

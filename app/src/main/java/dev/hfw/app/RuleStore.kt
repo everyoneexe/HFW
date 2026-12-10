@@ -139,21 +139,24 @@ class RuleStore(private val dir: File) {
         return out
     }
 
-    /** Removes acknowledged ops. Identity-based, so ops queued or merged meanwhile stay queued. */
-    fun ack(sent: List<Op>) = synchronized(lock) {
-        queue = queue.filterNot { q -> sent.any { it === q } }
-        persist(state, queue)
+    /** Durably removes acknowledged ops. The in-memory queue stays intact when the pending file cannot be written. */
+    fun ack(sent: List<Op>): Boolean = synchronized(lock) {
+        val next = queue.filterNot { q -> sent.any { it === q } }
+        if (!persistPending(next)) return false
+        queue = next
         _changes.value++
+        true
     }
 
-    /** Takes the hook's state as the new truth (first run on a fresh store, or a rejected edit): drops the queue. */
-    fun adopt(remote: StateData) = synchronized(lock) {
+    /** Adopts the hook's state only after it is durable; memory and icons stay unchanged on failure. */
+    fun adopt(remote: StateData): Boolean = synchronized(lock) {
         val next = local(remote)
-        persist(next, emptyList())
+        if (!persist(next, emptyList())) return false
         state = next
         queue = emptyList()
         cleanupIcons(next)
         _changes.value++
+        true
     }
 
     /**
@@ -270,6 +273,15 @@ class RuleStore(private val dir: File) {
             }
             if (!keep) f.delete()
         }
+    }
+
+    private fun persistPending(q: List<Op>): Boolean = try {
+        dir.mkdirs()
+        val bytes = JSONObject().put("ops", OpCodec.encodeOps(q)).toString().toByteArray(Charsets.UTF_8)
+        DurableFiles.writeAtomically(pendingFile().path, bytes)
+        true
+    } catch (_: Throwable) {
+        false
     }
 
     private fun persist(data: StateData, q: List<Op>): Boolean {

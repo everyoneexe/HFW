@@ -76,13 +76,15 @@ class Syncer(private val store: RuleStore, private val client: HookTransport) {
             val batch = store.batch(Limits.MAX_OPS, 80_000)
             if (batch.isEmpty()) break
             when (client.update(Request(UUID.randomUUID().toString(), batch))) {
-                is HookClient.UpdateResult.Ok -> store.ack(batch)
+                is HookClient.UpdateResult.Ok -> if (!store.ack(batch)) {
+                    _link.value = Link.REJECTED
+                    return@withLock
+                }
                 HookClient.UpdateResult.Unreachable -> { _link.value = Link.OFFLINE; return@withLock }
                 HookClient.UpdateResult.Rejected -> {
                     val remote = client.stateGet()
-                    if (remote == null) { _link.value = Link.REJECTED; return@withLock } // not authorized: keep the edits
-                    store.adopt(remote) // refused edit: the hook's state wins, the local change is reverted
-                    _reverted.value++
+                    if (remote == null || !store.adopt(remote)) { _link.value = Link.REJECTED; return@withLock }
+                    _reverted.value++ // refused edit: the hook's durable state wins and the local change is reverted
                     break
                 }
             }
@@ -93,7 +95,8 @@ class Syncer(private val store: RuleStore, private val client: HookTransport) {
         _ping.value = now
         if (store.hash() != now.hash) {
             if (!store.everSynced && store.isPristine()) {
-                client.stateGet()?.let { store.adopt(it) }
+                val remote = client.stateGet()
+                if (remote == null || !store.adopt(remote)) { _link.value = Link.REJECTED; return@withLock }
             } else {
                 when (client.update(Request(UUID.randomUUID().toString(), listOf(store.fullReplace())))) {
                     is HookClient.UpdateResult.Ok -> Unit

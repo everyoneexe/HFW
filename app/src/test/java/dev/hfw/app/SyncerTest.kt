@@ -13,6 +13,7 @@ import dev.hfw.state.StateTransfer
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
@@ -43,7 +44,7 @@ class SyncerTest {
                 var complete: String? = null
                 for ((index, part) in parts.withIndex()) {
                     maxWireChars = maxOf(maxWireChars, part.length + 128)
-                    val result = assembler.add("test-session", index, parts.size, part)
+                    val result = assembler.add(1, "test-session", index, parts.size, part)
                     if (result.status == RequestAssembler.Status.REJECTED) return HookClient.UpdateResult.Rejected
                     if (result.status == RequestAssembler.Status.COMPLETE) complete = result.payload
                 }
@@ -82,11 +83,20 @@ class SyncerTest {
         while (true) {
             val batch = store.batch(Limits.MAX_OPS, Limits.IPC_CHUNK_CHARS)
             if (batch.isEmpty()) break
-            store.ack(batch)
+            assertTrue(store.ack(batch))
         }
         runBlocking { syncer.sync() }
         assertEquals(store.hash(), Canonical.hash(hook.state))
         assertTrue(hook.chunkedUploads > 0)
         assertTrue(hook.maxWireChars <= Limits.MAX_PAYLOAD_CHARS)
+    }
+
+    @Test fun failedAdoptionDoesNotPublishOrMarkTheStoreSynchronized() = withStore { store, hook, syncer ->
+        val before = store.hash()
+        hook.state = TestStates.oversized()
+        runBlocking { syncer.sync() }
+        assertEquals(before, store.hash())
+        assertFalse(store.everSynced)
+        assertEquals(Syncer.Link.REJECTED, syncer.link.value)
     }
 }

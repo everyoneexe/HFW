@@ -1,13 +1,16 @@
 package dev.hfw.app
 
+import dev.hfw.TestStates
 import dev.hfw.state.Limits
 import dev.hfw.state.Op
+import dev.hfw.state.OpCodec
 import dev.hfw.state.StateCodec
-import dev.hfw.state.StateData
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.nio.file.Files
 
 class RuleStoreTest {
@@ -18,19 +21,33 @@ class RuleStoreTest {
             assertTrue(store.apply(listOf(Op.Name("com.keep", "Keep"))))
             val before = store.hash()
             val pending = store.pendingCount
-            val hide = LinkedHashMap<String, Boolean>(Limits.MAX_PACKAGES)
-            val scopes = LinkedHashMap<String, Int>(Limits.MAX_PACKAGES)
-            for (i in 0 until Limits.MAX_PACKAGES) {
-                val pkg = "com.example.${"p".repeat(180)}.$i"
-                hide[pkg] = true
-                scopes[pkg] = 1
-            }
-            val imported = StateData(hide = mapOf(0 to hide), hideScopes = mapOf(0 to scopes))
+            val imported = TestStates.oversized()
             assertTrue(StateCodec.encodeText(imported, includeRuntime = false).toByteArray().size > Limits.MAX_RULES_BYTES)
 
             assertNull(store.restoreBackup(imported, emptyMap()))
             assertEquals(before, store.hash())
             assertEquals(pending, store.pendingCount)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun acknowledgmentIsDurableForAnExistingOversizedStore() {
+        val dir = Files.createTempDirectory("hfw-ack-limit").toFile()
+        try {
+            val imported = TestStates.oversized()
+            File(dir, "rules.json").writeText(StateCodec.encodeText(imported, includeRuntime = false))
+            val pending = JSONObject().put("ops", OpCodec.encodeOps(listOf(Op.Name("com.done", "Done")))).toString()
+            File(dir, "pending.json").writeText(pending)
+            val store = RuleStore(dir)
+            val batch = store.batch(Limits.MAX_OPS, Limits.IPC_CHUNK_CHARS)
+            assertEquals(1, batch.size)
+
+            assertTrue(store.ack(batch))
+            assertEquals(0, store.pendingCount)
+            val saved = JSONObject(File(dir, "pending.json").readText()).getJSONArray("ops")
+            assertEquals(0, OpCodec.decodeOps(saved)?.size)
+            assertEquals(0, RuleStore(dir).pendingCount)
         } finally {
             dir.deleteRecursively()
         }

@@ -112,7 +112,7 @@ internal object Ipc {
         val session = fields[0]
         val index = fields[1].toIntOrNull() ?: return reject(param)
         val total = fields[2].toIntOrNull() ?: return reject(param)
-        val result = requestAssembler.add(session, index, total, fields[3])
+        val result = requestAssembler.add(Binder.getCallingUid(), session, index, total, fields[3])
         when (result.status) {
             RequestAssembler.Status.PART -> reply(param, JSONObject().put("ok", true).put("session", session).put("part", index).toString())
             RequestAssembler.Status.COMPLETE -> update(param, result.payload ?: "", user, Limits.MAX_CHUNKED_PAYLOAD_CHARS)
