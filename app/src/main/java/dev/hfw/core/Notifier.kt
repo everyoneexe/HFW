@@ -168,28 +168,36 @@ internal object Notifier {
             schedule = !p.scheduled
             p.scheduled = true
         }
-        // One delivery for everything that changed within the settle window: an apply followed quickly by a removal (or a
-        // batch apply) reaches the launcher once, with the final state, instead of as several long queues it must chew through.
-        if (schedule) post(impl, SETTLE_MS) { drainChanged(impl, profile, userId) }
+        // Packages wait here and go out in small groups. A package that changes again before its group is sent is still
+        // one entry: the launcher reads the state when it handles the call, so only the final state matters.
+        if (schedule) post(impl, SETTLE_MS) { sendNextGroup(impl, profile, userId) }
     }
 
     private class Pending { val pkgs = LinkedHashSet<String>(); var intent = false; var scheduled = false }
     private val pendingChanged = HashMap<Int, Pending>()
 
-    private fun drainChanged(impl: Any, profile: UserHandle, userId: Int) {
-        val list: List<String>
+    /** Sends one group, then waits until the launcher has asked about most of it (or [GROUP_TIMEOUT_MS] passes) before the next. */
+    private fun sendNextGroup(impl: Any, profile: UserHandle, userId: Int) {
+        val group: List<String>
         val intent: Boolean
         synchronized(pendingChanged) {
             val p = pendingChanged[userId] ?: return
-            list = p.pkgs.toList(); intent = p.intent
-            p.pkgs.clear(); p.intent = false; p.scheduled = false
+            group = p.pkgs.take(GROUP_SIZE)
+            if (group.isEmpty()) { p.scheduled = false; p.intent = false; return }
+            p.pkgs.removeAll(group.toSet())
+            intent = p.intent
         }
-        if (list.isEmpty()) return
-        deliverChanged(impl, profile, list)
-        if (intent) Work.execute { packageChangedIntent(list, profile) }
-        // A big change is also announced once more a little later: a launcher busy with the first wave can miss icons it
-        // loaded while the system was still switching resources.
-        if (list.size >= MASS_CHANGE) post(impl, SECOND_PASS_MS) { deliverChanged(impl, profile, list) }
+        deliverChanged(impl, profile, group)
+        if (intent) Work.execute { packageChangedIntent(group, profile) }
+        val started = android.os.SystemClock.uptimeMillis()
+        val need = (group.size * 7 + 9) / 10
+        fun waitThenContinue() {
+            val answered = group.count { !unconfirmed.containsKey(it) }
+            val timedOut = android.os.SystemClock.uptimeMillis() - started >= GROUP_TIMEOUT_MS
+            if (answered >= need || timedOut) sendNextGroup(impl, profile, userId)
+            else post(impl, POLL_MS) { waitThenContinue() }
+        }
+        post(impl, POLL_MS) { waitThenContinue() }
     }
 
     /** A launcher asked about [pkg] itself: it has seen the change. */
@@ -333,6 +341,7 @@ internal object Notifier {
     }
 
     private const val SETTLE_MS = 1_200L
-    private const val SECOND_PASS_MS = 5_000L
-    private const val MASS_CHANGE = 12
+    private const val GROUP_SIZE = 10
+    private const val GROUP_TIMEOUT_MS = 3_000L
+    private const val POLL_MS = 250L
 }
