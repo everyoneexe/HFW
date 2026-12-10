@@ -189,6 +189,13 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var hideSuggestions: Boolean
         get() = store.state.hideSuggestions.also { changes }
         set(v) { apply(listOf(Op.Auto(null, null, hideSuggestions = v))) }
+    var autoHideCategories: Int
+        get() = store.state.autoHideCategories.also { changes }
+        set(v) { apply(listOf(Op.Auto(null, null, autoHideCategories = v))) }
+
+    fun toggleAutoHideCategory(flag: Int) {
+        autoHideCategories = store.state.autoHideCategories xor flag
+    }
 
     /** Reading this inside a getter makes Compose recompose when the store changes. */
     private var changes by mutableStateOf(0L)
@@ -341,11 +348,11 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             val customLabel = s.labelOf(e.pkg, e.userId)
             val want = rule?.iconRev ?: 0L
             val h = hookUsers[e.userId]?.get(e.pkg) ?: hook[e.pkg]
-            val isHidden = Caps.hide && s.effectiveHideMask(e.pkg, e.userId, e.isModule) != 0
+            val isHidden = Caps.hide && s.effectiveHideMask(e.pkg, e.userId, e.isModule, e.categoryMask) != 0
             AppItem(
                 userId = e.userId, pkg = e.pkg, label = e.label, sizeMb = e.sizeMb,
                 installedAt = e.installedAt, updatedAt = e.updatedAt, version = e.version,
-                profile = e.profile, isSystem = e.isSystem, isModule = e.isModule,
+                profile = e.profile, isSystem = e.isSystem, isModule = e.isModule, categoryMask = e.categoryMask,
                 customLabel = customLabel,
                 iconRev = if (Caps.icon) want else 0L,
                 iconStatus = if (want > 0 && h != null && h.overlayRev == want) h.overlayStatus else if (want > 0 && h != null && h.overlayStatus != Overlay.OK) h.overlayStatus else Overlay.NONE,
@@ -417,7 +424,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     fun bulk(action: BulkAction) {
         val items = selection.mapNotNull { find(it) }
         val s = store.state
-        val auto = StateData(autoHide = s.autoHide, autoHideClone = s.autoHideClone)
+        val auto = StateData(autoHide = s.autoHide, autoHideClone = s.autoHideClone, autoHideCategories = s.autoHideCategories)
         val ops = ArrayList<Op>()
         val extraIcons = ArrayList<Pair<String, ByteArray>>()
         val touched = ArrayList<Pair<ActivityKind, AppItem>>()
@@ -442,7 +449,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 BulkAction.HIDE, BulkAction.SHOW -> if (Caps.hide && it.pkg != Identity.PACKAGE) {
                     val hide = action == BulkAction.HIDE
-                    ops += Op.Hide(it.userId, it.pkg, if (hide == auto.shouldHide(it.pkg, it.userId, it.isModule)) null else hide)
+                    ops += Op.Hide(it.userId, it.pkg, if (hide == auto.shouldHide(it.pkg, it.userId, it.isModule, it.categoryMask)) null else hide)
                     ops += Op.HideScope(it.userId, it.pkg, null)
                 }
             }
@@ -495,7 +502,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setHidden(item: AppItem, hidden: Boolean) {
         val s = store.state
-        val default = StateData(autoHide = s.autoHide, autoHideClone = s.autoHideClone).shouldHide(item.pkg, item.userId, item.isModule)
+        val default = StateData(autoHide = s.autoHide, autoHideClone = s.autoHideClone, autoHideCategories = s.autoHideCategories)
+            .shouldHide(item.pkg, item.userId, item.isModule, item.categoryMask)
         if (apply(listOf(Op.Hide(item.userId, item.pkg, if (hidden == default) null else hidden), Op.HideScope(item.userId, item.pkg, null)))) {
             log(if (hidden) ActivityKind.HIDDEN else ActivityKind.UNHIDDEN, item)
         }
@@ -503,7 +511,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     fun hideScopeOf(item: AppItem): Int {
         changes
-        return store.state.effectiveHideMask(item.pkg, item.userId, item.isModule)
+        return store.state.effectiveHideMask(item.pkg, item.userId, item.isModule, item.categoryMask)
     }
 
     fun hasCustomHideScope(item: AppItem): Boolean {
@@ -516,7 +524,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleHideScope(item: AppItem, flag: Int) {
-        val current = store.state.effectiveHideMask(item.pkg, item.userId, item.isModule)
+        val current = store.state.effectiveHideMask(item.pkg, item.userId, item.isModule, item.categoryMask)
         setHideScope(item, current xor flag)
     }
 

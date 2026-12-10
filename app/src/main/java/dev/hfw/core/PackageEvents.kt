@@ -101,6 +101,13 @@ internal object PackageEvents {
 
     private fun handle(intent: Intent) {
         val pkg = intent.data?.schemeSpecificPart ?: return
+        if (intent.action == Intent.ACTION_PACKAGE_ADDED ||
+            intent.action == Intent.ACTION_PACKAGE_REPLACED ||
+            intent.action == Intent.ACTION_PACKAGE_FULLY_REMOVED ||
+            intent.action == Intent.ACTION_PACKAGE_CHANGED
+        ) {
+            ModuleCache.invalidateCategory(pkg)
+        }
         if (pkg == Identity.PACKAGE) {
             Callers.invalidate()
             HealthLog.event("companion package changed (${intent.action})")

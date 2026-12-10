@@ -43,6 +43,38 @@ object HideScope {
     const val ALL = LAUNCHER or SUGGESTIONS or SHORTCUT_CONFIGS or SHORTCUTS or INTENT_CHOOSER or SHARE_TARGETS or WIDGETS or NOTIFICATIONS
 }
 
+/**
+ * Built-in Android `ApplicationInfo.category` bitmask for auto-hiding entire app categories.
+ * Numeric constants match `android.content.pm.ApplicationInfo.CATEGORY_*` (API 26+) so this stays pure Kotlin.
+ */
+object HideCategory {
+    const val GAME = 1 shl 0
+    const val SOCIAL = 1 shl 1
+    const val PRODUCTIVITY = 1 shl 2
+    const val AUDIO = 1 shl 3
+    const val VIDEO = 1 shl 4
+    const val IMAGE = 1 shl 5
+    const val MAPS = 1 shl 6
+    const val NEWS = 1 shl 7
+    const val ALL = GAME or SOCIAL or PRODUCTIVITY or AUDIO or VIDEO or IMAGE or MAPS or NEWS
+
+    private const val FLAG_IS_GAME = 0x02000000
+
+    fun of(category: Int, flags: Int): Int {
+        if (category == 0 || (flags and FLAG_IS_GAME) != 0) return GAME
+        return when (category) {
+            1 -> AUDIO
+            2 -> VIDEO
+            3 -> IMAGE
+            4 -> SOCIAL
+            5 -> NEWS
+            6 -> MAPS
+            7 -> PRODUCTIVITY
+            else -> 0
+        }
+    }
+}
+
 /** What a removed module leaves behind: every feature off, no rules. Nothing is hidden, renamed or re-iconed. */
 fun neutralState() = StateData(
     autoHide = false,
@@ -55,6 +87,7 @@ fun neutralState() = StateData(
     hideNotifications = false,
     hideLauncher = false,
     hideSuggestions = false,
+    autoHideCategories = 0,
 )
 
 data class StateData(
@@ -69,18 +102,21 @@ data class StateData(
     val hideNotifications: Boolean = false,
     val hideLauncher: Boolean = true,
     val hideSuggestions: Boolean = true,
+    val autoHideCategories: Int = 0,
     val hide: Map<Int, Map<String, Boolean>> = emptyMap(),
     val hideScopes: Map<Int, Map<String, Int>> = emptyMap(),
     val apps: Map<String, AppRule> = emptyMap(),
     val labels: Map<Int, Map<String, String>> = emptyMap(),
     val icons: Map<Int, Map<String, AppRule>> = emptyMap(),
 ) {
-    fun shouldHide(pkg: String, userId: Int, isModule: Boolean): Boolean {
+    fun shouldHide(pkg: String, userId: Int, isModule: Boolean, categoryMask: Int = 0): Boolean {
         val explicit = hide[userId]?.get(pkg)
         if (explicit != null) return explicit
         if (pkg == Identity.PACKAGE) return false // the manager is never auto-hidden
-        if (!isModule) return false
-        return if (userId == 0) autoHide else autoHide && autoHideClone
+        val profileAllowed = userId == 0 || autoHideClone
+        val byModule = isModule && autoHide && profileAllowed
+        val byCategory = (autoHideCategories and categoryMask) != 0 && profileAllowed
+        return byModule || byCategory
     }
 
     fun defaultHideMask(): Int {
@@ -96,12 +132,12 @@ data class StateData(
         return mask
     }
 
-    fun effectiveHideMask(pkg: String, userId: Int, isModule: Boolean): Int {
+    fun effectiveHideMask(pkg: String, userId: Int, isModule: Boolean, categoryMask: Int = 0): Int {
         hideScopes[userId]?.get(pkg)?.let { return it }
-        return if (shouldHide(pkg, userId, isModule)) defaultHideMask() else 0
+        return if (shouldHide(pkg, userId, isModule, categoryMask)) defaultHideMask() else 0
     }
 
-    fun shouldHideScope(pkg: String, userId: Int, isModule: Boolean, scope: Int): Boolean {
+    fun shouldHideScope(pkg: String, userId: Int, isModule: Boolean, scope: Int, categoryMask: Int = 0): Boolean {
         val explicitMask = hideScopes[userId]?.get(pkg)
         if (explicitMask != null) return (explicitMask and scope) != 0
         val globalAllowed = when (scope) {
@@ -115,24 +151,27 @@ data class StateData(
             HideScope.NOTIFICATIONS -> hideNotifications
             else -> true
         }
-        return globalAllowed && shouldHide(pkg, userId, isModule)
+        return globalAllowed && shouldHide(pkg, userId, isModule, categoryMask)
     }
 
-    /** Evaluates [shouldHideScope] and invokes [isModule] only when the outcome depends on it. */
-    fun shouldHideScope(pkg: String, userId: Int, scope: Int, isModule: () -> Boolean): Boolean {
-        if (shouldHideScope(pkg, userId, false, scope)) return true
-        if (!shouldHideScope(pkg, userId, true, scope)) return false
-        return isModule()
+    /** Evaluates [shouldHideScope] and invokes [isAutoMatch] only when the outcome depends on module or category rules. */
+    fun shouldHideScope(pkg: String, userId: Int, scope: Int, isAutoMatch: () -> Boolean): Boolean {
+        if (shouldHideScope(pkg, userId, false, scope, 0)) return true
+        if (!shouldHideScope(pkg, userId, true, scope, HideCategory.ALL)) return false
+        return isAutoMatch()
     }
 
-    /** Packages hidden from the launcher for [userId], given the modules detected so far. */
-    fun hiddenFor(userId: Int, detectedModules: Set<String>): List<String> {
+    /** Packages hidden from the launcher for [userId], given the modules and category-matched packages detected so far. */
+    fun hiddenFor(userId: Int, detectedModules: Set<String>, categoryPackages: Set<String> = emptySet()): List<String> {
         val out = LinkedHashSet<String>()
         val scoped = hideScopes[userId].orEmpty()
         for ((pkg, mask) in scoped) if ((mask and HideScope.LAUNCHER) != 0) out.add(pkg)
         val explicit = hide[userId].orEmpty()
         for ((pkg, h) in explicit) if (h && pkg !in scoped) out.add(pkg)
         for (pkg in detectedModules) if (pkg !in scoped && pkg !in explicit && shouldHide(pkg, userId, true)) out.add(pkg)
+        if (autoHideCategories != 0 && (userId == 0 || autoHideClone)) {
+            for (pkg in categoryPackages) if (pkg !in scoped && pkg !in explicit && pkg != Identity.PACKAGE) out.add(pkg)
+        }
         return out.toList()
     }
 

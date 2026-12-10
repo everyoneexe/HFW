@@ -284,5 +284,31 @@ class StateTests {
         assertEquals(1, calls)
     }
 
+    @Test
+    fun autoHideCategoriesMatchesAndRoundTrips() {
+        assertEquals(HideCategory.GAME, HideCategory.of(0, 0))
+        assertEquals(HideCategory.GAME, HideCategory.of(-1, 0x02000000))
+        assertEquals(HideCategory.SOCIAL, HideCategory.of(4, 0))
+        assertEquals(HideCategory.PRODUCTIVITY, HideCategory.of(7, 0))
+
+        val base = StateData(autoHide = false, autoHideClone = false)
+        val gamesOn = reduce(base, Op.Auto(null, null, autoHideCategories = HideCategory.GAME or HideCategory.SOCIAL))
+        assertTrue(Diff.between(base, gamesOn).autoChanged)
+        assertTrue(gamesOn.shouldHide("com.example.game", 0, false, HideCategory.GAME))
+        assertFalse(gamesOn.shouldHide("com.example.game", 10, false, HideCategory.GAME))
+        assertFalse(gamesOn.shouldHide("com.example.maps", 0, false, HideCategory.MAPS))
+        assertFalse(gamesOn.shouldHide(Identityless.SELF, 0, false, HideCategory.GAME))
+
+        val cloneOn = reduce(gamesOn, Op.Auto(null, true))
+        assertTrue(cloneOn.shouldHide("com.example.game", 10, false, HideCategory.GAME))
+
+        val decoded = StateCodec.decodeText(StateCodec.encodeText(cloneOn))!!
+        assertEquals(cloneOn.autoHideCategories, decoded.autoHideCategories)
+        assertEquals(Canonical.hash(cloneOn), Canonical.hash(decoded))
+
+        assertNull(StateCodec.decodeText("""{"schema":1,"autoHideCategories":-1}""", strict = true))
+        assertNull(StateCodec.decodeText("""{"schema":1,"autoHideCategories":${HideCategory.ALL + 1}}""", strict = true))
+    }
+
     private object Identityless { const val SELF = "dev.everyoneexe.hfw" }
 }

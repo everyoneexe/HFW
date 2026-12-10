@@ -266,7 +266,7 @@ object LauncherHook {
             val pkg = ai?.packageName ?: target
             if (hideSupported && role != Role.SYSTEM && !pkg.isNullOrEmpty() &&
                 snap.shouldHideScope(pkg, userId, HideScope.LAUNCHER) {
-                    ModuleCache.isXposedModule(pkg, ai?.applicationInfo, ctx, user, be)
+                    ModuleCache.matchesAutoHide(pkg, ai?.applicationInfo, ctx, user, be, snap, userId)
                 }
             ) {
                 modified = true
@@ -403,7 +403,7 @@ object LauncherHook {
                 ?: (try { (be.callMethod(item, "getTargetComponent") as? ComponentName)?.packageName } catch (_: Throwable) { null })
             val hidden = !pkg.isNullOrEmpty() &&
                 snap.shouldHideScope(pkg, userId, scope) {
-                    ModuleCache.isXposedModule(pkg, ai?.applicationInfo, ctx, user, be)
+                    ModuleCache.matchesAutoHide(pkg, ai?.applicationInfo, ctx, user, be, snap, userId)
                 }
             if (hidden) {
                 if (kept == null) {
@@ -497,7 +497,7 @@ object LauncherHook {
                             val pkg = info?.provider?.packageName
                             val userId = info?.profile?.let { userIdOf(it, be) } ?: profileId
                             val hidden = pkg != null && snap.shouldHideScope(pkg, userId, HideScope.WIDGETS) {
-                                ModuleCache.isXposedModule(pkg, null, ctx, info.profile, be)
+                                ModuleCache.matchesAutoHide(pkg, null, ctx, info.profile, be, snap, userId)
                             }
                             if (hidden) {
                                 if (kept == null) {
@@ -547,7 +547,7 @@ object LauncherHook {
                             val ctx = Runtime.contextOf(param.thisObject)
                             val be = Runtime.be()
                             val profile = try { userHandleOf?.invoke(null, userId) as? UserHandle } catch (_: Throwable) { null }
-                            ModuleCache.isCachedModuleOrWarmAsync(pkg, ctx, profile, be)
+                            ModuleCache.matchesAutoHide(pkg, null, ctx, profile, be, snap, userId, asyncOnly = true)
                         }) {
                         param.setResult(null)
                     }
@@ -582,7 +582,7 @@ object LauncherHook {
             val profile = sbn.user
             val userId = userIdOf(profile, be)
             return snap.shouldHideScope(pkg, userId, HideScope.NOTIFICATIONS) {
-                ModuleCache.isCachedModuleOrWarmAsync(pkg, ctx, profile, be)
+                ModuleCache.matchesAutoHide(pkg, null, ctx, profile, be, snap, userId, asyncOnly = true)
             }
         }
         val visCb = object : HookCallback() {
@@ -663,8 +663,10 @@ object LauncherHook {
                 if (Callers.isExempt(Binder.getCallingUid(), impl)) return
                 val pkg = pkgOf(param) ?: return
                 val be = Runtime.be()
-                if (StateStore.snapshot.shouldHideScope(pkg, userIdOfParam(param), scope) {
-                        ModuleCache.isXposedModule(pkg, appInfoOf(param), Runtime.contextOf(impl), userOf(param), be)
+                val snap = StateStore.snapshot
+                val uid = userIdOfParam(param)
+                if (snap.shouldHideScope(pkg, uid, scope) {
+                        ModuleCache.matchesAutoHide(pkg, appInfoOf(param), Runtime.contextOf(impl), userOf(param), be, snap, uid)
                     }) {
                     onHidden(param)
                 }
@@ -735,8 +737,10 @@ object LauncherHook {
                     if (pkg == Identity.PACKAGE) return
                     val be = Runtime.be()
                     val user = param.args[1] as? UserHandle
-                    if (StateStore.snapshot.shouldHideScope(pkg, userIdOf(user, be), HideScope.SUGGESTIONS) {
-                            ModuleCache.isXposedModule(pkg, null, Runtime.contextOf(param.thisObject), user, be)
+                    val snap = StateStore.snapshot
+                    val uid = userIdOf(user, be)
+                    if (snap.shouldHideScope(pkg, uid, HideScope.SUGGESTIONS) {
+                            ModuleCache.matchesAutoHide(pkg, null, Runtime.contextOf(param.thisObject), user, be, snap, uid)
                         }) {
                         param.setResult(true)
                     }
@@ -838,7 +842,7 @@ object LauncherHook {
                         val pkg = ai?.packageName
                         val itemUserId = ai?.applicationInfo?.uid?.let { it / 100_000 } ?: userId
                         val hidden = effectiveCanHide && pkg != null && snap.shouldHideScope(pkg, itemUserId, hideScope) {
-                            ModuleCache.isXposedModule(pkg, ai.applicationInfo, ctx, null, be)
+                            ModuleCache.matchesAutoHide(pkg, ai.applicationInfo, ctx, null, be, snap, itemUserId)
                         }
                         if (hidden && isAppQuery()) {
                             if (kept == null) {

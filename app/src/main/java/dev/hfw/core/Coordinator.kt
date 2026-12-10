@@ -150,13 +150,16 @@ internal object Coordinator {
         val moduleVerdicts = HashMap<Pair<Int, String>, Boolean>()
         fun isModule(id: Int, pkg: String, profile: UserHandle) =
             moduleVerdicts.getOrPut(id to pkg) { ModuleCache.isXposedModule(pkg, null, ctx, profile, be) }
+        val categoryMasks = HashMap<Pair<Int, String>, Int>()
+        fun catMask(id: Int, pkg: String, profile: UserHandle) =
+            categoryMasks.getOrPut(id to pkg) { ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be) }
 
         val hideSupported = android.os.Build.VERSION.SDK_INT >= 30
         val hideShow = LinkedHashMap<Int, MutableList<String>>()
         val transitioned = HashSet<Pair<Int, String>>()
         val widgetRefresh = LinkedHashSet<Pair<Int, String>>()
         if (hideSupported) {
-            // 1) hide / show transitions (explicit changes, plus every detected module when auto-hide flipped)
+            // 1) hide / show transitions (explicit changes, plus every detected module or category match when auto-hide flipped)
             val candidates = LinkedHashSet<Pair<Int, String>>(d.hide)
             if (d.autoChanged) {
                 for (pkg in ModuleCache.getDetectedModulePackages()) for (id in byId.keys) candidates.add(id to pkg)
@@ -164,13 +167,15 @@ internal object Coordinator {
             if (before.hideWidgets != after.hideWidgets) {
                 for ((uid, pkgs) in after.hide) for (pkg in pkgs.keys) candidates.add(uid to pkg)
             }
+            val needModule = before.autoHide || after.autoHide
             for ((id, pkg) in candidates) {
                 val profile = byId[id] ?: continue
-                val mod = isModule(id, pkg, profile)
-                if (before.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER) != after.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER)) {
+                val mod = if (needModule) isModule(id, pkg, profile) else false
+                val cat = catMask(id, pkg, profile)
+                if (before.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat) != after.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat)) {
                     hideShow.getOrPut(id) { ArrayList() }.add(pkg)
                     transitioned.add(id to pkg)
-                } else if (before.shouldHideScope(pkg, id, mod, HideScope.WIDGETS) != after.shouldHideScope(pkg, id, mod, HideScope.WIDGETS)) {
+                } else if (before.shouldHideScope(pkg, id, mod, HideScope.WIDGETS, cat) != after.shouldHideScope(pkg, id, mod, HideScope.WIDGETS, cat)) {
                     widgetRefresh.add(id to pkg)
                 }
             }
@@ -178,7 +183,7 @@ internal object Coordinator {
             // 2) explicit refresh requests re-announce the current state of the named packages
             for (pkg in u.refresh) for ((id, profile) in byId) {
                 if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
-                if (after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER)) {
+                if (after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER, catMask(id, pkg, profile))) {
                     hideShow.getOrPut(id) { ArrayList() }.add(pkg)
                     transitioned.add(id to pkg)
                 }
@@ -207,7 +212,7 @@ internal object Coordinator {
             for ((id, profile) in byId) {
                 if ((id to pkg) in transitioned || (id to pkg) in userIconWork || (id to pkg) in userRemovals) continue
                 if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
-                if (hideSupported && after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER)) continue
+                if (hideSupported && after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER, catMask(id, pkg, profile))) continue
                 if (after.apps[pkg] == null && after.labelOf(pkg, id) == null && pkg !in u.refresh) continue
                 nameSignals.getOrPut(id) { ArrayList() }.add(pkg)
             }
@@ -216,7 +221,7 @@ internal object Coordinator {
             if (pkg in iconWork || pkg in removals || (id to pkg) in transitioned || (id to pkg) in userIconWork || (id to pkg) in userRemovals) continue
             val profile = byId[id] ?: continue
             if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
-            if (hideSupported && after.shouldHide(pkg, id, isModule(id, pkg, profile))) continue
+            if (hideSupported && after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER, catMask(id, pkg, profile))) continue
             val list = nameSignals.getOrPut(id) { ArrayList() }
             if (pkg !in list) list.add(pkg)
         }
@@ -227,7 +232,7 @@ internal object Coordinator {
             if ((id to pkg) in transitioned) continue
             val profile = byId[id] ?: continue
             if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
-            if (after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER)) {
+            if (after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER, catMask(id, pkg, profile))) {
                 hideShow.getOrPut(id) { ArrayList() }.add(pkg)
                 transitioned.add(id to pkg)
             } else if (pkg in iconWork || pkg in removals || (id to pkg) in userIconWork || (id to pkg) in userRemovals) {
@@ -241,6 +246,33 @@ internal object Coordinator {
         if (impl != null) {
             for ((id, pkgs) in hideShow) byId[id]?.let { Notifier.hideShow(impl, it, pkgs) }
             for ((id, pkgs) in nameSignals) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
+        }
+        val catUnion = before.autoHideCategories or after.autoHideCategories
+        if (impl != null && hideSupported && d.autoChanged && catUnion != 0) {
+            val handledTransitioned = transitioned.toSet()
+            val handledWidgets = widgetRefresh.toSet()
+            val needModule = before.autoHide || after.autoHide
+            Work.execute {
+                val catPkgs = ModuleCache.packagesMatchingCategories(catUnion, ctx, byId.keys)
+                if (catPkgs.isEmpty()) return@execute
+                val catHideShow = LinkedHashMap<Int, MutableList<String>>()
+                val catWidgetRefresh = LinkedHashMap<Int, MutableList<String>>()
+                for (pkg in catPkgs) {
+                    for ((id, profile) in byId) {
+                        val key = id to pkg
+                        if (key in handledTransitioned || key in handledWidgets) continue
+                        val mod = if (needModule) ModuleCache.isXposedModule(pkg, null, ctx, profile, be) else false
+                        val cat = ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be)
+                        if (before.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat) != after.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat)) {
+                            catHideShow.getOrPut(id) { ArrayList() }.add(pkg)
+                        } else if (before.shouldHideScope(pkg, id, mod, HideScope.WIDGETS, cat) != after.shouldHideScope(pkg, id, mod, HideScope.WIDGETS, cat)) {
+                            catWidgetRefresh.getOrPut(id) { ArrayList() }.add(pkg)
+                        }
+                    }
+                }
+                for ((id, pkgs) in catHideShow) byId[id]?.let { Notifier.hideShow(impl, it, pkgs) }
+                for ((id, pkgs) in catWidgetRefresh) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
+            }
         }
         if (iconWork.isNotEmpty() || removals.isNotEmpty() || userIconWork.isNotEmpty() || userRemovals.isNotEmpty()) {
             Work.execute {
@@ -340,7 +372,7 @@ internal object Coordinator {
                     val out = overlays.apply(ctx, pkg, listOf(profile), userId)
                     val ok = out.status == Overlay.OK
                     StateStore.recordOverlay(pkg, if (ok) out.rev else userRule!!.overlayRev, out.status, userId)
-                    if (ok && impl != null && !StateStore.snapshot.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER)) {
+                    if (ok && impl != null && !StateStore.snapshot.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be))) {
                         Notifier.changed(impl, profile, listOf(pkg))
                     }
                 } else if ((globalRule?.iconRev ?: 0L) > 0L) {
@@ -352,7 +384,7 @@ internal object Coordinator {
                         val latest = StateStore.snapshot
                         for ((id, prof) in byId) {
                             if (!Notifier.installedIn(ctx, pkg, id)) continue
-                            if (latest.shouldHideScope(pkg, id, ModuleCache.isXposedModule(pkg, null, ctx, prof, be), HideScope.LAUNCHER)) continue
+                            if (latest.shouldHideScope(pkg, id, ModuleCache.isXposedModule(pkg, null, ctx, prof, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, prof, be))) continue
                             Notifier.changed(impl, prof, listOf(pkg))
                         }
                     }
@@ -423,14 +455,14 @@ internal object Coordinator {
         for (pkg in announce) for ((id, profile) in byId) {
             if ((id to pkg) in transitioned) continue
             if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
-            if (snap.shouldHideScope(pkg, id, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER)) continue
+            if (snap.shouldHideScope(pkg, id, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be))) continue
             perUser.getOrPut(id) { ArrayList() }.add(pkg)
         }
         for ((id, pkg) in announceUsers) {
             if ((id to pkg) in transitioned) continue
             val profile = byId[id] ?: continue
             if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
-            if (snap.shouldHideScope(pkg, id, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER)) continue
+            if (snap.shouldHideScope(pkg, id, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be))) continue
             val list = perUser.getOrPut(id) { ArrayList() }
             if (pkg !in list) list.add(pkg)
         }
@@ -438,7 +470,7 @@ internal object Coordinator {
             if ((id to pkg) in transitioned) continue
             val profile = byId[id] ?: continue
             if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
-            if (snap.shouldHideScope(pkg, id, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER)) continue
+            if (snap.shouldHideScope(pkg, id, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be))) continue
             val list = perUser.getOrPut(id) { ArrayList() }
             if (pkg !in list) list.add(pkg)
         }

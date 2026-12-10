@@ -91,6 +91,17 @@
     <string name="set_auto_modules_sub">Hide detected modules automatically</string>
     <string name="set_auto_clones">Hide cloned apps</string>
     <string name="set_auto_clones_sub">Apply auto-hide to clone profiles too</string>
+    <string name="set_auto_categories">Hide by category</string>
+    <string name="set_auto_categories_off">None selected</string>
+    <string name="set_auto_categories_sub">Automatically hide apps matching these Android categories</string>
+    <string name="cat_games">Games</string>
+    <string name="cat_social">Social</string>
+    <string name="cat_productivity">Productivity &amp; tools</string>
+    <string name="cat_audio">Audio &amp; music</string>
+    <string name="cat_video">Video</string>
+    <string name="cat_images">Photos &amp; images</string>
+    <string name="cat_maps">Maps &amp; navigation</string>
+    <string name="cat_news">News</string>
     <string name="profile_main">Main profile</string>
     <string name="profile_work">Work profile</string>
     <string name="profile_clone">Clone</string>

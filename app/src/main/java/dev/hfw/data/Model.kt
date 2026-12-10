@@ -28,6 +28,7 @@ data class AppItem(
     val profile: AppProfile = AppProfile.MAIN,
     val isSystem: Boolean = false,
     val isModule: Boolean = false,
+    val categoryMask: Int = 0,
     val customLabel: String? = null,
     /** 0 = original icon, otherwise the revision of the custom icon the user chose. */
     val iconRev: Long = 0L,
