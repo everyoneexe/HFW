@@ -49,7 +49,7 @@ object BackupManager {
             // Never write an archive that importZip would refuse: apply the same limits up front.
             if (snap.oversized > 0) return ExportResult(ExportFailure.ICON_TOO_LARGE)
             if (icons.size + 2 > MAX_ENTRIES) return ExportResult(ExportFailure.TOO_MANY_ENTRIES)
-            if (rules.size > Limits.MAX_STATE_FILE_BYTES) return ExportResult(ExportFailure.TOO_LARGE)
+            if (rules.size > Limits.MAX_RULES_BYTES) return ExportResult(ExportFailure.TOO_LARGE)
             val manifest = JSONObject()
                 .put("format", 1)
                 .put("schema", Identity.SCHEMA)
@@ -107,7 +107,7 @@ object BackupManager {
 
                 when {
                     name == RULES_ENTRY -> {
-                        val bytes = readBounded(zis, Limits.MAX_STATE_FILE_BYTES) ?: return ImportResult(ImportFailure.TOO_LARGE)
+                        val bytes = readBounded(zis, Limits.MAX_RULES_BYTES) ?: return ImportResult(ImportFailure.TOO_LARGE)
                         totalBytes += bytes.size
                         if (totalBytes > MAX_TOTAL_BYTES) return ImportResult(ImportFailure.TOO_LARGE)
                         rulesBytes = bytes

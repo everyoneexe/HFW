@@ -27,14 +27,14 @@ reviews:
       instructions: |
         Shared state read by system_server Binder threads (state/** and data/**).
         - Preserve the pattern of publishing immutable snapshots through a single @Volatile reference; flag partial or multi-field updates.
-        - IPC payloads must never exceed MAX_IPC_PAYLOAD_CHARS (96 * 1024).
+        - Individual IPC requests must never exceed Limits.MAX_PAYLOAD_CHARS; large full-state transfers must use bounded chunks and atomic assembly.
         - Persisted files under /data/system must be written via DurableFiles (fsync + atomic rename).
         - Changing HFW's own name, icon or visibility must never touch its data; rules are keyed by package name only.
     - path: "app/src/main/java/dev/hfw/state/**"
       instructions: |
         Shared state read by system_server Binder threads (state/** and data/**).
         - Preserve the pattern of publishing immutable snapshots through a single @Volatile reference; flag partial or multi-field updates.
-        - IPC payloads must never exceed MAX_IPC_PAYLOAD_CHARS (96 * 1024).
+        - Individual IPC requests must never exceed Limits.MAX_PAYLOAD_CHARS; large full-state transfers must use bounded chunks and atomic assembly.
         - Persisted files under /data/system must be written via DurableFiles (fsync + atomic rename).
         - Changing HFW's own name, icon or visibility must never touch its data; rules are keyed by package name only.
     - path: "app/src/main/java/dev/hfw/ui/**"
@@ -42,7 +42,7 @@ reviews:
         Jetpack Compose companion app.
         - Flag work on the main thread (PackageManager queries, file I/O, IPC).
         - Protected and risky package classification must come from state/Limits.kt (Pkg), never be duplicated in UI code.
-        - All user-facing strings must exist in both res/values/strings.xml (EN) and res/values-tr/strings.xml (TR).
+        - All user-facing strings must exist in res/values/strings.xml (EN). Turkish translations are managed in Crowdin and are not currently required in the repository.
     - path: "**/*"
       instructions: |
         Project rules: all code, comments, commit messages, and documentation must be in English. No emojis anywhere.

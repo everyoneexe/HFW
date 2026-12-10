@@ -272,17 +272,19 @@ class RuleStore(private val dir: File) {
         }
     }
 
-    private fun persist(data: StateData, q: List<Op>): Boolean = try {
-        dir.mkdirs()
-        val rf = rulesFile()
-        if (rf.isFile) runCatching { rf.copyTo(File(dir, "rules.json.bak"), overwrite = true) }
-        DurableFiles.writeAtomically(rf.path, StateCodec.encodeText(data, includeRuntime = false).toByteArray(Charsets.UTF_8))
-        DurableFiles.writeAtomically(
-            pendingFile().path,
-            JSONObject().put("ops", OpCodec.encodeOps(q)).toString().toByteArray(Charsets.UTF_8),
-        )
-        true
-    } catch (_: Throwable) {
-        false
+    private fun persist(data: StateData, q: List<Op>): Boolean {
+        return try {
+            val rules = StateCodec.encodeText(data, includeRuntime = false).toByteArray(Charsets.UTF_8)
+            if (rules.size > Limits.MAX_RULES_BYTES) return false
+            val pending = JSONObject().put("ops", OpCodec.encodeOps(q)).toString().toByteArray(Charsets.UTF_8)
+            dir.mkdirs()
+            val rf = rulesFile()
+            if (rf.isFile) runCatching { rf.copyTo(File(dir, "rules.json.bak"), overwrite = true) }
+            DurableFiles.writeAtomically(rf.path, rules)
+            DurableFiles.writeAtomically(pendingFile().path, pending)
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 }

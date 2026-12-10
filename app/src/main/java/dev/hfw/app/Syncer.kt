@@ -22,7 +22,7 @@ import java.util.UUID
  * Keeps system_server's replica equal to the [RuleStore]: replays the offline queue, then compares hashes and repairs
  * a difference (adopt on a never-synced empty store, otherwise a full Replace). A rejected edit is reverted locally.
  */
-class Syncer(private val store: RuleStore, private val client: HookClient) {
+class Syncer(private val store: RuleStore, private val client: HookTransport) {
     enum class Link { UNKNOWN, ONLINE, OFFLINE, REJECTED }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

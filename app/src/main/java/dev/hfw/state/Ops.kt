@@ -70,8 +70,8 @@ object OpCodec {
     }
 
     /** Strict: any malformed or out-of-limit content rejects the whole request (null). */
-    fun decode(text: String): Request? {
-        if (text.length > Limits.MAX_PAYLOAD_CHARS) return null
+    fun decode(text: String, maxChars: Int = Limits.MAX_PAYLOAD_CHARS): Request? {
+        if (text.length > maxChars) return null
         return try {
             val root = JSONObject(text)
             val id = root.optString("id", "").take(64)

@@ -8,8 +8,17 @@ object Limits {
     const val MAX_OPS = 100
     const val MAX_LABEL = 100
     const val MAX_PACKAGES = 4096
-    const val MAX_STATE_FILE_BYTES = 1024 * 1024
+    /** Manager-authored rules, without the hook's revision and overlay fields. */
+    const val MAX_RULES_BYTES = 1024 * 1024
+    /** Leaves room for the runtime fields added to an accepted manager snapshot. */
+    const val MAX_STATE_FILE_BYTES = 2 * MAX_RULES_BYTES
     const val MAX_REPLY_CHARS = 300 * 1024
+    const val IPC_CHUNK_CHARS = 80 * 1024
+    /** State pages wrap their payload in JSON again, so keep raw chunks below half the IPC limit. */
+    const val STATE_PAGE_CHARS = 40 * 1024
+    const val MAX_STATE_PAGES = (MAX_STATE_FILE_BYTES + STATE_PAGE_CHARS - 1) / STATE_PAGE_CHARS
+    const val MAX_CHUNKED_PAYLOAD_CHARS = MAX_RULES_BYTES + 64 * 1024
+    const val MAX_REQUEST_CHUNKS = (MAX_CHUNKED_PAYLOAD_CHARS + IPC_CHUNK_CHARS - 1) / IPC_CHUNK_CHARS
     const val MAX_ICON_BYTES = 600_000
     const val MAX_ICON_PX = 512
     const val MAX_USER_ID = 99_999
