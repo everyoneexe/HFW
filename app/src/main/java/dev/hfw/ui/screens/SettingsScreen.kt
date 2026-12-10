@@ -121,6 +121,8 @@ fun SettingsScreen(
     onShowModule: () -> Unit,
     onExportModule: () -> Unit,
     modifier: Modifier = Modifier,
+    /** false: the Personalize tab (icons, hiding); true: the System screen behind the gear (theme, scope, diagnostics, backup, remove). */
+    system: Boolean = false,
 ) {
     val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip"),
@@ -258,7 +260,7 @@ fun SettingsScreen(
             ),
         ) {
             // ---- appearance ----
-            item(key = "appearance") {
+            if (system) item(key = "appearance") {
                 Group(R.string.group_appearance, if (android.os.Build.VERSION.SDK_INT >= 31) 9 else 8) {
                     ChoiceRow(
                         title = stringResource(R.string.set_theme),
@@ -313,7 +315,7 @@ fun SettingsScreen(
             }
 
             // ---- icons ----
-            item(key = "icons") {
+            if (!system) item(key = "icons") {
                 Group(if (Caps.icon) R.string.group_icons else R.string.group_launcher, if (Caps.icon) 2 else 1) {
                     if (Caps.icon) {
                         ChoiceRow(
@@ -333,8 +335,55 @@ fun SettingsScreen(
                 }
             }
 
+            // ---- icon packs ----
+            if (!system && Caps.icon) item(key = "packs") {
+                var chooseDefault by remember { mutableStateOf(false) }
+                var fallbacks by remember { mutableStateOf(false) }
+                var applying by remember { mutableStateOf(false) }
+                Group(R.string.group_packs, 4) {
+                    InfoRow(
+                        icon = Icons.Rounded.Edit,
+                        title = stringResource(R.string.pack_default_title),
+                        subtitle = vm.packLabel(vm.defaultPack) ?: stringResource(R.string.pack_default_none),
+                        ok = vm.defaultPack != null,
+                        onClick = { chooseDefault = true },
+                        chevron = true,
+                    )
+                    InfoRow(
+                        icon = Icons.Rounded.Edit,
+                        title = stringResource(R.string.pack_fallbacks),
+                        subtitle = if (vm.fallbackPacks.isEmpty()) stringResource(R.string.pack_fallbacks_sub) else vm.fallbackPacks.joinToString(", ") { vm.packLabel(it) ?: it },
+                        ok = vm.fallbackPacks.isNotEmpty(),
+                        onClick = { fallbacks = true },
+                        chevron = true,
+                    )
+                    InfoRow(
+                        icon = Icons.Rounded.Refresh,
+                        title = stringResource(R.string.pack_apply),
+                        subtitle = stringResource(R.string.pack_apply_sub),
+                        ok = true,
+                        onClick = { if (vm.defaultPack != null || vm.fallbackPacks.isNotEmpty() || vm.packIconCount > 0) applying = true },
+                        chevron = true,
+                    )
+                    DangerRow(
+                        icon = Icons.Rounded.Warning,
+                        title = stringResource(R.string.pack_remove_all),
+                        subtitle = stringResource(R.string.pack_remove_all_sub, vm.packIconCount),
+                        enabled = vm.packIconCount > 0 && vm.packProgress == null,
+                        onClick = { vm.removePackIcons() },
+                    )
+                }
+                if (chooseDefault) dev.hfw.ui.components.PackChooserSheet(
+                    vm, stringResource(R.string.pack_default_pick), exclude = emptySet(), allowNone = true,
+                    onPick = { vm.setDefaultPack(it); chooseDefault = false },
+                    onDismiss = { chooseDefault = false },
+                )
+                if (fallbacks) dev.hfw.ui.components.FallbackPacksSheet(vm, onDismiss = { fallbacks = false })
+                if (applying) dev.hfw.ui.components.PackApplySheet(vm, onDismiss = { applying = false })
+            }
+
             // ---- hiding ----
-            if (Caps.hide) item(key = "hiding") {
+            if (!system && Caps.hide) item(key = "hiding") {
                 Group(R.string.group_hiding, 2) {
                     SwitchRow(
                         icon = Icons.Rounded.Extension,
@@ -354,7 +403,7 @@ fun SettingsScreen(
             }
 
             // ---- advanced (hide scope) ----
-            if (Caps.hide) item(key = "advanced") {
+            if (!system && Caps.hide) item(key = "advanced") {
                 Group(R.string.group_advanced, if (vm.advancedMode) 9 else 1) {
                     SwitchRow(
                         icon = Icons.Rounded.Tune,
@@ -383,7 +432,7 @@ fun SettingsScreen(
             }
 
             // ---- scope ----
-            item(key = "scope") {
+            if (system) item(key = "scope") {
                 val showUpdate = vm.updateState != UpdateState.UNKNOWN
                 Group(R.string.group_scope, (if (Caps.icon) 4 else 2) + (if (showUpdate) 1 else 0)) {
                     if (showUpdate) UpdateStatusRow(vm.updateState)
@@ -444,7 +493,7 @@ fun SettingsScreen(
             }
 
             // ---- diagnostics ----
-            item(key = "diagnostics") {
+            if (system) item(key = "diagnostics") {
                 Group(R.string.group_diag, 3) {
                     val loaded = vm.hookLoadedAt
                     val hookSub = when {
@@ -483,7 +532,7 @@ fun SettingsScreen(
             }
 
             // ---- backup ----
-            item(key = "backup") {
+            if (system) item(key = "backup") {
                 Group(R.string.group_backup, 2) {
                     InfoRow(
                         icon = Icons.Rounded.Upload,
@@ -505,7 +554,7 @@ fun SettingsScreen(
             }
 
             // ---- remove module ----
-            item(key = "remove") {
+            if (system) item(key = "remove") {
                 Group(R.string.group_remove, 1) {
                     DangerRow(
                         icon = Icons.Rounded.Warning,
@@ -518,7 +567,7 @@ fun SettingsScreen(
             }
 
             // ---- about ----
-            item(key = "about") {
+            if (system) item(key = "about") {
                 // Plain centred footer: app version and source link.
                 val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                 val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)

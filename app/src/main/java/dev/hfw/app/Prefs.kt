@@ -18,6 +18,23 @@ class Prefs(ctx: Context) {
     private inline fun <reified E : Enum<E>> enumOf(key: String, def: E): E =
         enumValues<E>().getOrElse(sp.getInt(key, def.ordinal)) { def }
 
+    /** The icon pack applied to every app it has an icon for (package name), or null. */
+    var defaultPack: String?
+        get() = sp.getString("defaultPack", null)
+        set(v) = sp.edit().apply { if (v == null) remove("defaultPack") else putString("defaultPack", v) }.apply()
+    /** Packs asked next, in order, for apps the default pack has no icon for. */
+    var fallbackPacks: List<String>
+        get() = sp.getString("fallbackPacks", "")!!.split('\n').filter { it.isNotBlank() }
+        set(v) = sp.edit().putString("fallbackPacks", v.joinToString("\n")).apply()
+    /** Apps the person added as icon packs by hand because HFW did not find them. */
+    var manualPacks: Set<String>
+        get() = sp.getString("manualPacks", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
+        set(v) = sp.edit().putString("manualPacks", v.joinToString("\n")).apply()
+    /** "userId:pkg" -> the pack that supplied that app's icon. Icons chosen by hand are not in here and are never overwritten. */
+    var packIcons: Map<String, String>
+        get() = sp.getString("packIcons", "")!!.lines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to it[1] } }.toMap()
+        set(v) = sp.edit().putString("packIcons", v.entries.joinToString("\n") { "${it.key}\t${it.value}" }).apply()
+
     var themeMode: ThemeMode
         get() = enumOf("theme", ThemeMode.SYSTEM)
         set(v) = sp.edit().putInt("theme", v.ordinal).apply()

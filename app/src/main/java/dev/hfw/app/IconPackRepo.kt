@@ -43,7 +43,7 @@ class IconPackRepo(private val ctx: Context) {
     private val cache = ConcurrentHashMap<String, Pair<Long, IconPackIndex>>()
 
     /** Packs that answer a known theme intent and hold a readable appfilter (a pack without one has no icons to offer). */
-    fun installedPacks(): List<IconPackInfo> {
+    fun installedPacks(manual: Set<String> = emptySet()): List<IconPackInfo> {
         val seen = LinkedHashMap<String, IconPackInfo>()
         for (action in ACTIONS) {
             val list = try { pm.queryIntentActivities(Intent(action), 0) } catch (_: Throwable) { emptyList() }
@@ -53,8 +53,24 @@ class IconPackRepo(private val ctx: Context) {
                 seen[ai.packageName] = IconPackInfo(ai.packageName, ai.loadLabel(pm).toString())
             }
         }
+        // packs the person added by hand, kept only while they are installed and still readable
+        for (pkg in manual) {
+            if (pkg in seen || pkg == ctx.packageName) continue
+            val label = try { pm.getApplicationInfo(pkg, 0).loadLabel(pm).toString() } catch (_: Throwable) { continue }
+            if (index(pkg) != null) seen[pkg] = IconPackInfo(pkg, label)
+        }
         return seen.values.sortedBy { it.label.lowercase() }
     }
+
+    /** True when [pkg] holds a readable icon list, whatever intents it answers to. */
+    fun isReadablePack(pkg: String): Boolean = index(pkg) != null
+
+    /** Launcher apps installed on the device, for choosing a pack by hand. */
+    fun installedApps(): List<IconPackInfo> = try {
+        pm.getInstalledApplications(0).filter { it.packageName != ctx.packageName }
+            .map { IconPackInfo(it.packageName, it.loadLabel(pm).toString()) }
+            .sortedBy { it.label.lowercase() }
+    } catch (_: Throwable) { emptyList() }
 
     fun index(pack: String): IconPackIndex? {
         val stamp = try { pm.getPackageInfo(pack, 0).lastUpdateTime } catch (_: Throwable) { return null }

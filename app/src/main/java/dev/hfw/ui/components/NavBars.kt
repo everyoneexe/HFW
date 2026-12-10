@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -62,7 +63,7 @@ import kotlin.math.roundToInt
 enum class MainTab(val icon: ImageVector, val titleRes: Int) {
     HOME(Icons.Rounded.Home, R.string.nav_home),
     APPS(Icons.Rounded.Apps, R.string.nav_apps),
-    SETTINGS(Icons.Rounded.Settings, R.string.nav_settings),
+    SETTINGS(Icons.Rounded.Tune, R.string.nav_settings),
 }
 
 /**

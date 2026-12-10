@@ -81,3 +81,15 @@ The icon is changed by switching which launcher entry of HFW is on, so it works 
 **I picked a picture and the background does not show.** The picture fills the whole icon. Turn on **Shrink to fit** to see the background around it.
 
 **How do I go back?** Open the app in HFW, tap its icon and choose **Restore original icon**.
+
+## Default and fallback icon packs
+
+Open the **Personalize** tab, then **Icon packs**.
+
+- **Default icon pack:** every app this pack has an icon for gets it.
+- **Fallback packs:** up to five more packs, asked in order for apps the default pack does not cover.
+- **Apply pack icons:** shows how many apps each pack covers, then applies them in small batches with a progress bar.
+- **Remove pack icons:** takes back only the icons a pack gave. Icons you chose yourself are never touched, in either direction.
+- **Can't find your pack?** In any pack list, choose "Add it manually" and pick the app. HFW checks that it has a readable icon list.
+
+Theme, scope, diagnostics, backup and remove live behind the gear button at the top right of every tab.

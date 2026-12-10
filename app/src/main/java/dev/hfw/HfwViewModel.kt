@@ -17,7 +17,12 @@ import dev.hfw.app.ImportResult
 import dev.hfw.app.Services
 import dev.hfw.app.Syncer
 import dev.hfw.app.IconCodec
+import dev.hfw.app.IconPackInfo
 import dev.hfw.app.IconPlan
+import dev.hfw.app.PackApp
+import dev.hfw.app.PackMatch
+import dev.hfw.app.PackMatcher
+import dev.hfw.app.PackPlan
 import dev.hfw.data.ActivityEntry
 import dev.hfw.data.ActivityKind
 import dev.hfw.data.AppFilter
@@ -595,6 +600,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 icons.add("${t.userId}:${t.pkg}" to png)
             }
             if (apply(ops, extraIcons = icons)) {
+                untagPackIcons(targets(item, allProfiles))
                 log(ActivityKind.ICON_CHANGED, item)
                 watchOverlay()
             }
@@ -603,6 +609,176 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Reads icon packs for the Change icon sheet. */
     val iconPackRepo = dev.hfw.app.IconPackRepo(application)
+
+    // ---- icon packs: default pack, fallbacks, bulk apply --------------------------------------------------------
+
+    var defaultPack by mutableStateOf(prefs.defaultPack); private set
+    var fallbackPacks by mutableStateOf(prefs.fallbackPacks); private set
+    var manualPacks by mutableStateOf(prefs.manualPacks); private set
+    var packPlan by mutableStateOf<PackPlan?>(null); private set
+    var packPlanning by mutableStateOf(false); private set
+    /** done / total while a bulk apply runs, otherwise null. */
+    var packProgress by mutableStateOf<Pair<Int, Int>?>(null); private set
+    val packIconCount: Int get() = packTags.size
+    private var packTags by mutableStateOf(prefs.packIcons)
+
+    private fun untagPackIcons(items: List<AppItem>) {
+        val keys = items.map { "${it.userId}:${it.pkg}" }
+        if (keys.none { it in packTags }) return
+        packTags = packTags - keys.toSet()
+        prefs.packIcons = packTags
+    }
+
+    suspend fun installedPacks(): List<IconPackInfo> = withContext(Dispatchers.IO) { iconPackRepo.installedPacks(manualPacks) }
+
+    suspend fun installedAppsForPackPicker(): List<IconPackInfo> = withContext(Dispatchers.IO) { iconPackRepo.installedApps() }
+
+    fun packLabel(pkg: String?): String? = pkg?.let {
+        try { getApplication<Application>().packageManager.getApplicationInfo(it, 0).loadLabel(getApplication<Application>().packageManager).toString() } catch (_: Throwable) { null }
+    }
+
+    fun setDefaultPack(pkg: String?) {
+        defaultPack = pkg
+        prefs.defaultPack = pkg
+        setFallbackPacks(fallbackPacks)
+        packPlan = null
+    }
+
+    fun setFallbackPacks(list: List<String>) {
+        val clean = PackMatcher.cleanFallbacks(defaultPack, list)
+        fallbackPacks = clean
+        prefs.fallbackPacks = clean
+        packPlan = null
+    }
+
+    /** Adds an installed app as an icon pack. False when it holds no readable icon list. */
+    suspend fun addManualPack(pkg: String): Boolean {
+        val readable = withContext(Dispatchers.IO) { iconPackRepo.isReadablePack(pkg) }
+        if (!readable) return false
+        manualPacks = manualPacks + pkg
+        prefs.manualPacks = manualPacks
+        return true
+    }
+
+    fun removeManualPack(pkg: String) {
+        manualPacks = manualPacks - pkg
+        prefs.manualPacks = manualPacks
+        if (defaultPack == pkg) setDefaultPack(null)
+        setFallbackPacks(fallbackPacks - pkg)
+    }
+
+    /** Works out, without changing anything, which apps the packs would give an icon to. */
+    fun computePackPlan() {
+        val order = listOfNotNull(defaultPack) + fallbackPacks
+        if (order.isEmpty() || packPlanning) return
+        packPlanning = true
+        viewModelScope.launch {
+            val day = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH)
+            val tags = packTags
+            val items = apps.filter { Caps.icon && !it.lookProtected }
+            val plan = withContext(Dispatchers.IO) {
+                PackMatcher.plan(
+                    items.map { PackApp("${it.userId}:${it.pkg}", it.pkg) },
+                    order,
+                    { pack, pkg -> iconPackRepo.suggestion(pack, pkg, day) },
+                    { key -> items.any { "${it.userId}:${it.pkg}" == key && it.iconChanged } && key !in tags },
+                )
+            }
+            packPlan = plan
+            packPlanning = false
+        }
+    }
+
+    private fun encodePackIcon(pack: String, drawable: String, px: Int): ByteArray? {
+        val icon = iconPackRepo.layers(pack, drawable) ?: return null
+        return try {
+            if (icon.flat != null) IconCodec.encodePng(icon.flat, px)
+            else IconCodec.encodeLayered(icon.foreground, icon.background, if (icon.background == null) icon.backgroundColor else null, icon.monochrome, px)
+        } finally {
+            icon.flat?.recycle(); icon.foreground?.recycle(); icon.background?.recycle(); icon.monochrome?.recycle()
+        }
+    }
+
+    /**
+     * Applies the planned icons in batches. Icons the pack no longer supplies (a changed default pack, a pack that dropped an
+     * app) go back to the app's own. Hand-picked icons are never in the plan.
+     */
+    fun applyPackPlan() {
+        val plan = packPlan ?: return
+        if (packProgress != null) return
+        val total = plan.matches.size
+        packProgress = 0 to total
+        viewModelScope.launch {
+            val tags = HashMap(packTags)
+            val px = prefs.iconSize.px
+            var done = 0
+            var failed = 0
+            val stale = tags.keys - plan.matches.map { it.key }.toSet()
+            for (chunk in plan.matches.chunked(PACK_BATCH)) {
+                val ops = ArrayList<Op>()
+                val icons = ArrayList<Pair<String, ByteArray>>()
+                val taken = ArrayList<PackMatch>()
+                withContext(Dispatchers.IO) {
+                    for (m in chunk) {
+                        val user = m.key.substringBefore(':').toIntOrNull() ?: continue
+                        val png = encodePackIcon(m.pack, m.drawable, px)
+                        if (png == null) { failed++; continue }
+                        ops.add(Op.Icon(m.pkg, store.nextIconRev(m.pkg, user), user))
+                        icons.add(m.key to png)
+                        taken.add(m)
+                    }
+                }
+                if (ops.isNotEmpty()) {
+                    if (apply(ops, extraIcons = icons)) taken.forEach { tags[it.key] = it.pack } else failed += taken.size
+                }
+                done += chunk.size
+                packProgress = done to total
+            }
+            for (chunk in stale.chunked(PACK_BATCH)) {
+                val ops = ArrayList<Op>()
+                val icons = ArrayList<Pair<String, ByteArray>>()
+                for (key in chunk) {
+                    val user = key.substringBefore(':').toIntOrNull() ?: continue
+                    addIconResetOps(key.substringAfter(':'), setOf(user), ops, icons)
+                }
+                if (ops.isNotEmpty() && apply(ops.distinct(), extraIcons = icons)) chunk.forEach { tags.remove(it) }
+            }
+            packTags = tags
+            prefs.packIcons = tags
+            packProgress = null
+            packPlan = null
+            watchOverlay()
+            _messages.trySend(if (failed == 0) R.string.msg_pack_done else R.string.msg_pack_partial)
+        }
+    }
+
+    /** Takes back every icon a pack supplied. Icons chosen by hand stay. */
+    fun removePackIcons() {
+        if (packProgress != null) return
+        val keys = packTags.keys.toList()
+        if (keys.isEmpty()) return
+        packProgress = 0 to keys.size
+        viewModelScope.launch {
+            val tags = HashMap(packTags)
+            var done = 0
+            for (chunk in keys.chunked(PACK_BATCH)) {
+                val ops = ArrayList<Op>()
+                val icons = ArrayList<Pair<String, ByteArray>>()
+                for (key in chunk) {
+                    val user = key.substringBefore(':').toIntOrNull() ?: continue
+                    addIconResetOps(key.substringAfter(':'), setOf(user), ops, icons)
+                }
+                if (ops.isNotEmpty() && apply(ops.distinct(), extraIcons = icons)) chunk.forEach { tags.remove(it) }
+                done += chunk.size
+                packProgress = done to keys.size
+            }
+            packTags = tags
+            prefs.packIcons = tags
+            packProgress = null
+            packPlan = null
+            _messages.trySend(R.string.msg_pack_removed)
+        }
+    }
 
     /**
      * The one entry point of the Change icon sheet. Looks at the chosen icon file and picks the encoding ([IconPlan]); the
@@ -654,6 +830,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 icons.add("${t.userId}:${t.pkg}" to png)
             }
             if (apply(ops, extraIcons = icons)) {
+                untagPackIcons(targets(item, allProfiles))
                 log(ActivityKind.ICON_CHANGED, item)
                 watchOverlay()
             }
@@ -665,6 +842,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         val extraIcons = ArrayList<Pair<String, ByteArray>>()
         addIconResetOps(item.pkg, targets(item, allProfiles).map { it.userId }.toSet(), ops, extraIcons)
         if (apply(ops.distinct(), extraIcons = extraIcons)) {
+            untagPackIcons(targets(item, allProfiles))
             log(ActivityKind.RESET, item)
         }
     }
@@ -855,3 +1033,5 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 }
+
+private const val PACK_BATCH = 20
