@@ -637,14 +637,14 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         try { getApplication<Application>().packageManager.getApplicationInfo(it, 0).loadLabel(getApplication<Application>().packageManager).toString() } catch (_: Throwable) { null }
     }
 
-    fun setDefaultPack(pkg: String?) {
+    fun chooseDefaultPack(pkg: String?) {
         defaultPack = pkg
         prefs.defaultPack = pkg
-        setFallbackPacks(fallbackPacks)
+        chooseFallbackPacks(fallbackPacks)
         packPlan = null
     }
 
-    fun setFallbackPacks(list: List<String>) {
+    fun chooseFallbackPacks(list: List<String>) {
         val clean = PackMatcher.cleanFallbacks(defaultPack, list)
         fallbackPacks = clean
         prefs.fallbackPacks = clean
@@ -663,8 +663,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     fun removeManualPack(pkg: String) {
         manualPacks = manualPacks - pkg
         prefs.manualPacks = manualPacks
-        if (defaultPack == pkg) setDefaultPack(null)
-        setFallbackPacks(fallbackPacks - pkg)
+        if (defaultPack == pkg) chooseDefaultPack(null)
+        chooseFallbackPacks(fallbackPacks - pkg)
     }
 
     /** Works out, without changing anything, which apps the packs would give an icon to. */

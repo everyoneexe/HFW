@@ -122,9 +122,9 @@ fun FallbackPacksSheet(vm: HfwViewModel, onDismiss: () -> Unit) {
         list.forEachIndexed { i, pkg ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("${i + 1}. ${vm.packLabel(pkg) ?: pkg}", Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                TextButton(onClick = { vm.setFallbackPacks(list.toMutableList().also { it.add(i - 1, it.removeAt(i)) }) }, enabled = i > 0) { Text("↑") }
-                TextButton(onClick = { vm.setFallbackPacks(list.toMutableList().also { it.add(i + 1, it.removeAt(i)) }) }, enabled = i < list.lastIndex) { Text("↓") }
-                TextButton(onClick = { vm.setFallbackPacks(list - pkg) }) { Text(stringResource(R.string.pack_remove)) }
+                TextButton(onClick = { vm.chooseFallbackPacks(list.toMutableList().also { it.add(i - 1, it.removeAt(i)) }) }, enabled = i > 0) { Text("↑") }
+                TextButton(onClick = { vm.chooseFallbackPacks(list.toMutableList().also { it.add(i + 1, it.removeAt(i)) }) }, enabled = i < list.lastIndex) { Text("↓") }
+                TextButton(onClick = { vm.chooseFallbackPacks(list - pkg) }) { Text(stringResource(R.string.pack_remove)) }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -137,7 +137,7 @@ fun FallbackPacksSheet(vm: HfwViewModel, onDismiss: () -> Unit) {
     }
     if (adding) PackChooserSheet(
         vm, stringResource(R.string.pack_add), exclude = list.toSet() + listOfNotNull(vm.defaultPack), allowNone = false,
-        onPick = { p -> if (p != null) vm.setFallbackPacks(list + p); adding = false },
+        onPick = { p -> if (p != null) vm.chooseFallbackPacks(list + p); adding = false },
         onDismiss = { adding = false },
     )
 }

@@ -375,7 +375,7 @@ fun SettingsScreen(
                 }
                 if (chooseDefault) dev.hfw.ui.components.PackChooserSheet(
                     vm, stringResource(R.string.pack_default_pick), exclude = emptySet(), allowNone = true,
-                    onPick = { vm.setDefaultPack(it); chooseDefault = false },
+                    onPick = { vm.chooseDefaultPack(it); chooseDefault = false },
                     onDismiss = { chooseDefault = false },
                 )
                 if (fallbacks) dev.hfw.ui.components.FallbackPacksSheet(vm, onDismiss = { fallbacks = false })
