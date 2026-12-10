@@ -53,7 +53,13 @@ internal object Ipc {
                 StateStore.load()
                 reply(param, ping())
             }
-            cmd == "uninstall" -> reply(param, Coordinator.wipeAll(impl, user).toString())
+            cmd == "uninstall" -> {
+                try {
+                    reply(param, Coordinator.wipeAll(impl, user).toString())
+                } finally {
+                    resetTransient()
+                }
+            }
             cmd == "state.get" -> reply(param, stateReply())
             cmd.startsWith(CMD_STATE_GET) -> pagedStateReply(param, cmd.removePrefix(CMD_STATE_GET))
             cmd == "all_users" -> {
@@ -66,6 +72,11 @@ internal object Ipc {
         }
     }
 
+    fun resetTransient() {
+        pagedState = null
+        requestAssembler.clear()
+    }
+
     private fun stateReply(): String {
         val snapshot = StateStore.snapshot
         val text = StateCodec.encodeText(snapshot)
@@ -76,6 +87,10 @@ internal object Ipc {
     }
 
     private fun pagedStateReply(param: HookParam, command: String) {
+        if (StateStore.wiped) {
+            reject(param)
+            return
+        }
         val fields = command.split(':', limit = 3)
         val offset = fields.getOrNull(0)?.toIntOrNull()
         val rev = fields.getOrNull(1)?.toLongOrNull()
@@ -114,7 +129,10 @@ internal object Ipc {
         val total = fields[2].toIntOrNull() ?: return reject(param)
         val result = requestAssembler.add(Binder.getCallingUid(), session, index, total, fields[3])
         when (result.status) {
-            RequestAssembler.Status.PART -> reply(param, JSONObject().put("ok", true).put("session", session).put("part", index).toString())
+            RequestAssembler.Status.PART -> {
+                reply(param, JSONObject().put("ok", true).put("session", session).put("part", index).toString())
+                Work.schedule(RequestAssembler.STALE_UPLOAD_MS) { requestAssembler.pruneExpired() }
+            }
             RequestAssembler.Status.COMPLETE -> update(param, result.payload ?: "", user, Limits.MAX_CHUNKED_PAYLOAD_CHARS)
             RequestAssembler.Status.REJECTED -> reject(param)
         }
@@ -128,7 +146,8 @@ internal object Ipc {
         }
         val req = OpCodec.decode(payload, maxChars)
         val validChunk = maxChars == Limits.MAX_PAYLOAD_CHARS || req?.ops?.singleOrNull() is Op.Replace
-        if (req == null || !validChunk) {
+        val validRules = req?.ops?.all { it !is Op.Replace || StateTransfer.rulesWithinLimit(it.data) } == true
+        if (req == null || !validChunk || !validRules) {
             HealthLog.event("update rejected: invalid or oversized payload")
             reject(param)
             return
@@ -139,7 +158,7 @@ internal object Ipc {
             reject(param)
             return
         }
-        Coordinator.afterUpdate(u, param.thisObject, user)
+        Coordinator.afterUpdateAsync(u, param.thisObject, user)
         reply(param, JSONObject().put("ok", true).put("id", req.id).put("rev", u.after.rev).put("hash", StateStore.hash()).toString())
     }
 

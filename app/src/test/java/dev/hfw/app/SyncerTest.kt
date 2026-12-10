@@ -23,6 +23,7 @@ class SyncerTest {
         var state = StateData()
         var chunkedUploads = 0
         var maxWireChars = 0
+        var nextResult: HookClient.UpdateResult? = null
 
         override fun ping(): HookClient.Ping = HookClient.Ping(
             Identity.PROTOCOL, Identity.SCHEMA, 1, state.rev, Canonical.hash(state), null,
@@ -33,12 +34,17 @@ class SyncerTest {
         override fun stateGet(): StateData = state
 
         override fun update(req: Request): HookClient.UpdateResult {
+            val forced = nextResult
+            if (forced != null) {
+                nextResult = null
+                return forced
+            }
             val payload = OpCodec.encode(req)
             val decoded = if (payload.length <= Limits.MAX_PAYLOAD_CHARS) {
                 maxWireChars = maxOf(maxWireChars, payload.length)
                 OpCodec.decode(payload)
             } else {
-                val parts = StateTransfer.requestParts(payload) ?: return HookClient.UpdateResult.Rejected
+                val parts = StateTransfer.requestParts(payload) ?: return HookClient.UpdateResult.TooLarge
                 chunkedUploads++
                 val assembler = RequestAssembler()
                 var complete: String? = null
@@ -97,6 +103,35 @@ class SyncerTest {
         runBlocking { syncer.sync() }
         assertEquals(before, store.hash())
         assertFalse(store.everSynced)
+        assertEquals(Syncer.Link.REJECTED, syncer.link.value)
+    }
+
+    @Test fun retryDuringRestoreKeepsLocalStateAndQueue() = withStore { store, hook, syncer ->
+        val wanted = TestStates.large()
+        assertEquals(0, store.restoreBackup(wanted, emptyMap()))
+        val before = store.hash()
+        val pending = store.pendingCount
+        hook.nextResult = HookClient.UpdateResult.Retry
+
+        runBlocking { syncer.sync() }
+        assertEquals(before, store.hash())
+        assertEquals(pending, store.pendingCount)
+        assertTrue(hook.state.apps.isEmpty())
+        assertFalse(store.everSynced)
+        assertEquals(Syncer.Link.OFFLINE, syncer.link.value)
+    }
+
+    @Test fun tooLargeResultKeepsLocalStateAndQueue() = withStore { store, hook, syncer ->
+        val wanted = TestStates.large()
+        assertEquals(0, store.restoreBackup(wanted, emptyMap()))
+        val before = store.hash()
+        val pending = store.pendingCount
+        hook.nextResult = HookClient.UpdateResult.TooLarge
+
+        runBlocking { syncer.sync() }
+        assertEquals(before, store.hash())
+        assertEquals(pending, store.pendingCount)
+        assertTrue(hook.state.apps.isEmpty())
         assertEquals(Syncer.Link.REJECTED, syncer.link.value)
     }
 }

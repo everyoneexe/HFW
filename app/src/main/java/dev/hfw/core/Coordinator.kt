@@ -8,7 +8,6 @@ import android.os.UserHandle
 import dev.hfw.state.HideScope
 import org.json.JSONObject
 import dev.hfw.state.Overlay
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -281,6 +280,11 @@ internal object Coordinator {
         }
     }
 
+    /** State is published on Binder, but package scans and launcher work stay on the ordered worker. */
+    fun afterUpdateAsync(u: StateStore.Update, impl: Any?, requester: UserHandle?) {
+        Work.execute { afterUpdate(u, impl, requester) }
+    }
+
     /**
      * "Remove module": undoes everything this module did and deletes its data. Runs on the caller's Binder thread and
      * answers when it is done, so the manager can tell the user exactly what happened.
@@ -290,14 +294,14 @@ internal object Coordinator {
      *  4. deletes the module's files and blocks further writes (the hook stays loaded and inert until the next boot).
      */
     fun wipeAll(impl: Any?, requester: UserHandle?): JSONObject {
+        // Finish previously dispatched update side effects before publishing the neutral state.
+        if (!Work.awaitIdle(20_000)) return JSONObject().put("ok", false).put("error", "busy")
         val u = StateStore.neutralize() ?: return JSONObject().put("ok", false).put("error", "state")
         HealthLog.event("removal: neutral state published (rev ${u.after.rev})")
         afterUpdate(u, impl, requester)
 
-        // Work is one ordered queue: when this marker runs, the overlay job and the launcher signals queued above are done.
-        val marker = CountDownLatch(1)
-        Work.execute { marker.countDown() }
-        val settled = try { marker.await(20, TimeUnit.SECONDS) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); false }
+        // Work is one ordered queue: the overlay job and launcher signals queued above are now complete.
+        val settled = Work.awaitIdle(20_000)
 
         var sweepFound = 0
         var sweepRemoved = 0

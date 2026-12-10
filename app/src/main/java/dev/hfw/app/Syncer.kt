@@ -80,7 +80,8 @@ class Syncer(private val store: RuleStore, private val client: HookTransport) {
                     _link.value = Link.REJECTED
                     return@withLock
                 }
-                HookClient.UpdateResult.Unreachable -> { _link.value = Link.OFFLINE; return@withLock }
+                HookClient.UpdateResult.Unreachable, HookClient.UpdateResult.Retry -> { _link.value = Link.OFFLINE; return@withLock }
+                HookClient.UpdateResult.TooLarge -> { _link.value = Link.REJECTED; return@withLock }
                 HookClient.UpdateResult.Rejected -> {
                     val remote = client.stateGet()
                     if (remote == null || !store.adopt(remote)) { _link.value = Link.REJECTED; return@withLock }
@@ -100,7 +101,8 @@ class Syncer(private val store: RuleStore, private val client: HookTransport) {
             } else {
                 when (client.update(Request(UUID.randomUUID().toString(), listOf(store.fullReplace())))) {
                     is HookClient.UpdateResult.Ok -> Unit
-                    HookClient.UpdateResult.Unreachable -> { _link.value = Link.OFFLINE; return@withLock }
+                    HookClient.UpdateResult.Unreachable, HookClient.UpdateResult.Retry -> { _link.value = Link.OFFLINE; return@withLock }
+                    HookClient.UpdateResult.TooLarge -> { _link.value = Link.REJECTED; return@withLock }
                     HookClient.UpdateResult.Rejected -> { _link.value = Link.REJECTED; return@withLock }
                 }
             }

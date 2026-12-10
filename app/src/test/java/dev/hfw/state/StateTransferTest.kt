@@ -2,6 +2,7 @@ package dev.hfw.state
 
 import dev.hfw.TestStates
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -39,6 +40,11 @@ class StateTransferTest {
         val json = StateTransfer.statePage(text, 1L, "hash", 0)
         assertTrue(json.toString().length <= Limits.MAX_PAYLOAD_CHARS)
         assertEquals(text, StateTransfer.parsePage(json)!!.chunk)
+    }
+
+    @Test fun managerRulesLimitIsCheckedBeforeTransport() {
+        assertTrue(StateTransfer.rulesWithinLimit(TestStates.large()))
+        assertFalse(StateTransfer.rulesWithinLimit(TestStates.oversized()))
     }
 
     @Test fun malformedPageOffsetsAreRejected() {

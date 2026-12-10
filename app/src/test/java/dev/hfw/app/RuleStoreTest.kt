@@ -6,6 +6,7 @@ import dev.hfw.state.Op
 import dev.hfw.state.OpCodec
 import dev.hfw.state.StateCodec
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -32,6 +33,22 @@ class RuleStoreTest {
         }
     }
 
+    @Test fun stateAndQueueAreLoadedFromTheSameAtomicFile() {
+        val dir = Files.createTempDirectory("hfw-combined-store").toFile()
+        try {
+            val store = RuleStore(dir)
+            assertTrue(store.apply(listOf(Op.Name("com.example", "Example"))))
+            assertEquals(1, JSONObject(File(dir, "rules.json").readText()).getJSONArray("pending").length())
+            assertTrue(File(dir, "pending.json").delete())
+
+            val reloaded = RuleStore(dir)
+            assertEquals("Example", reloaded.state.apps["com.example"]?.label)
+            assertEquals(1, reloaded.pendingCount)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun acknowledgmentIsDurableForAnExistingOversizedStore() {
         val dir = Files.createTempDirectory("hfw-ack-limit").toFile()
         try {
@@ -45,8 +62,13 @@ class RuleStoreTest {
 
             assertTrue(store.ack(batch))
             assertEquals(0, store.pendingCount)
+            assertArrayEquals(File(dir, "rules.json").readBytes(), File(dir, "rules.json.bak").readBytes())
             val saved = JSONObject(File(dir, "pending.json").readText()).getJSONArray("ops")
             assertEquals(0, OpCodec.decodeOps(saved)?.size)
+            assertEquals(0, JSONObject(File(dir, "rules.json").readText()).getJSONArray("pending").length())
+
+            // A stale downgrade mirror cannot replay an acknowledged edit: the combined primary is authoritative.
+            File(dir, "pending.json").writeText(pending)
             assertEquals(0, RuleStore(dir).pendingCount)
         } finally {
             dir.deleteRecursively()

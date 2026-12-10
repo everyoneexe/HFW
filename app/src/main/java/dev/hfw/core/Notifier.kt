@@ -18,6 +18,9 @@ import java.util.concurrent.TimeUnit
 /** One small daemon thread for overlay builds and delayed notifications. Stopped and restarted around hot reloads. */
 internal object Work {
     private var exec: ScheduledThreadPoolExecutor? = null
+    private val idleLock = Object()
+    private var pending = 0
+    private var generation = 0L
 
     @Synchronized
     private fun get(): ScheduledThreadPoolExecutor {
@@ -28,9 +31,19 @@ internal object Work {
     }
 
     fun execute(task: () -> Unit) {
+        val gen = synchronized(idleLock) { pending++; generation }
         try {
-            get().execute { guard(task) }
+            get().execute {
+                if (isCurrent(gen)) {
+                    try {
+                        guard(task)
+                    } finally {
+                        complete(gen)
+                    }
+                }
+            }
         } catch (t: Throwable) {
+            complete(gen)
             HealthLog.event("work rejected", t)
         }
     }
@@ -40,6 +53,28 @@ internal object Work {
             get().schedule({ guard(task) }, delayMs, TimeUnit.MILLISECONDS)
         } catch (t: Throwable) {
             HealthLog.event("scheduled work rejected", t)
+        }
+    }
+
+    private fun isCurrent(gen: Long): Boolean = synchronized(idleLock) { gen == generation }
+
+    private fun complete(gen: Long) = synchronized(idleLock) {
+        if (gen == generation && pending > 0) {
+            pending--
+            if (pending == 0) idleLock.notifyAll()
+        }
+    }
+
+    /** Waits for immediate work, including nested jobs queued by those jobs. Delayed maintenance is excluded. */
+    fun awaitIdle(timeoutMs: Long): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        synchronized(idleLock) {
+            while (pending > 0) {
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0L) return false
+                idleLock.wait(remaining / 1_000_000L, (remaining % 1_000_000L).toInt())
+            }
+            return true
         }
     }
 
@@ -53,6 +88,11 @@ internal object Work {
 
     @Synchronized
     fun stop() {
+        synchronized(idleLock) {
+            generation++
+            pending = 0
+            idleLock.notifyAll()
+        }
         runCatching { exec?.shutdownNow() }
         exec = null
     }

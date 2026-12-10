@@ -32,6 +32,10 @@ class HookClient(private val ctx: Context) : HookTransport {
         class Ok(val rev: Long, val hash: String) : UpdateResult
         data object Rejected : UpdateResult
         data object Unreachable : UpdateResult
+        /** Temporary upload/protocol failure: keep the local operation for a later retry. */
+        data object Retry : UpdateResult
+        /** Deterministic local limit violation: do not replace local rules with the remote state. */
+        data object TooLarge : UpdateResult
     }
 
     private fun query(cmd: String): List<LauncherActivityInfo>? = try {
@@ -109,38 +113,42 @@ class HookClient(private val ctx: Context) : HookTransport {
     }
 
     override fun update(req: Request): UpdateResult {
+        val replacement = req.ops.singleOrNull() as? Op.Replace
+        if (replacement != null && !StateTransfer.rulesWithinLimit(replacement.data)) return UpdateResult.TooLarge
         val payload = OpCodec.encode(req)
-        val text = if (payload.length <= Limits.MAX_PAYLOAD_CHARS) {
-            reply("state.update:$payload")
-        } else if (req.ops.singleOrNull() is Op.Replace) {
-            updateChunked(payload)
-        } else {
-            null
+        if (payload.length > Limits.MAX_PAYLOAD_CHARS) {
+            return if (replacement != null) updateChunked(payload, req.id) else UpdateResult.TooLarge
         }
+        val text = reply("state.update:$payload")
         if (text == null) return if (ping() != null) UpdateResult.Rejected else UpdateResult.Unreachable
-        return try {
-            val o = JSONObject(text)
-            if (o.optBoolean("ok") && o.optString("id") == req.id.take(64)) UpdateResult.Ok(o.optLong("rev"), o.optString("hash"))
-            else UpdateResult.Rejected
-        } catch (_: Throwable) {
-            UpdateResult.Rejected
-        }
+        return parseFinalResponse(text, req.id)
     }
 
-    private fun updateChunked(payload: String): String? {
-        val parts = StateTransfer.requestParts(payload)?.takeIf { it.size > 1 } ?: return null
+    private fun updateChunked(payload: String, requestId: String): UpdateResult {
+        val parts = StateTransfer.requestParts(payload)?.takeIf { it.size > 1 } ?: return UpdateResult.TooLarge
         val session = UUID.randomUUID().toString()
-        var answer: String? = null
         for ((index, part) in parts.withIndex()) {
-            val current = reply("state.update.part:$session:$index:${parts.size}:$part") ?: return null
-            answer = current
-            if (index + 1 < parts.size) {
-                val o = try { JSONObject(current) } catch (_: Throwable) { return null }
-                if (!o.optBoolean("ok") || o.optString("session") != session || o.optInt("part", -1) != index) return null
+            val current = reply("state.update.part:$session:$index:${parts.size}:$part") ?: return UpdateResult.Retry
+            if (index + 1 == parts.size) return parseFinalResponse(current, requestId)
+            val o = try { JSONObject(current) } catch (_: Throwable) { return UpdateResult.Retry }
+            if (!o.optBoolean("ok") || o.optString("session") != session || o.optInt("part", -1) != index) {
+                return UpdateResult.Retry
             }
         }
-        return answer
+        return UpdateResult.Retry
     }
+
+    private fun parseFinalResponse(text: String, requestId: String): UpdateResult = try {
+        val o = JSONObject(text)
+        if (o.optBoolean("ok") && o.optString("id") == requestId.take(64)) {
+            UpdateResult.Ok(o.optLong("rev"), o.optString("hash"))
+        } else {
+            UpdateResult.Rejected
+        }
+    } catch (_: Throwable) {
+        UpdateResult.Retry
+    }
+
 
     fun allUsers(): List<LauncherActivityInfo> = query("all_users").orEmpty()
 }

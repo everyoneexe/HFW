@@ -17,7 +17,8 @@ internal class RequestAssembler {
 
     @Synchronized
     fun add(caller: Int, session: String, index: Int, total: Int, part: String, now: Long = System.nanoTime() / 1_000_000): Result {
-        pending.entries.removeAll { now - it.value.touched > STALE_UPLOAD_MS }
+        pruneExpired(now)
+
         if (!SESSION.matches(session) || total !in 2..Limits.MAX_REQUEST_CHUNKS || index !in 0 until total ||
             part.isEmpty() || part.length > Limits.IPC_CHUNK_CHARS
         ) {
@@ -47,9 +48,19 @@ internal class RequestAssembler {
         return Result(Status.COMPLETE, payload.toString())
     }
 
+    @Synchronized
+    fun pruneExpired(now: Long = System.nanoTime() / 1_000_000) {
+        pending.entries.removeAll { now - it.value.touched > STALE_UPLOAD_MS }
+    }
+
+    @Synchronized
+    fun clear() {
+        pending.clear()
+    }
+
     companion object {
         internal const val MAX_CALLERS = 4
-        private const val STALE_UPLOAD_MS = 2 * 60 * 1000L
+        internal const val STALE_UPLOAD_MS = 2 * 60 * 1000L
         private val SESSION = Regex("^[A-Za-z0-9_-]{1,64}$")
     }
 }

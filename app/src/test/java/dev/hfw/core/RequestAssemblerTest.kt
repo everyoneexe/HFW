@@ -71,4 +71,14 @@ class RequestAssemblerTest {
         assertEquals("first-done", assembler.add(1, "s1", 1, 2, "-done").payload)
         assertEquals(RequestAssembler.Status.PART, assembler.add(99, "s99", 0, 2, "first").status)
     }
+
+    @Test fun staleUploadCanBePrunedWithoutAnotherChunk() {
+        val assembler = RequestAssembler()
+        assertEquals(RequestAssembler.Status.PART, assembler.add(1, "one", 0, 2, "first", now = 0L).status)
+        assembler.pruneExpired(now = RequestAssembler.STALE_UPLOAD_MS + 1L)
+        assertEquals(
+            RequestAssembler.Status.REJECTED,
+            assembler.add(1, "one", 1, 2, "-done", now = RequestAssembler.STALE_UPLOAD_MS + 2L).status,
+        )
+    }
 }

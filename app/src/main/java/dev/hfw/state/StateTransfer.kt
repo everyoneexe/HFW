@@ -13,6 +13,9 @@ object StateTransfer {
         val hash: String,
     )
 
+    fun rulesWithinLimit(data: StateData): Boolean =
+        StateCodec.encodeText(data, includeRuntime = false).toByteArray(Charsets.UTF_8).size <= Limits.MAX_RULES_BYTES
+
     fun requestParts(payload: String): List<String>? {
         if (payload.isEmpty() || payload.length > Limits.MAX_CHUNKED_PAYLOAD_CHARS) return null
         return payload.chunked(Limits.IPC_CHUNK_CHARS).takeIf { it.size <= Limits.MAX_REQUEST_CHUNKS }
