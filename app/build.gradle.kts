@@ -17,7 +17,11 @@ configurations {
 
 android {
     namespace = "dev.hfw"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     sourceSets {
         named("debug") { java.directories.add("src/api102/java") }
@@ -115,7 +119,7 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile::class).configure
 
 // Compiles the production core against libxposed API 101 only, so nothing from 102 can leak into the default path.
 // Run: gradle :app:verifyApi101Core
-val verifyApi101Core by tasks.registering(JavaExec::class) {
+val verifyApi101Core = tasks.register<JavaExec>("verifyApi101Core") {
     group = "verification"
     description = "Compiles the modern core against libxposed API 101 only."
 
