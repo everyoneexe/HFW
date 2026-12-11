@@ -177,6 +177,7 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.graphics.shapes)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.gplayapi)
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

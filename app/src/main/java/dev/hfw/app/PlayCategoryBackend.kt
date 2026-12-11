@@ -1,0 +1,137 @@
+package dev.hfw.app
+
+import com.aurora.gplayapi.engine.OkHttpEngine
+import com.aurora.gplayapi.model.App
+import com.aurora.gplayapi.web.WebPlayClient
+import dev.hfw.Identity
+import dev.hfw.data.DurableFiles
+import dev.hfw.state.HideCategory
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.OkHttpClient
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.util.Locale
+
+/**
+ * Application-side Play metadata backend. It schedules no work itself and never runs in system_server.
+ * Callers keep Android's ApplicationInfo category as the local fallback; this class supplies only remote/cache matches.
+ */
+class PlayCategoryBackend(
+    private val cacheFile: File,
+    private val enabled: () -> Boolean,
+    details: (suspend (List<String>) -> List<App>)? = null,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    private val details: suspend (List<String>) -> List<App> = details ?: run {
+        val web = WebPlayClient(OkHttpEngine(OkHttpClient()), Locale.US)
+        val fetch: suspend (List<String>) -> List<App> = { names -> web.apps.details(names) }
+        fetch
+    }
+
+    private val mutex = Mutex()
+    private val entries = LinkedHashMap<String, CacheEntry>()
+    private var loaded = false
+
+    /** Returns only valid Play mappings. Unknown, omitted and disabled results stay absent rather than becoming mask zero. */
+    suspend fun categories(packageNames: Collection<String>): Map<String, Int> = mutex.withLock {
+        loadLocked()
+        val requested = packageNames.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != "android" && it != Identity.PACKAGE }
+            .distinct()
+            .toList()
+        if (requested.isEmpty()) return@withLock emptyMap()
+
+        if (enabled()) {
+            val missing = requested.filter { it !in entries }
+            if (missing.isNotEmpty()) {
+                // A failed request throws before mutating the cache, so callers never receive a mixed old/new fetch.
+                val apps = details(missing)
+                // If the backend was disabled while the request was in flight, discard the fetched result.
+                if (enabled()) {
+                    val fetchedAt = now()
+                    val fresh = LinkedHashMap<String, CacheEntry>()
+                    for (app in apps) {
+                        val pkg = app.packageName
+                        if (pkg !in missing) continue
+                        val mask = PlayCategoryMapping.maskFor(app.categoryName)
+                        if (mask != 0) fresh[pkg] = CacheEntry(mask, app.categoryName.trim(), fetchedAt)
+                    }
+                    if (fresh.isNotEmpty()) {
+                        val updated = LinkedHashMap(entries).apply { putAll(fresh) }
+                        writeLocked(updated)
+                        entries.clear()
+                        entries.putAll(updated)
+                    }
+                }
+            }
+        }
+
+        requested.mapNotNull { pkg ->
+            entries[pkg]?.let { entry -> pkg to entry.mask }
+        }.toMap(LinkedHashMap())
+    }
+
+    private fun loadLocked() {
+        if (loaded) return
+        loaded = true
+        if (!cacheFile.isFile || cacheFile.length() > MAX_CACHE_BYTES) return
+        val decoded = try {
+            decode(JSONObject(cacheFile.readText()))
+        } catch (_: Throwable) {
+            // A malformed or oversized cache is unclassified as a whole, never partially applied.
+            return
+        }
+        entries.putAll(decoded)
+    }
+
+    private fun writeLocked(updated: Map<String, CacheEntry>) {
+        cacheFile.parentFile?.let { parent ->
+            if (!parent.isDirectory && !parent.mkdirs()) throw IOException("Cannot create ${parent.path}")
+        }
+        DurableFiles.writeAtomically(cacheFile.path, encode(updated).toByteArray(Charsets.UTF_8))
+    }
+
+    private data class CacheEntry(val mask: Int, val categoryName: String, val fetchedAt: Long)
+
+    companion object {
+        private const val SCHEMA = 1
+        private const val MAX_CACHE_BYTES = 1_048_576L
+        private const val MAX_CACHE_ENTRIES = 10_000
+
+        private fun decode(root: JSONObject): Map<String, CacheEntry> {
+            require(root.getInt("schema") == SCHEMA)
+            val objectEntries = root.getJSONObject("entries")
+            require(objectEntries.length() <= MAX_CACHE_ENTRIES)
+            val out = LinkedHashMap<String, CacheEntry>()
+            for (key in objectEntries.keys()) {
+                require(key.isNotBlank() && key == key.trim())
+                val item = objectEntries.getJSONObject(key)
+                val mask = item.getInt("mask")
+                val category = item.getString("category")
+                val fetchedAt = item.getLong("fetchedAt")
+                require(mask in 1..HideCategory.ALL)
+                require(category.isNotBlank())
+                require(fetchedAt >= 0)
+                out[key] = CacheEntry(mask, category, fetchedAt)
+            }
+            return out
+        }
+
+        private fun encode(entries: Map<String, CacheEntry>): String {
+            val objectEntries = JSONObject()
+            for ((pkg, entry) in entries.toSortedMap()) {
+                objectEntries.put(
+                    pkg,
+                    JSONObject()
+                        .put("mask", entry.mask)
+                        .put("category", entry.categoryName)
+                        .put("fetchedAt", entry.fetchedAt),
+                )
+            }
+            return JSONObject().put("schema", SCHEMA).put("entries", objectEntries).toString()
+        }
+    }
+}
