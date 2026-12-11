@@ -29,9 +29,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.graphics.Color
@@ -78,7 +79,13 @@ fun SystemAppsWarning(onCancel: () -> Unit, onConfirm: () -> Unit) {
 /** Shown when the user taps "customize icon" while the SELinux rule module is missing. */
 @Composable
 fun ModuleRequiredSheet(onOpen: () -> Unit, onInstall: () -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        ),
+    ) {
         Column(
             modifier = Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -125,7 +132,13 @@ fun ModuleRequiredSheet(onOpen: () -> Unit, onInstall: () -> Unit, onDismiss: ()
 @Composable
 fun RenameSheet(app: AppItem, onSave: (String?) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(app.customLabel ?: app.label) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        ),
+    ) {
         Column(
             modifier = Modifier.navigationBarsPadding().imePadding().padding(horizontal = 24.dp, vertical = 8.dp),
         ) {
@@ -180,7 +193,13 @@ fun IconPickerSheet(
     needsModuleBanner: Boolean = false,
     onSetupModule: () -> Unit = {},
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        ),
+    ) {
         Column(
             modifier = Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
