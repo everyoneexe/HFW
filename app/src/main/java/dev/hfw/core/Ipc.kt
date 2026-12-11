@@ -5,15 +5,19 @@ import android.os.Build
 import android.os.UserHandle
 import dev.hfw.BuildConfig
 import dev.hfw.Identity
+import dev.hfw.state.Canonical
 import dev.hfw.state.Limits
+import dev.hfw.state.Op
 import dev.hfw.state.OpCodec
 import dev.hfw.state.StateCodec
+import dev.hfw.state.StateTransfer
 import org.json.JSONObject
 
 /**
  * Manager -> system_server commands. One prefix, carried in the package-name argument of getLauncherActivities:
  *
- *   ping | status | log | reload | state.get | state.update:<json> | uninstall | all_users
+ *   ping | status | log | reload | state.get[:offset:rev:hash] | state.update:<json>
+ *   state.update.part:<session>:<index>:<total>:<json chunk> | uninstall | all_users
  *
  * Every command except all_users answers with the manager's own launcher activity whose ApplicationInfo.metaData
  * holds the JSON reply. An empty list means "rejected or unreachable". Protocol changes are additive only.
@@ -23,6 +27,14 @@ internal object Ipc {
     const val EXTRA_ALL_USERS = "hfw_all_users"
 
     private const val CMD_UPDATE = "state.update:"
+    private const val CMD_UPDATE_PART = "state.update.part:"
+    private const val CMD_STATE_GET = "state.get:"
+    private val requestAssembler = RequestAssembler()
+
+    private data class PagedState(val rev: Long, val hash: String, val text: String)
+
+    @Volatile
+    private var pagedState: PagedState? = null
 
     /** Runs in the hook's `before`: verifies the caller, executes the command and prepares the rewritten query. */
     fun before(param: HookParam, callingPackage: String?, target: String, user: UserHandle?) {
@@ -41,28 +53,101 @@ internal object Ipc {
                 StateStore.load()
                 reply(param, ping())
             }
-            cmd == "uninstall" -> reply(param, Coordinator.wipeAll(impl, user).toString())
-            cmd == "state.get" -> {
-                val text = StateCodec.encodeText(StateStore.snapshot)
-                reply(param, if (text.length <= Limits.MAX_REPLY_CHARS) text else JSONObject().put("error", "too_large").toString())
+            cmd == "uninstall" -> {
+                try {
+                    reply(param, Coordinator.wipeAll(impl, user).toString())
+                } finally {
+                    resetTransient()
+                }
             }
+            cmd == "state.get" -> reply(param, stateReply())
+            cmd.startsWith(CMD_STATE_GET) -> pagedStateReply(param, cmd.removePrefix(CMD_STATE_GET))
             cmd == "all_users" -> {
                 param.setObjectExtra(EXTRA_ALL_USERS, true)
                 param.args[1] = null
             }
+            cmd.startsWith(CMD_UPDATE_PART) -> updatePart(param, cmd.removePrefix(CMD_UPDATE_PART), user)
             cmd.startsWith(CMD_UPDATE) -> update(param, cmd.removePrefix(CMD_UPDATE), user)
             else -> reject(param)
         }
     }
 
-    private fun update(param: HookParam, payload: String, user: UserHandle?) {
+    fun resetTransient() {
+        pagedState = null
+        requestAssembler.clear()
+    }
+
+    private fun stateReply(): String {
+        val snapshot = StateStore.snapshot
+        val text = StateCodec.encodeText(snapshot)
+        if (text.length <= Limits.MAX_REPLY_CHARS) return text
+        val paged = PagedState(snapshot.rev, Canonical.hash(snapshot), text)
+        pagedState = paged
+        return StateTransfer.statePage(paged.text, paged.rev, paged.hash, 0).toString()
+    }
+
+    private fun pagedStateReply(param: HookParam, command: String) {
+        if (StateStore.wiped) {
+            reject(param)
+            return
+        }
+        val fields = command.split(':', limit = 3)
+        val offset = fields.getOrNull(0)?.toIntOrNull()
+        val rev = fields.getOrNull(1)?.toLongOrNull()
+        val hash = fields.getOrNull(2)
+        if (fields.size != 3 || offset == null || rev == null || hash.isNullOrEmpty()) {
+            reject(param)
+            return
+        }
+        val cached = pagedState
+        val paged = if (cached != null && cached.rev == rev && cached.hash == hash) {
+            cached
+        } else {
+            val snapshot = StateStore.snapshot
+            val currentHash = Canonical.hash(snapshot)
+            if (snapshot.rev != rev || currentHash != hash) {
+                reply(param, JSONObject().put("error", "stale_state").toString())
+                return
+            }
+            PagedState(rev, currentHash, StateCodec.encodeText(snapshot)).also { pagedState = it }
+        }
+        if (offset !in 0..paged.text.length) {
+            reply(param, JSONObject().put("error", "invalid_offset").toString())
+            return
+        }
+        reply(param, StateTransfer.statePage(paged.text, paged.rev, paged.hash, offset).toString())
+    }
+
+    private fun updatePart(param: HookParam, payload: String, user: UserHandle?) {
+        val fields = payload.split(':', limit = 4)
+        if (fields.size != 4) {
+            reject(param)
+            return
+        }
+        val session = fields[0]
+        val index = fields[1].toIntOrNull() ?: return reject(param)
+        val total = fields[2].toIntOrNull() ?: return reject(param)
+        val result = requestAssembler.add(Binder.getCallingUid(), session, index, total, fields[3])
+        when (result.status) {
+            RequestAssembler.Status.PART -> {
+                reply(param, JSONObject().put("ok", true).put("session", session).put("part", index).toString())
+                Work.schedule(RequestAssembler.STALE_UPLOAD_MS) { requestAssembler.pruneExpired() }
+            }
+            RequestAssembler.Status.COMPLETE -> update(param, result.payload ?: "", user, Limits.MAX_CHUNKED_PAYLOAD_CHARS)
+            RequestAssembler.Status.REJECTED -> reject(param)
+        }
+    }
+
+    private fun update(param: HookParam, payload: String, user: UserHandle?, maxChars: Int = Limits.MAX_PAYLOAD_CHARS) {
         if (StateStore.wiped) {
             HealthLog.event("update rejected: the module was removed, reboot to finish")
             reject(param)
             return
         }
-        val req = OpCodec.decode(payload)
-        if (req == null) {
+        val req = OpCodec.decode(payload, maxChars)
+        val validChunk = maxChars == Limits.MAX_PAYLOAD_CHARS || req?.ops?.singleOrNull() is Op.Replace
+        val validRules = req?.ops?.all { it !is Op.Replace || StateTransfer.rulesWithinLimit(it.data) } == true
+        if (req == null || !validChunk || !validRules) {
             HealthLog.event("update rejected: invalid or oversized payload")
             reject(param)
             return
@@ -73,7 +158,7 @@ internal object Ipc {
             reject(param)
             return
         }
-        Coordinator.afterUpdate(u, param.thisObject, user)
+        Coordinator.afterUpdateAsync(u, param.thisObject, user)
         reply(param, JSONObject().put("ok", true).put("id", req.id).put("rev", u.after.rev).put("hash", StateStore.hash()).toString())
     }
 

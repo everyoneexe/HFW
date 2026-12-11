@@ -10,6 +10,7 @@ import dev.hfw.state.PendingQueue
 import dev.hfw.state.Reducer
 import dev.hfw.state.StateCodec
 import dev.hfw.state.StateData
+import dev.hfw.state.StateTransfer
 import dev.hfw.state.neutralState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +41,7 @@ class RuleStore(private val dir: File) {
     val pendingCount: Int get() = queue.size
 
     private fun rulesFile() = File(dir, "rules.json")
+    private fun rulesBackupFile() = File(dir, "rules.json.bak")
     private fun pendingFile() = File(dir, "pending.json")
     private fun syncedFile() = File(dir, "synced")
     private fun iconsDir() = File(dir, "icons")
@@ -58,14 +60,23 @@ class RuleStore(private val dir: File) {
     init {
         dir.mkdirs()
         iconsDir().mkdirs()
-        for (f in listOf(rulesFile(), File(dir, "rules.json.bak"))) {
-            val d = try { if (f.isFile) StateCodec.decodeText(f.readText(), strict = false) else null } catch (_: Throwable) { null }
-            if (d != null) { state = local(d); break }
+        var embeddedQueue: org.json.JSONArray? = null
+        for (f in listOf(rulesFile(), rulesBackupFile())) {
+            val root = try { if (f.isFile) JSONObject(f.readText()) else null } catch (_: Throwable) { null }
+            val d = root?.let { StateCodec.fromJson(it, strict = false) }
+            if (d != null) {
+                state = local(d)
+                embeddedQueue = root.optJSONArray("pending")
+                break
+            }
         }
         queue = try {
-            val f = pendingFile()
-            if (f.isFile) OpCodec.decodeOps(JSONObject(f.readText()).getJSONArray("ops")) ?: emptyList() else emptyList()
+            embeddedQueue?.let { OpCodec.decodeOps(it) ?: emptyList() } ?: run {
+                val f = pendingFile()
+                if (f.isFile) OpCodec.decodeOps(JSONObject(f.readText()).getJSONArray("ops")) ?: emptyList() else emptyList()
+            }
         } catch (_: Throwable) {
+            // The embedded queue stays authoritative, including when it is malformed; never replay a stale mirror.
             emptyList()
         }
         everSynced = syncedFile().exists()
@@ -109,7 +120,7 @@ class RuleStore(private val dir: File) {
         val next = local(reduced.data)
         var q = PendingQueue.coalesce(queue + ops)
         if (q.size > PendingQueue.MAX) q = listOf(Op.Replace(next))
-        if (!persist(next, q)) { rollback(); return false }
+        if (!persist(next, q, allowOversizedShrink = true)) { rollback(); return false }
         state = next
         queue = q
         cleanupIcons(next)
@@ -139,21 +150,34 @@ class RuleStore(private val dir: File) {
         return out
     }
 
-    /** Removes acknowledged ops. Identity-based, so ops queued or merged meanwhile stay queued. */
-    fun ack(sent: List<Op>) = synchronized(lock) {
-        queue = queue.filterNot { q -> sent.any { it === q } }
-        persist(state, queue)
+    /** Commits state and acknowledgment in one file. Legacy oversized stores are encoded without the new size rejection. */
+    fun ack(sent: List<Op>): Boolean = synchronized(lock) {
+        val next = queue.filterNot { q -> sent.any { it === q } }
+        val root = StateCodec.toJson(state, includeRuntime = false)
+        root.put("pending", OpCodec.encodeOps(next))
+        val bytes = root.toString().toByteArray(Charsets.UTF_8)
+        try {
+            // Backup first: a failed primary write then leaves either the old primary or the new backup recoverable.
+            DurableFiles.writeAtomically(rulesBackupFile().path, bytes)
+            DurableFiles.writeAtomically(rulesFile().path, bytes)
+            writeLegacyPendingMirror(next)
+        } catch (_: Throwable) {
+            return false
+        }
+        queue = next
         _changes.value++
+        true
     }
 
-    /** Takes the hook's state as the new truth (first run on a fresh store, or a rejected edit): drops the queue. */
-    fun adopt(remote: StateData) = synchronized(lock) {
+    /** Adopts the hook's state only after it is durable; memory and icons stay unchanged on failure. */
+    fun adopt(remote: StateData): Boolean = synchronized(lock) {
         val next = local(remote)
-        persist(next, emptyList())
+        if (!persist(next, emptyList())) return false
         state = next
         queue = emptyList()
         cleanupIcons(next)
         _changes.value++
+        true
     }
 
     /**
@@ -179,6 +203,18 @@ class RuleStore(private val dir: File) {
     fun hash(): String = Canonical.hash(state)
 
     fun isPristine(): Boolean = queue.isEmpty() && state == StateData()
+
+    fun recoverOversizedQueue(): Boolean = synchronized(lock) {
+        if (!StateTransfer.rulesWithinLimit(state)) return false
+        val hasStaleReplace = queue.any { it is Op.Replace && !StateTransfer.rulesWithinLimit(it.data) }
+        if (!hasStaleReplace) return false
+        val next = listOf(Op.Replace(state))
+        // The current state already contains every covered edit; committing one file swaps only the queue snapshot.
+        if (!persist(state, next)) return false
+        queue = next
+        _changes.value++
+        true
+    }
 
     fun fullReplace(): Op.Replace = Op.Replace(state)
 
@@ -272,17 +308,33 @@ class RuleStore(private val dir: File) {
         }
     }
 
-    private fun persist(data: StateData, q: List<Op>): Boolean = try {
-        dir.mkdirs()
-        val rf = rulesFile()
-        if (rf.isFile) runCatching { rf.copyTo(File(dir, "rules.json.bak"), overwrite = true) }
-        DurableFiles.writeAtomically(rf.path, StateCodec.encodeText(data, includeRuntime = false).toByteArray(Charsets.UTF_8))
-        DurableFiles.writeAtomically(
-            pendingFile().path,
-            JSONObject().put("ops", OpCodec.encodeOps(q)).toString().toByteArray(Charsets.UTF_8),
-        )
-        true
-    } catch (_: Throwable) {
-        false
+    private fun writeLegacyPendingMirror(q: List<Op>) {
+        runCatching {
+            val bytes = JSONObject().put("ops", OpCodec.encodeOps(q)).toString().toByteArray(Charsets.UTF_8)
+            DurableFiles.writeAtomically(pendingFile().path, bytes)
+        }
+    }
+
+    private fun persist(data: StateData, q: List<Op>, allowOversizedShrink: Boolean = false): Boolean {
+        return try {
+            val root = StateCodec.toJson(data, includeRuntime = false)
+            val rulesOnly = root.toString().toByteArray(Charsets.UTF_8)
+            if (rulesOnly.size > Limits.MAX_RULES_BYTES) {
+                val previousSize = StateCodec.encodeText(state, includeRuntime = false).toByteArray(Charsets.UTF_8).size
+                // An existing oversized store may shrink back toward the supported limit; other oversized writes are refused.
+                if (!allowOversizedShrink || rulesOnly.size >= previousSize) return false
+            }
+            root.put("pending", OpCodec.encodeOps(q))
+            val combined = root.toString().toByteArray(Charsets.UTF_8)
+            dir.mkdirs()
+            val rf = rulesFile()
+            if (rf.isFile) DurableFiles.writeAtomically(rulesBackupFile().path, rf.readBytes())
+            // The authoritative state and queue now share one atomic file. pending.json is only a downgrade mirror.
+            DurableFiles.writeAtomically(rf.path, combined)
+            writeLegacyPendingMirror(q)
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 }

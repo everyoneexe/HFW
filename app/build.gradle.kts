@@ -5,9 +5,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// libxposed API: the module core is written against 101 (the default). The 102 sources (hot reload) are compiled
-// against 102 and guarded at runtime; to switch, set targetApiVersion=102 and autoHotReload=true in
-// src/main/resources/META-INF/xposed/module.prop.
+// libxposed API: the module core remains compatible with 101. The 102 sources (hot reload) are compiled against
+// 102 and guarded at runtime; module.prop targets API 102 and enables autoHotReload.
 configurations {
     create("api101Verification")
     create("api102CompileOnly")

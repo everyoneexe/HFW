@@ -470,10 +470,16 @@ internal class IconOverlays {
                 for (info in infos) {
                     if (info == null) continue
                     val id = runCatching { getId.invoke(info) }.getOrNull()
-                    val name = id?.let { runCatching { it.javaClass.getMethod("getOverlayName").invoke(it) as? String }.getOrNull() }
-                    val pkg = id?.let { runCatching { it.javaClass.getMethod("getPackageName").invoke(it) as? String }.getOrNull() }
-                    if (name == null || pkg == null) { listingFailures++; continue }
-                    if (name.startsWith("hfw_")) found[name] = pkg
+                    if (id == null) { listingFailures++; continue }
+                    val nameResult = runCatching { id.javaClass.getMethod("getOverlayName").invoke(id) as? String }
+                    if (nameResult.isFailure) { listingFailures++; continue }
+                    // Static/legacy overlays may legitimately have no name; they cannot be fabricated hfw_* overlays.
+                    val name = nameResult.getOrNull() ?: continue
+                    if (!name.startsWith("hfw_")) continue
+                    val pkgResult = runCatching { id.javaClass.getMethod("getPackageName").invoke(id) as? String }
+                    val pkg = pkgResult.getOrNull()
+                    if (pkgResult.isFailure || pkg == null) { listingFailures++; continue }
+                    found[name] = pkg
                 }
             }
             var removed = 0

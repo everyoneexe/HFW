@@ -22,7 +22,7 @@ import java.util.UUID
  * Keeps system_server's replica equal to the [RuleStore]: replays the offline queue, then compares hashes and repairs
  * a difference (adopt on a never-synced empty store, otherwise a full Replace). A rejected edit is reverted locally.
  */
-class Syncer(private val store: RuleStore, private val client: HookClient) {
+class Syncer(private val store: RuleStore, private val client: HookTransport) {
     enum class Link { UNKNOWN, ONLINE, OFFLINE, REJECTED }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -76,13 +76,20 @@ class Syncer(private val store: RuleStore, private val client: HookClient) {
             val batch = store.batch(Limits.MAX_OPS, 80_000)
             if (batch.isEmpty()) break
             when (client.update(Request(UUID.randomUUID().toString(), batch))) {
-                is HookClient.UpdateResult.Ok -> store.ack(batch)
-                HookClient.UpdateResult.Unreachable -> { _link.value = Link.OFFLINE; return@withLock }
+                is HookClient.UpdateResult.Ok -> if (!store.ack(batch)) {
+                    _link.value = Link.REJECTED
+                    return@withLock
+                }
+                HookClient.UpdateResult.Unreachable, HookClient.UpdateResult.Retry -> { _link.value = Link.OFFLINE; return@withLock }
+                HookClient.UpdateResult.TooLarge -> if (!store.recoverOversizedQueue()) {
+                    _link.value = Link.REJECTED
+                    return@withLock
+                }
                 HookClient.UpdateResult.Rejected -> {
                     val remote = client.stateGet()
-                    if (remote == null) { _link.value = Link.REJECTED; return@withLock } // not authorized: keep the edits
-                    store.adopt(remote) // refused edit: the hook's state wins, the local change is reverted
-                    _reverted.value++
+                    if (remote == null) { _link.value = Link.OFFLINE; return@withLock }
+                    if (!store.adopt(remote)) { _link.value = Link.REJECTED; return@withLock }
+                    _reverted.value++ // refused edit: the hook's durable state wins and the local change is reverted
                     break
                 }
             }
@@ -93,11 +100,14 @@ class Syncer(private val store: RuleStore, private val client: HookClient) {
         _ping.value = now
         if (store.hash() != now.hash) {
             if (!store.everSynced && store.isPristine()) {
-                client.stateGet()?.let { store.adopt(it) }
+                val remote = client.stateGet()
+                if (remote == null) { _link.value = Link.OFFLINE; return@withLock }
+                if (!store.adopt(remote)) { _link.value = Link.REJECTED; return@withLock }
             } else {
                 when (client.update(Request(UUID.randomUUID().toString(), listOf(store.fullReplace())))) {
                     is HookClient.UpdateResult.Ok -> Unit
-                    HookClient.UpdateResult.Unreachable -> { _link.value = Link.OFFLINE; return@withLock }
+                    HookClient.UpdateResult.Unreachable, HookClient.UpdateResult.Retry -> { _link.value = Link.OFFLINE; return@withLock }
+                    HookClient.UpdateResult.TooLarge -> { _link.value = Link.REJECTED; return@withLock }
                     HookClient.UpdateResult.Rejected -> { _link.value = Link.REJECTED; return@withLock }
                 }
             }

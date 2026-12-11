@@ -57,6 +57,7 @@ object LauncherHook {
         Callers.invalidate()
         Notifier.reset()
         HealthLog.resetHooks()
+        Ipc.resetTransient()
         // Synchronous: no hook may ever run against an empty default while the real state sits on disk.
         val state = StateStore.load()
         HealthLog.event("state loaded from ${StateStore.loadedFrom} (rev ${state.rev}, ${state.explicitHideCount} hide choices, ${state.apps.size} app rules)")

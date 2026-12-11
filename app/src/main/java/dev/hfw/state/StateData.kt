@@ -11,7 +11,7 @@ object Overlay {
     const val UNSUPPORTED = 4
 }
 
-/** What is known about one package's look. Name and icon are global (not per user) in this version. */
+/** Global look for one package. Per-user labels and icons live in StateData.labels and StateData.icons. */
 data class AppRule(
     val label: String? = null,
     /** Desired icon revision; 0 = original icon. The PNG itself lives in the manager (provider) and in `icons/`. */
