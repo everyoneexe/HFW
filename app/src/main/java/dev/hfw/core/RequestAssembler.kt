@@ -50,7 +50,7 @@ internal class RequestAssembler {
 
     @Synchronized
     fun pruneExpired(now: Long = System.nanoTime() / 1_000_000) {
-        pending.entries.removeAll { now - it.value.touched > STALE_UPLOAD_MS }
+        pending.entries.removeAll { now - it.value.touched >= STALE_UPLOAD_MS }
     }
 
     @Synchronized

@@ -5,9 +5,11 @@ import dev.hfw.state.Limits
 import dev.hfw.state.Op
 import dev.hfw.state.OpCodec
 import dev.hfw.state.StateCodec
+import dev.hfw.state.StateTransfer
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -90,6 +92,63 @@ class RuleStoreTest {
             // A stale downgrade mirror cannot replay an acknowledged edit: the combined primary is authoritative.
             File(dir, "pending.json").writeText(pending)
             assertEquals(0, RuleStore(dir).pendingCount)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun malformedEmbeddedQueueDoesNotCrashOrUseTheStaleMirror() {
+        val dir = Files.createTempDirectory("hfw-malformed-queue").toFile()
+        try {
+            File(dir, "rules.json").writeText("""{"schema":1,"apps":{},"pending":[{"k":"h","u":0,"p":123}]}""")
+            val stale = JSONObject().put("ops", OpCodec.encodeOps(listOf(Op.Name("com.stale", "Stale")))).toString()
+            File(dir, "pending.json").writeText(stale)
+
+            val store = RuleStore(dir)
+            assertEquals(0, store.pendingCount)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun ackUsesRecoveredStateInsteadOfANewerSchemaPrimary() {
+        val dir = Files.createTempDirectory("hfw-recovered-ack").toFile()
+        try {
+            File(dir, "rules.json").writeText("""{"schema":99,"apps":{"bad":{"l":"Bad"}},"pending":[]}""")
+            val recovered = JSONObject("""{"schema":1,"apps":{"com.good":{"l":"Good"}}}""")
+            recovered.put("pending", OpCodec.encodeOps(listOf(Op.Name("com.good", "Good"))))
+            File(dir, "rules.json.bak").writeText(recovered.toString())
+            val store = RuleStore(dir)
+            val batch = store.batch(Limits.MAX_OPS, Limits.IPC_CHUNK_CHARS)
+            assertEquals(1, batch.size)
+
+            assertTrue(store.ack(batch))
+            val primary = JSONObject(File(dir, "rules.json").readText())
+            assertEquals(1, primary.getInt("schema"))
+            assertEquals("Good", primary.getJSONObject("apps").getJSONObject("com.good").getString("l"))
+            assertFalse(primary.getJSONObject("apps").has("bad"))
+            assertArrayEquals(primary.toString().toByteArray(), File(dir, "rules.json.bak").readBytes())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun staleOversizedReplaceIsRebuiltFromCurrentRules() {
+        val dir = Files.createTempDirectory("hfw-recover-replace").toFile()
+        try {
+            val store = RuleStore(dir)
+            assertTrue(store.apply(listOf(Op.Name("com.keep", "Keep"))))
+            val root = StateCodec.toJson(store.state, includeRuntime = false)
+            root.put("pending", OpCodec.encodeOps(listOf(Op.Replace(TestStates.oversized()))))
+            File(dir, "rules.json").writeText(root.toString())
+            val recovered = RuleStore(dir)
+            val before = recovered.hash()
+
+            assertTrue(recovered.recoverOversizedQueue())
+            assertEquals(before, recovered.hash())
+            val batch = recovered.batch(Limits.MAX_OPS, Limits.IPC_CHUNK_CHARS)
+            assertEquals(1, batch.size)
+            assertTrue(StateTransfer.rulesWithinLimit((batch.single() as Op.Replace).data))
         } finally {
             dir.deleteRecursively()
         }

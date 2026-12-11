@@ -75,10 +75,10 @@ class RequestAssemblerTest {
     @Test fun staleUploadCanBePrunedWithoutAnotherChunk() {
         val assembler = RequestAssembler()
         assertEquals(RequestAssembler.Status.PART, assembler.add(1, "one", 0, 2, "first", now = 0L).status)
-        assembler.pruneExpired(now = RequestAssembler.STALE_UPLOAD_MS + 1L)
+        assembler.pruneExpired(now = RequestAssembler.STALE_UPLOAD_MS)
         assertEquals(
             RequestAssembler.Status.REJECTED,
-            assembler.add(1, "one", 1, 2, "-done", now = RequestAssembler.STALE_UPLOAD_MS + 2L).status,
+            assembler.add(1, "one", 1, 2, "-done", now = RequestAssembler.STALE_UPLOAD_MS).status,
         )
     }
 }

@@ -24,6 +24,7 @@ class SyncerTest {
         var chunkedUploads = 0
         var maxWireChars = 0
         var nextResult: HookClient.UpdateResult? = null
+        var stateGetAvailable = true
 
         override fun ping(): HookClient.Ping = HookClient.Ping(
             Identity.PROTOCOL, Identity.SCHEMA, 1, state.rev, Canonical.hash(state), null,
@@ -31,7 +32,7 @@ class SyncerTest {
 
         override fun status(): JSONObject? = null
         override fun uninstall(): HookClient.RemoveReply = HookClient.RemoveReply.Refused
-        override fun stateGet(): StateData = state
+        override fun stateGet(): StateData? = if (stateGetAvailable) state else null
 
         override fun update(req: Request): HookClient.UpdateResult {
             val forced = nextResult
@@ -133,5 +134,15 @@ class SyncerTest {
         assertEquals(pending, store.pendingCount)
         assertTrue(hook.state.apps.isEmpty())
         assertEquals(Syncer.Link.REJECTED, syncer.link.value)
+    }
+
+    @Test fun failedStateFetchIsOfflineNotRejected() = withStore { store, hook, syncer ->
+        val before = store.hash()
+        hook.state = StateData(autoHide = false)
+        hook.stateGetAvailable = false
+        runBlocking { syncer.sync() }
+        assertEquals(before, store.hash())
+        assertFalse(store.everSynced)
+        assertEquals(Syncer.Link.OFFLINE, syncer.link.value)
     }
 }

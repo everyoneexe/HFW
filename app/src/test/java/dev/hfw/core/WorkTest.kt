@@ -1,6 +1,7 @@
 package dev.hfw.core
 
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
@@ -21,5 +22,31 @@ class WorkTest {
         assertTrue(parentStarted.await(2, TimeUnit.SECONDS))
         assertTrue(Work.awaitIdle(2_000))
         assertTrue(nestedRan.get())
+    }
+
+    @Test fun stopCancelsIdleWaitWithoutLosingRunningAccounting() {
+        val started = CountDownLatch(1)
+        val result = AtomicBoolean(true)
+        val done = CountDownLatch(1)
+        Work.execute {
+            started.countDown()
+            try {
+                CountDownLatch(1).await()
+            } catch (_: InterruptedException) {
+            }
+        }
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+
+        val waiter = Thread {
+            result.set(Work.awaitIdle(5_000))
+            done.countDown()
+        }
+        waiter.start()
+        Thread.sleep(50)
+        Work.stop()
+
+        assertTrue(done.await(2, TimeUnit.SECONDS))
+        assertFalse(result.get())
+        assertTrue(Work.awaitIdle(2_000))
     }
 }

@@ -10,6 +10,7 @@ import dev.hfw.state.PendingQueue
 import dev.hfw.state.Reducer
 import dev.hfw.state.StateCodec
 import dev.hfw.state.StateData
+import dev.hfw.state.StateTransfer
 import dev.hfw.state.neutralState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,10 +70,13 @@ class RuleStore(private val dir: File) {
                 break
             }
         }
-        queue = embeddedQueue?.let { OpCodec.decodeOps(it) ?: emptyList() } ?: try {
-            val f = pendingFile()
-            if (f.isFile) OpCodec.decodeOps(JSONObject(f.readText()).getJSONArray("ops")) ?: emptyList() else emptyList()
+        queue = try {
+            embeddedQueue?.let { OpCodec.decodeOps(it) ?: emptyList() } ?: run {
+                val f = pendingFile()
+                if (f.isFile) OpCodec.decodeOps(JSONObject(f.readText()).getJSONArray("ops")) ?: emptyList() else emptyList()
+            }
         } catch (_: Throwable) {
+            // The embedded queue stays authoritative, including when it is malformed; never replay a stale mirror.
             emptyList()
         }
         everSynced = syncedFile().exists()
@@ -146,10 +150,10 @@ class RuleStore(private val dir: File) {
         return out
     }
 
-    /** Commits state and acknowledgment in one file. Legacy oversized stores need no re-encoding or size rejection. */
+    /** Commits state and acknowledgment in one file. Legacy oversized stores are encoded without the new size rejection. */
     fun ack(sent: List<Op>): Boolean = synchronized(lock) {
         val next = queue.filterNot { q -> sent.any { it === q } }
-        val root = try { JSONObject(rulesFile().readText()) } catch (_: Throwable) { StateCodec.toJson(state, includeRuntime = false) }
+        val root = StateCodec.toJson(state, includeRuntime = false)
         root.put("pending", OpCodec.encodeOps(next))
         val bytes = root.toString().toByteArray(Charsets.UTF_8)
         try {
@@ -199,6 +203,18 @@ class RuleStore(private val dir: File) {
     fun hash(): String = Canonical.hash(state)
 
     fun isPristine(): Boolean = queue.isEmpty() && state == StateData()
+
+    fun recoverOversizedQueue(): Boolean = synchronized(lock) {
+        if (!StateTransfer.rulesWithinLimit(state)) return false
+        val hasStaleReplace = queue.any { it is Op.Replace && !StateTransfer.rulesWithinLimit(it.data) }
+        if (!hasStaleReplace) return false
+        val next = listOf(Op.Replace(state))
+        // The current state already contains every covered edit; committing one file swaps only the queue snapshot.
+        if (!persist(state, next)) return false
+        queue = next
+        _changes.value++
+        true
+    }
 
     fun fullReplace(): Op.Replace = Op.Replace(state)
 

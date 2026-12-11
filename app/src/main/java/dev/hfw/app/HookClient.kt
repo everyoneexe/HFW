@@ -128,7 +128,11 @@ class HookClient(private val ctx: Context) : HookTransport {
         val parts = StateTransfer.requestParts(payload)?.takeIf { it.size > 1 } ?: return UpdateResult.TooLarge
         val session = UUID.randomUUID().toString()
         for ((index, part) in parts.withIndex()) {
-            val current = reply("state.update.part:$session:$index:${parts.size}:$part") ?: return UpdateResult.Retry
+            val current = reply("state.update.part:$session:$index:${parts.size}:$part")
+            if (current == null) {
+                if (index + 1 < parts.size) return UpdateResult.Retry
+                return if (ping() != null) UpdateResult.Rejected else UpdateResult.Unreachable
+            }
             if (index + 1 == parts.size) return parseFinalResponse(current, requestId)
             val o = try { JSONObject(current) } catch (_: Throwable) { return UpdateResult.Retry }
             if (!o.optBoolean("ok") || o.optString("session") != session || o.optInt("part", -1) != index) {

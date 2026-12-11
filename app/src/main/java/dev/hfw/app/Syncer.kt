@@ -81,10 +81,14 @@ class Syncer(private val store: RuleStore, private val client: HookTransport) {
                     return@withLock
                 }
                 HookClient.UpdateResult.Unreachable, HookClient.UpdateResult.Retry -> { _link.value = Link.OFFLINE; return@withLock }
-                HookClient.UpdateResult.TooLarge -> { _link.value = Link.REJECTED; return@withLock }
+                HookClient.UpdateResult.TooLarge -> if (!store.recoverOversizedQueue()) {
+                    _link.value = Link.REJECTED
+                    return@withLock
+                }
                 HookClient.UpdateResult.Rejected -> {
                     val remote = client.stateGet()
-                    if (remote == null || !store.adopt(remote)) { _link.value = Link.REJECTED; return@withLock }
+                    if (remote == null) { _link.value = Link.OFFLINE; return@withLock }
+                    if (!store.adopt(remote)) { _link.value = Link.REJECTED; return@withLock }
                     _reverted.value++ // refused edit: the hook's durable state wins and the local change is reverted
                     break
                 }
@@ -97,7 +101,8 @@ class Syncer(private val store: RuleStore, private val client: HookTransport) {
         if (store.hash() != now.hash) {
             if (!store.everSynced && store.isPristine()) {
                 val remote = client.stateGet()
-                if (remote == null || !store.adopt(remote)) { _link.value = Link.REJECTED; return@withLock }
+                if (remote == null) { _link.value = Link.OFFLINE; return@withLock }
+                if (!store.adopt(remote)) { _link.value = Link.REJECTED; return@withLock }
             } else {
                 when (client.update(Request(UUID.randomUUID().toString(), listOf(store.fullReplace())))) {
                     is HookClient.UpdateResult.Ok -> Unit
