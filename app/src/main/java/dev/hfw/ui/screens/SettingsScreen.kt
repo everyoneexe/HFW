@@ -337,32 +337,16 @@ fun SettingsScreen(
 
             // ---- icon packs ----
             if (!system && Caps.icon) item(key = "packs") {
-                var chooseDefault by remember { mutableStateOf(false) }
-                var fallbacks by remember { mutableStateOf(false) }
                 var applying by remember { mutableStateOf(false) }
-                Group(R.string.group_packs, 4) {
-                    InfoRow(
-                        icon = Icons.Rounded.Edit,
-                        title = stringResource(R.string.pack_default_title),
-                        subtitle = vm.packLabel(vm.defaultPack) ?: stringResource(R.string.pack_default_none),
-                        ok = vm.defaultPack != null,
-                        onClick = { chooseDefault = true },
-                        chevron = true,
-                    )
-                    InfoRow(
-                        icon = Icons.Rounded.Edit,
-                        title = stringResource(R.string.pack_fallbacks),
-                        subtitle = if (vm.fallbackPacks.isEmpty()) stringResource(R.string.pack_fallbacks_sub) else vm.fallbackPacks.joinToString(", ") { vm.packLabel(it) ?: it },
-                        ok = vm.fallbackPacks.isNotEmpty(),
-                        onClick = { fallbacks = true },
-                        chevron = true,
-                    )
+                Group(R.string.group_packs, 2) {
                     InfoRow(
                         icon = Icons.Rounded.Refresh,
                         title = stringResource(R.string.pack_apply),
-                        subtitle = stringResource(R.string.pack_apply_sub),
-                        ok = true,
-                        onClick = { if (vm.defaultPack != null || vm.fallbackPacks.isNotEmpty() || vm.packIconCount > 0) applying = true },
+                        subtitle = vm.packLabel(vm.defaultPack)?.let {
+                            if (vm.fallbackPacks.isEmpty()) it else stringResource(R.string.pack_summary_fallbacks, it, vm.fallbackPacks.size)
+                        } ?: stringResource(R.string.pack_apply_sub),
+                        ok = vm.defaultPack != null,
+                        onClick = { applying = true },
                         chevron = true,
                     )
                     DangerRow(
@@ -373,12 +357,6 @@ fun SettingsScreen(
                         onClick = { vm.removePackIcons() },
                     )
                 }
-                if (chooseDefault) dev.hfw.ui.components.PackChooserSheet(
-                    vm, stringResource(R.string.pack_default_pick), exclude = emptySet(), allowNone = true,
-                    onPick = { vm.chooseDefaultPack(it); chooseDefault = false },
-                    onDismiss = { chooseDefault = false },
-                )
-                if (fallbacks) dev.hfw.ui.components.FallbackPacksSheet(vm, onDismiss = { fallbacks = false })
                 if (applying) dev.hfw.ui.components.PackApplySheet(vm, onDismiss = { applying = false })
             }
 

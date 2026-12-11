@@ -84,17 +84,18 @@ The icon is changed by switching which launcher entry of HFW is on, so it works 
 
 ## Default and fallback icon packs
 
-Open the **Personalize** tab, then **Icon packs**.
+Open the **Personalize** tab, then **Icon packs** and **Apply pack icons**. The default pack and the fallback packs are chosen in the fixed bar at the bottom of that sheet.
 
 - **Default icon pack:** every app this pack has an icon for gets it.
 - **Fallback packs:** up to five more packs, asked in order for apps the default pack does not cover.
 - **Apply pack icons:** shows how many apps each pack covers, then applies them in small batches with a progress bar.
+- **Per-app panel:** tap an app in the list to open its Change icon panel and pick its icon yourself before the pack runs. That app is then left alone.
 - **Per-app switches:** the apply sheet lists every app with its pack, or why it has none. Switch an app off to keep its icon; it stays off on later applies.
 - **Remove pack icons:** takes back only the icons a pack gave. Icons you chose yourself are never touched, in either direction.
 - **Can't find your pack?** In any pack list, choose "Add it manually" and pick the app. HFW checks that it has a readable icon list.
 
 Theme, scope, diagnostics, backup and remove live behind the gear button at the top right of every tab.
 
-A pack icon that is a filled tile (a rounded square or circle with a glyph) is applied as a real adaptive icon: the tile fills the icon and its colour fills the rest, so the launcher does not shrink it onto a white plate.
+A flat pack icon becomes an adaptive icon either way: a glyph on transparent room is put on the pack's usual background colour, and its own shape is the themed layer. A pack icon that is a filled tile (a rounded square or circle with a glyph) is applied as a real adaptive icon: the tile fills the icon and its colour fills the rest, so the launcher does not shrink it onto a white plate.
 
 Opening **Change icon** on an app that already has a custom icon shows that icon in the rows, so you can change just one row (for example the background colour).
