@@ -146,6 +146,76 @@ class PlayCategoryBackendTest {
         }
     }
 
+    @Test fun entryCountLimitEvictsOldestAndAllowsOfflineReload() {
+        val dir = Files.createTempDirectory("hfw-play-count-limit").toFile()
+        try {
+            val file = File(dir, "categories.json")
+            val apps = (0..10_000).map { index -> app("com.p" + "%05d".format(index), "SOCIAL") }
+            val backend = PlayCategoryBackend(file, enabled = { true }, now = { 1L }, details = { apps })
+            val result = categories(backend, apps.map { it.packageName })
+            assertEquals(10_000, result.size)
+            assertFalse(result.containsKey("com.p00000"))
+            assertEquals(HideCategory.SOCIAL, result["com.p10000"])
+
+            val saved = JSONObject(file.readText()).getJSONObject("entries")
+            assertEquals(10_000, saved.length())
+            assertTrue(file.length() <= 1_048_576L)
+            val offline = PlayCategoryBackend(file, enabled = { false }, details = { error("offline network") })
+            assertEquals(HideCategory.SOCIAL, categories(offline, listOf("com.p10000"))["com.p10000"])
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun byteLimitEvictsOldestEntriesAndKeepsNewestMappingsReadable() {
+        val dir = Files.createTempDirectory("hfw-play-byte-limit").toFile()
+        try {
+            val file = File(dir, "categories.json")
+            val largeCategory = "MUSIC${" ".repeat(20_480)}&${" ".repeat(20_480)}AUDIO"
+            val seeded = PlayCategoryBackend(file, enabled = { true }, now = { 1L }, details = {
+                (0 until 50).map { index -> app("com.old$index", largeCategory) }
+            })
+            val seededCount = categories(seeded, (0 until 50).map { "com.old$it" }).size
+            assertTrue(seededCount > 0)
+            val beforeEntries = JSONObject(file.readText()).getJSONObject("entries").length()
+            assertEquals(seededCount, beforeEntries)
+            assertTrue(file.length() <= 1_048_576L)
+
+            val fresh = PlayCategoryBackend(file, enabled = { true }, now = { 2L }, details = {
+                listOf(app("com.new1", largeCategory), app("com.new2", largeCategory))
+            })
+            categories(fresh, listOf("com.new1", "com.new2"))
+            val saved = JSONObject(file.readText()).getJSONObject("entries")
+            assertTrue(saved.length() < beforeEntries + 2)
+            assertTrue(saved.has("com.new1"))
+            assertTrue(saved.has("com.new2"))
+            assertTrue(file.length() <= 1_048_576L)
+
+            val offline = PlayCategoryBackend(file, enabled = { false }, details = { error("offline network") })
+            assertEquals(HideCategory.AUDIO, categories(offline, listOf("com.new1"))["com.new1"])
+            assertEquals(HideCategory.AUDIO, categories(offline, listOf("com.new2"))["com.new2"])
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun singleOversizedEntryIsRejectedWithoutWritingAnUnreadableCache() {
+        val dir = Files.createTempDirectory("hfw-play-oversized-entry").toFile()
+        try {
+            val file = File(dir, "categories.json")
+            val oversized = "MUSIC${" ".repeat(1_100_000)}&${" ".repeat(1_100_000)}AUDIO"
+            val backend = PlayCategoryBackend(file, enabled = { true }, details = {
+                listOf(app("com.example", oversized))
+            })
+            assertThrows(IOException::class.java) {
+                categories(backend, listOf("com.example"))
+            }
+            assertFalse(file.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     private fun categories(backend: PlayCategoryBackend, packages: Collection<String>): Map<String, Int> =
         runBlocking { backend.categories(packages) }
 
