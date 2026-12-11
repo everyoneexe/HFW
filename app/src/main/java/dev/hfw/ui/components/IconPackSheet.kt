@@ -74,22 +74,6 @@ private fun PackThumb(repo: IconPackRepo, pack: String, name: String, size: Dp) 
     }
 }
 
-@Composable
-private fun PackAppIcon(pkg: String, size: Dp) {
-    val ctx = LocalContext.current
-    val bmp by produceState<ImageBitmap?>(null, pkg) {
-        value = withContext(Dispatchers.IO) {
-            try {
-                val d = ctx.packageManager.getApplicationIcon(pkg)
-                val b = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
-                d.setBounds(0, 0, 96, 96); d.draw(Canvas(b))
-                b.asImageBitmap()
-            } catch (_: Throwable) { null }
-        }
-    }
-    Box(Modifier.size(size)) { bmp?.let { Image(it, contentDescription = null, modifier = Modifier.size(size)) } }
-}
-
 /**
  * The icon packs on the device, then the icons of the one picked. [suggestFor] is the package whose icon the pack may have
  * a match for (a calendar's match is today's date).
