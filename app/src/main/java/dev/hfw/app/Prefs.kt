@@ -30,6 +30,10 @@ class Prefs(ctx: Context) {
     var manualPacks: Set<String>
         get() = sp.getString("manualPacks", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
         set(v) = sp.edit().putString("manualPacks", v.joinToString("\n")).apply()
+    /** Apps the person switched off in the pack list ("userId:pkg"): a bulk apply leaves them alone. */
+    var packExcluded: Set<String>
+        get() = sp.getString("packExcluded", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
+        set(v) = sp.edit().putString("packExcluded", v.joinToString("\n")).apply()
     /** "userId:pkg" -> the pack that supplied that app's icon. Icons chosen by hand are not in here and are never overwritten. */
     var packIcons: Map<String, String>
         get() = sp.getString("packIcons", "")!!.lines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to it[1] } }.toMap()
@@ -71,9 +75,6 @@ class Prefs(ctx: Context) {
     var iconSize: IconSize
         get() = enumOf("iconSize", IconSize.PX_192)
         set(v) = sp.edit().putInt("iconSize", v.ordinal).apply()
-    var advancedMode: Boolean
-        get() = sp.getBoolean("advancedMode", false)
-        set(v) = sp.edit().putBoolean("advancedMode", v).apply()
 
     var showSystemApps: Boolean
         get() = sp.getBoolean("showSystemApps", false)

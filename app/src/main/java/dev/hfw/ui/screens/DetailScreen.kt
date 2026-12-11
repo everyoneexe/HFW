@@ -315,7 +315,7 @@ fun DetailScreen(
             SectionTitle(stringResource(R.string.detail_actions))
 
             if (Caps.hide) {
-                if (vm.advancedMode && !isSelf) {
+                if (!isSelf) {
                     HideScopeCard(vm, app, onToggleHide = requestHide)
                 } else {
                     ActionCard(
@@ -467,9 +467,13 @@ fun DetailScreen(
         RenameSheet(app = app, onSave = { vm.setCustomLabel(app, it, applyAll) }, onDismiss = { showRename = false })
     }
     if (showIcons) {
+        val currentIcon by androidx.compose.runtime.produceState<dev.hfw.HfwViewModel.CurrentIcon?>(null, app.key, app.iconRev) {
+            value = if (app.iconChanged) vm.currentIcon(app) else null
+        }
         dev.hfw.ui.components.ChangeIconSheet(
             app = app,
             packs = vm.iconPackRepo,
+            current = currentIcon,
             onApply = { fg, bg, bgColor, mono, fit -> vm.setIcon(app, fg, bg, bgColor, mono, fit, applyAll) },
             onReset = { vm.resetIcon(app, applyAll) },
             onDismiss = { showIcons = false },

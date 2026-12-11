@@ -25,6 +25,14 @@ class PackMatcherTest {
     }
 
     @Test
+    fun switchedOffAppsAreListedButNotApplied() {
+        val r = PackMatcher.plan(listOf(PackApp("0:com.x", "com.x"), PackApp("0:com.y", "com.y")), listOf("B"), { p, k -> icons[p to k] }, { false }, { it == "0:com.x" })
+        assertEquals(listOf("0:com.y"), r.matches.map { it.key })
+        assertEquals(listOf("0:com.x"), r.excluded.map { it.key })
+        assertEquals(mapOf("B" to 1), r.perPack)
+    }
+
+    @Test
     fun sameAppInTwoProfilesMatchesBoth() {
         val r = plan(listOf(PackApp("0:com.x", "com.x"), PackApp("10:com.x", "com.x")), listOf("A"))
         assertEquals(2, r.matches.size)

@@ -93,6 +93,7 @@ private const val GUIDE_URL = "https://github.com/everyoneexe/HFW/blob/main/docs
 fun ChangeIconSheet(
     app: AppItem,
     packs: IconPackRepo? = null,
+    current: dev.hfw.HfwViewModel.CurrentIcon? = null,
     onApply: (fg: Uri?, bg: Uri?, bgColor: Int?, mono: Uri?, fit: Boolean) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
@@ -111,6 +112,29 @@ fun ChangeIconSheet(
     var colorValid by remember { mutableStateOf(true) }
     var slot by rememberSaveable { mutableStateOf(0) }
     var fit by rememberSaveable { mutableStateOf(false) }
+    var seeded by rememberSaveable { mutableStateOf(false) }
+    // a themed layer taken over from the current icon belongs to the old foreground: a new foreground drops it
+    var monoSeeded by rememberSaveable { mutableStateOf(false) }
+    // start from the icon the app wears now, so one row can change without picking everything again
+    androidx.compose.runtime.LaunchedEffect(current) {
+        val c = current
+        if (c != null && !seeded && fg == null && bg == null && mono == null) {
+            seeded = true
+            if (c.layered) {
+                fg = c.fg
+                bg = c.bg
+                mono = c.mono
+                monoSeeded = c.mono != null
+                when {
+                    c.bgColor != null -> { bgMode = BG_COLOR; bgColor = c.bgColor }
+                    c.bg != null -> bgMode = BG_IMAGE
+                    else -> bgMode = BG_OWN
+                }
+            } else {
+                fg = c.flat
+            }
+        }
+    }
     var help by rememberSaveable { mutableStateOf(false) }
     var sourceMenu by remember { mutableStateOf(false) }
     var packSheet by remember { mutableStateOf(false) }
@@ -118,9 +142,9 @@ fun ChangeIconSheet(
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) when (slot) {
-            SLOT_FG -> fg = uri
+            SLOT_FG -> { fg = uri; if (monoSeeded) { mono = null; monoSeeded = false } }
             SLOT_BG -> bg = uri
-            SLOT_MONO -> mono = uri
+            SLOT_MONO -> { mono = uri; monoSeeded = false }
         }
     }
     fun pick(s: Int) { slot = s; picker.launch("image/*") }
@@ -319,6 +343,7 @@ fun ChangeIconSheet(
                     if (files != null) {
                         // an adaptive pack icon fills all three rows, a flat one only the icon row; each row stays editable
                         fit = false
+                        monoSeeded = false
                         if (files.adaptive) {
                             fg = files.foreground
                             mono = files.monochrome

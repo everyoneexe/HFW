@@ -194,6 +194,8 @@ fun FallbackPacksSheet(vm: HfwViewModel, onDismiss: () -> Unit) {
     )
 }
 
+private class PackRow(val key: String, val pack: String?, val on: Boolean, val switchable: Boolean, val note: Int? = null)
+
 /** Shows what the packs would change, then applies it in batches. */
 @Composable
 fun PackApplySheet(vm: HfwViewModel, onDismiss: () -> Unit) {
@@ -212,29 +214,40 @@ fun PackApplySheet(vm: HfwViewModel, onDismiss: () -> Unit) {
                 LinearWavyProgressIndicator(Modifier.fillMaxWidth())
             }
             else -> {
-                RowCard {
-                    SettingItem(
-                        leadingContent = {},
-                        headlineContent = { Text(stringResource(R.string.pack_plan_total, plan.matches.size), fontWeight = FontWeight.Medium) },
-                        supportingContent = if (plan.perPack.isEmpty()) null else {
-                            { Text(plan.perPack.entries.joinToString("\n") { "${vm.packLabel(it.key) ?: it.key}: ${it.value}" }) }
-                        },
-                        trailingContent = {},
-                    )
+                Text(
+                    stringResource(R.string.pack_plan_total, plan.matches.size) +
+                        (if (plan.excluded.isNotEmpty()) " · " + stringResource(R.string.pack_plan_off, plan.excluded.size) else ""),
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(stringResource(R.string.pack_plan_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                val rows = remember(plan) {
+                    // what changes first, then what no pack has, then what is left alone on purpose
+                    (plan.matches.map { PackRow(it.key, it.pack, on = true, switchable = true) } +
+                        plan.excluded.map { PackRow(it.key, it.pack, on = false, switchable = true) }).sortedBy { vm.find(it.key)?.label?.lowercase() ?: it.key } +
+                        plan.unmatched.map { PackRow(it, null, on = false, switchable = false, note = R.string.pack_row_none) } +
+                        plan.skipped.map { PackRow(it, null, on = false, switchable = false, note = R.string.pack_row_hand) }
                 }
-                if (plan.unmatched.isNotEmpty() || plan.skipped.isNotEmpty()) RowCard {
-                    SettingItem(
-                        leadingContent = {},
-                        headlineContent = {
-                            Text(
-                                listOfNotNull(
-                                    plan.unmatched.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.pack_plan_unmatched, it.size) },
-                                    plan.skipped.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.pack_plan_skipped, it.size) },
-                                ).joinToString("\n"),
+                LazyColumn(Modifier.fillMaxWidth().height(360.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(rows, key = { it.key }) { row ->
+                        val app = vm.find(row.key)
+                        RowCard(onClick = if (row.switchable) ({ vm.togglePackExcluded(row.key) }) else null) {
+                            SettingItem(
+                                leadingContent = { if (app != null) AppIcon(app, 40.dp) },
+                                headlineContent = { Text(app?.label ?: row.key, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontWeight = FontWeight.Medium) },
+                                supportingContent = {
+                                    Text(
+                                        when {
+                                            row.note != null -> stringResource(row.note)
+                                            row.on -> vm.packLabel(row.pack) ?: row.pack.orEmpty()
+                                            else -> stringResource(R.string.pack_row_off, vm.packLabel(row.pack) ?: row.pack.orEmpty())
+                                        },
+                                    )
+                                },
+                                trailingContent = { if (row.switchable) androidx.compose.material3.Switch(checked = row.on, onCheckedChange = null) },
                             )
-                        },
-                        trailingContent = {},
-                    )
+                        }
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

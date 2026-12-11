@@ -142,6 +142,11 @@
     <string name="pack_planning">Checking which apps the packs cover…</string>
     <string name="pack_progress">Applying %1$d of %2$d</string>
     <string name="pack_plan_total">%1$d apps get a pack icon</string>
+    <string name="pack_plan_off">%1$d switched off</string>
+    <string name="pack_plan_help">Switch an app off to keep its current icon. Switched-off apps are skipped every time.</string>
+    <string name="pack_row_none">No pack has an icon for it</string>
+    <string name="pack_row_hand">Icon chosen by hand, left alone</string>
+    <string name="pack_row_off">Off · would use %1$s</string>
     <string name="pack_plan_unmatched">%1$d apps are in no pack</string>
     <string name="pack_plan_skipped">%1$d apps skipped: you picked their icon yourself</string>
     <string name="group_icons">Icons</string>
@@ -247,9 +252,7 @@
     <string name="msg_bulk_done">Done</string>
     <string name="msg_bulk_nothing">Nothing to change for the selected apps</string>
 
-    <string name="group_advanced">Advanced</string>
-    <string name="set_advanced">Advanced mode</string>
-    <string name="set_advanced_sub">Choose where each app is hidden, one by one</string>
+    <string name="group_hide_defaults">Hiding defaults</string>
     <string name="scope_global_sub">Default for hidden apps without a custom scope</string>
     <string name="scope_launcher">Launcher</string>
     <string name="scope_launcher_sub">App drawer and home screen</string>

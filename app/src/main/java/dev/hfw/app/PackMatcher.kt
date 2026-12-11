@@ -14,6 +14,8 @@ class PackPlan(
     val unmatched: List<String>,
     val skipped: List<String>,
     val perPack: Map<String, Int>,
+    /** Apps a pack would cover but the person switched off: shown in the list, never applied. */
+    val excluded: List<PackMatch> = emptyList(),
 )
 
 /** Picks, for every app, the first pack in the order [default pack, fallback 1, fallback 2, ...] that has an icon for it. */
@@ -23,10 +25,12 @@ object PackMatcher {
         packs: List<String>,
         iconFor: (pack: String, pkg: String) -> String?,
         isManual: (key: String) -> Boolean,
+        isExcluded: (key: String) -> Boolean = { false },
     ): PackPlan {
         val matches = ArrayList<PackMatch>()
         val unmatched = ArrayList<String>()
         val skipped = ArrayList<String>()
+        val excluded = ArrayList<PackMatch>()
         val perPack = LinkedHashMap<String, Int>().also { m -> packs.forEach { m[it] = 0 } }
         val byPkg = HashMap<String, Pair<String, String>?>()
         for (a in apps) {
@@ -40,12 +44,14 @@ object PackMatcher {
                 }
                 found
             }
-            if (hit == null) unmatched.add(a.key) else {
+            if (hit == null) unmatched.add(a.key)
+            else if (isExcluded(a.key)) excluded.add(PackMatch(a.key, a.pkg, hit.first, hit.second))
+            else {
                 matches.add(PackMatch(a.key, a.pkg, hit.first, hit.second))
                 perPack[hit.first] = (perPack[hit.first] ?: 0) + 1
             }
         }
-        return PackPlan(matches, unmatched, skipped, perPack)
+        return PackPlan(matches, unmatched, skipped, perPack, excluded)
     }
 
     /** Fallback packs: no duplicates, never the default itself, at most [MAX_FALLBACKS]. */

@@ -2,6 +2,7 @@ package dev.hfw
 
 import android.app.Application
 import android.net.Uri
+import dev.hfw.state.LayeredIcon
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -146,10 +147,6 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var iconSize: IconSize get() = _iconSize; set(v) { _iconSize = v; prefs.iconSize = v }
     private var _sort by mutableStateOf(prefs.sort)
     var sort: AppSort get() = _sort; set(v) { _sort = v; prefs.sort = v }
-
-    private var _advanced by mutableStateOf(prefs.advancedMode)
-    /** Shows the per-app hide scope (Detail) and the default scope switches (Settings). */
-    var advancedMode: Boolean get() = _advanced; set(v) { _advanced = v; prefs.advancedMode = v }
 
     private var _showSystem by mutableStateOf(prefs.showSystemApps)
     /** System apps are not listed unless this is on (the switch in the sort menu). */
@@ -611,12 +608,40 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     /** Reads icon packs for the Change icon sheet. */
     val iconPackRepo = dev.hfw.app.IconPackRepo(application)
 
+    /** The icon an app wears now, split into the sheet's rows, so changing one row does not start from nothing. */
+    class CurrentIcon(val flat: Uri, val layered: Boolean, val fg: Uri?, val bg: Uri?, val bgColor: Int?, val mono: Uri?)
+
+    suspend fun currentIcon(item: AppItem): CurrentIcon? = withContext(Dispatchers.IO) {
+        try {
+            val bytes = (store.iconBytes(item.pkg, item.userId) ?: store.iconBytes(item.pkg))?.first ?: return@withContext null
+            val dir = java.io.File(getApplication<Application>().cacheDir, "iconcur").apply { mkdirs() }
+            dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 10 * 60_000L }?.forEach { it.delete() }
+            val stamp = System.nanoTime()
+            fun save(b: ByteArray?, part: String): Uri? {
+                b ?: return null
+                val f = java.io.File(dir, "${stamp}_$part.png")
+                f.writeBytes(b)
+                return Uri.fromFile(f)
+            }
+            val layers = LayeredIcon.read(bytes)
+            CurrentIcon(
+                flat = save(bytes, "flat") ?: return@withContext null,
+                layered = layers != null,
+                fg = save(layers?.fg, "fg"),
+                bg = if (layers?.bgColor == null) save(layers?.bg, "bg") else null,
+                bgColor = layers?.bgColor,
+                mono = save(layers?.mono, "mono"),
+            )
+        } catch (_: Throwable) { null }
+    }
+
     // ---- icon packs: default pack, fallbacks, bulk apply --------------------------------------------------------
 
     var defaultPack by mutableStateOf(prefs.defaultPack); private set
     var fallbackPacks by mutableStateOf(prefs.fallbackPacks); private set
     var manualPacks by mutableStateOf(prefs.manualPacks); private set
     var packPlan by mutableStateOf<PackPlan?>(null); private set
+    var packExcluded by mutableStateOf(prefs.packExcluded); private set
     var packPlanning by mutableStateOf(false); private set
     /** done / total while a bulk apply runs, otherwise null. */
     var packProgress by mutableStateOf<Pair<Int, Int>?>(null); private set
@@ -676,6 +701,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val day = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH)
             val tags = packTags
+            val excludedNow = packExcluded
             val items = apps.filter { Caps.icon && !it.lookProtected }
             val plan = withContext(Dispatchers.IO) {
                 PackMatcher.plan(
@@ -683,6 +709,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     order,
                     { pack, pkg -> iconPackRepo.suggestion(pack, pkg, day) },
                     { key -> items.any { "${it.userId}:${it.pkg}" == key && it.iconChanged } && key !in tags },
+                    { key -> key in excludedNow },
                 )
             }
             packPlan = plan
@@ -690,11 +717,35 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Switches one app on or off in the pack list. The open plan is patched in place, so the list does not reload. */
+    fun togglePackExcluded(key: String) {
+        val plan = packPlan
+        val off = key !in packExcluded
+        packExcluded = if (off) packExcluded + key else packExcluded - key
+        prefs.packExcluded = packExcluded
+        if (plan == null) return
+        val perPack = LinkedHashMap(plan.perPack)
+        if (off) {
+            val m = plan.matches.firstOrNull { it.key == key } ?: return
+            perPack[m.pack] = ((perPack[m.pack] ?: 1) - 1).coerceAtLeast(0)
+            packPlan = PackPlan(plan.matches - m, plan.unmatched, plan.skipped, perPack, plan.excluded + m)
+        } else {
+            val m = plan.excluded.firstOrNull { it.key == key } ?: return
+            perPack[m.pack] = (perPack[m.pack] ?: 0) + 1
+            packPlan = PackPlan(plan.matches + m, plan.unmatched, plan.skipped, perPack, plan.excluded - m)
+        }
+    }
+
     private fun encodePackIcon(pack: String, drawable: String, px: Int): ByteArray? {
         val icon = iconPackRepo.layers(pack, drawable) ?: return null
         return try {
-            if (icon.flat != null) IconCodec.encodePng(icon.flat, px)
-            else IconCodec.encodeLayered(icon.foreground, icon.background, if (icon.background == null) icon.backgroundColor else null, icon.monochrome, px)
+            if (icon.flat != null) {
+                // a filled tile becomes a real adaptive icon, so the launcher does not put it on its own white plate
+                val tile = IconCodec.tileLayers(icon.flat)
+                if (tile != null) {
+                    try { IconCodec.encodeLayered(tile.fg, null, tile.color, tile.mono, px) } finally { tile.fg.recycle(); tile.mono.recycle() }
+                } else IconCodec.encodePng(icon.flat, px)
+            } else IconCodec.encodeLayered(icon.foreground, icon.background, if (icon.background == null) icon.backgroundColor else null, icon.monochrome, px)
         } finally {
             icon.flat?.recycle(); icon.foreground?.recycle(); icon.background?.recycle(); icon.monochrome?.recycle()
         }
