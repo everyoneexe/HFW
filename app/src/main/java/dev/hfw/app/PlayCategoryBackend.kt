@@ -61,9 +61,9 @@ class PlayCategoryBackend(
                     }
                     if (fresh.isNotEmpty()) {
                         val updated = LinkedHashMap(entries).apply { putAll(fresh) }
-                        writeLocked(updated)
+                        val persisted = writeLocked(updated)
                         entries.clear()
-                        entries.putAll(updated)
+                        entries.putAll(persisted)
                     }
                 }
             }
@@ -87,11 +87,36 @@ class PlayCategoryBackend(
         entries.putAll(decoded)
     }
 
-    private fun writeLocked(updated: Map<String, CacheEntry>) {
+    private fun writeLocked(updated: Map<String, CacheEntry>): Map<String, CacheEntry> {
+        val candidates = LinkedHashMap(updated)
+        val entrySizes = candidates.mapValuesTo(mutableMapOf()) { (pkg, entry) ->
+            encodedEntry(pkg, entry).toByteArray(Charsets.UTF_8).size
+        }
+        var byteSize = EMPTY_CACHE_BYTES + entrySizes.values.sumOf { it.toLong() } +
+            (candidates.size - 1).coerceAtLeast(0)
+
+        while ((candidates.size > MAX_CACHE_ENTRIES || byteSize > MAX_CACHE_BYTES) && candidates.isNotEmpty()) {
+            val oldest = candidates.entries.minWithOrNull(
+                compareBy<Map.Entry<String, CacheEntry>> { it.value.fetchedAt }.thenBy { it.key },
+            )?.key ?: break
+            // Removing one entry also removes one comma unless it was the last entry.
+            byteSize -= entrySizes.getValue(oldest) + if (candidates.size > 1) 1 else 0
+            candidates.remove(oldest)
+            entrySizes.remove(oldest)
+        }
+        if (candidates.isEmpty() || byteSize > MAX_CACHE_BYTES) {
+            throw IOException("Category cache cannot fit within $MAX_CACHE_BYTES bytes")
+        }
+
+        val encoded = encode(candidates).toByteArray(Charsets.UTF_8)
+        if (candidates.size > MAX_CACHE_ENTRIES || encoded.size.toLong() > MAX_CACHE_BYTES) {
+            throw IOException("Category cache exceeds persistence limits")
+        }
         cacheFile.parentFile?.let { parent ->
             if (!parent.isDirectory && !parent.mkdirs()) throw IOException("Cannot create ${parent.path}")
         }
-        DurableFiles.writeAtomically(cacheFile.path, encode(updated).toByteArray(Charsets.UTF_8))
+        DurableFiles.writeAtomically(cacheFile.path, encoded)
+        return candidates
     }
 
     private data class CacheEntry(val mask: Int, val categoryName: String, val fetchedAt: Long)
@@ -100,6 +125,19 @@ class PlayCategoryBackend(
         private const val SCHEMA = 1
         private const val MAX_CACHE_BYTES = 1_048_576L
         private const val MAX_CACHE_ENTRIES = 10_000
+        private val EMPTY_CACHE_BYTES = JSONObject()
+            .put("schema", SCHEMA)
+            .put("entries", JSONObject())
+            .toString()
+            .toByteArray(Charsets.UTF_8).size
+
+        private fun encodedEntry(pkg: String, entry: CacheEntry): String {
+            val value = JSONObject()
+                .put("mask", entry.mask)
+                .put("category", entry.categoryName)
+                .put("fetchedAt", entry.fetchedAt)
+            return "${JSONObject.quote(pkg)}:$value"
+        }
 
         private fun decode(root: JSONObject): Map<String, CacheEntry> {
             require(root.getInt("schema") == SCHEMA)
