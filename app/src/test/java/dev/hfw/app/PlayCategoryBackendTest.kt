@@ -1,0 +1,153 @@
+package dev.hfw.app
+
+import com.aurora.gplayapi.model.App
+import dev.hfw.Identity
+import dev.hfw.state.HideCategory
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+
+class PlayCategoryBackendTest {
+    @Test fun disabledBackendPerformsNoNetworkAndEmptyInputIsFree() {
+        val dir = Files.createTempDirectory("hfw-play-disabled").toFile()
+        try {
+            var calls = 0
+            val backend = PlayCategoryBackend(File(dir, "categories.json"), enabled = { false }, details = {
+                calls++
+                emptyList()
+            })
+            assertTrue(categories(backend, listOf("com.example")).isEmpty())
+            assertTrue(categories(backend, emptyList()).isEmpty())
+            assertEquals(0, calls)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun fetchDeduplicatesFiltersAndPersistsForOfflineReads() {
+        val dir = Files.createTempDirectory("hfw-play-cache").toFile()
+        try {
+            val file = File(dir, "categories.json")
+            val requests = mutableListOf<List<String>>()
+            val backend = PlayCategoryBackend(file, enabled = { true }, now = { 1234L }, details = { names ->
+                requests += names
+                listOf(
+                    app("com.example.social", " Social "),
+                    app("com.example.game", "Action"),
+                    app("com.example.unknown", "Tools"),
+                )
+            })
+            val input = listOf(
+                "com.example.social", "com.example.game", "com.example.unknown",
+                "com.example.social", "android", Identity.PACKAGE,
+            )
+            val expected = mapOf(
+                "com.example.social" to HideCategory.SOCIAL,
+                "com.example.game" to HideCategory.GAME,
+            )
+            assertEquals(expected, categories(backend, input))
+            assertEquals(listOf(listOf("com.example.social", "com.example.game", "com.example.unknown")), requests)
+
+            // A second online read and a process restart in offline mode both use the persisted cache.
+            assertEquals(expected, categories(backend, listOf("com.example.social", "com.example.game")))
+            assertEquals(1, requests.size)
+            val offline = PlayCategoryBackend(file, enabled = { false }, details = { error("offline network") })
+            assertEquals(expected, categories(offline, input))
+
+            val saved = JSONObject(file.readText())
+            val entry = saved.getJSONObject("entries").getJSONObject("com.example.social")
+            assertEquals(HideCategory.SOCIAL, entry.getInt("mask"))
+            assertEquals("Social", entry.getString("category"))
+            assertEquals(1234L, entry.getLong("fetchedAt"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun resultsAreJoinedByPackageNameAndUnexpectedAppsAreIgnored() {
+        val dir = Files.createTempDirectory("hfw-play-join").toFile()
+        try {
+            val backend = PlayCategoryBackend(File(dir, "categories.json"), enabled = { true }, details = {
+                listOf(
+                    app("com.unexpected", "Social"),
+                    app("com.second", "Productivity"),
+                    app("com.first", "Social"),
+                )
+            })
+            val result = categories(backend, listOf("com.first", "com.second"))
+            assertEquals(HideCategory.SOCIAL, result["com.first"])
+            assertEquals(HideCategory.PRODUCTIVITY, result["com.second"])
+            assertFalse(result.containsKey("com.unexpected"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun failedRefreshKeepsThePreviousCacheAndPublishesNoPartialResult() {
+        val dir = Files.createTempDirectory("hfw-play-failure").toFile()
+        try {
+            val file = File(dir, "categories.json")
+            val seed = PlayCategoryBackend(file, enabled = { true }, details = {
+                listOf(app("com.cached", "Social"))
+            })
+            assertEquals(HideCategory.SOCIAL, categories(seed, listOf("com.cached"))["com.cached"])
+            val before = file.readBytes()
+
+            val failing = PlayCategoryBackend(file, enabled = { true }, details = {
+                throw IOException("offline")
+            })
+            assertThrows(IOException::class.java) {
+                categories(failing, listOf("com.cached", "com.missing"))
+            }
+            assertArrayEquals(before, file.readBytes())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun malformedCacheIsRejectedAsAWholeWithoutNetwork() {
+        val dir = Files.createTempDirectory("hfw-play-invalid").toFile()
+        try {
+            val file = File(dir, "categories.json")
+            file.writeText("""{"schema":1,"entries":{"com.bad":{"mask":999,"category":"Social","fetchedAt":1}}}""")
+            var calls = 0
+            val backend = PlayCategoryBackend(file, enabled = { false }, details = {
+                calls++
+                emptyList()
+            })
+            assertTrue(categories(backend, listOf("com.bad")).isEmpty())
+            assertEquals(0, calls)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun disablingDuringFetchDiscardsTheFetchedResult() {
+        val dir = Files.createTempDirectory("hfw-play-toggle").toFile()
+        try {
+            var allowed = true
+            val file = File(dir, "categories.json")
+            val backend = PlayCategoryBackend(file, enabled = { allowed }, details = {
+                allowed = false
+                listOf(app("com.example", "Social"))
+            })
+            assertTrue(categories(backend, listOf("com.example")).isEmpty())
+            assertFalse(file.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun categories(backend: PlayCategoryBackend, packages: Collection<String>): Map<String, Int> =
+        runBlocking { backend.categories(packages) }
+
+    private fun app(pkg: String, category: String): App = App(packageName = pkg, categoryName = category)
+}
