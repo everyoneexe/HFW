@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.foundation.lazy.items
@@ -337,15 +338,24 @@ fun SettingsScreen(
 
             // ---- icon packs ----
             if (!system && Caps.icon) item(key = "packs") {
+                var choosing by remember { mutableStateOf(false) }
                 var applying by remember { mutableStateOf(false) }
-                Group(R.string.group_packs, 2) {
+                Group(R.string.group_packs, 3) {
+                    InfoRow(
+                        icon = Icons.Rounded.Apps,
+                        title = stringResource(R.string.pack_settings),
+                        subtitle = vm.packLabel(vm.defaultPack)?.let {
+                            if (vm.fallbackPacks.isEmpty()) it else stringResource(R.string.pack_summary_fallbacks, it, vm.fallbackPacks.size)
+                        } ?: stringResource(R.string.pack_settings_sub),
+                        ok = true,
+                        onClick = { choosing = true },
+                        chevron = true,
+                    )
                     InfoRow(
                         icon = Icons.Rounded.Refresh,
                         title = stringResource(R.string.pack_apply),
-                        subtitle = vm.packLabel(vm.defaultPack)?.let {
-                            if (vm.fallbackPacks.isEmpty()) it else stringResource(R.string.pack_summary_fallbacks, it, vm.fallbackPacks.size)
-                        } ?: stringResource(R.string.pack_apply_sub),
-                        ok = vm.defaultPack != null,
+                        subtitle = stringResource(R.string.pack_apply_sub),
+                        ok = vm.defaultPack != null || vm.fallbackPacks.isNotEmpty(),
                         onClick = { applying = true },
                         chevron = true,
                     )
@@ -357,7 +367,8 @@ fun SettingsScreen(
                         onClick = { vm.removePackIcons() },
                     )
                 }
-                if (applying) dev.hfw.ui.components.PackApplySheet(vm, onDismiss = { applying = false })
+                if (choosing) dev.hfw.ui.components.PackSettingsSheet(vm, onDismiss = { choosing = false })
+                if (applying) dev.hfw.ui.components.PackApplySheet(vm, onOpenPacks = { applying = false; choosing = true }, onDismiss = { applying = false })
             }
 
             // ---- hiding ----

@@ -401,6 +401,21 @@ private fun MainShell(
             backActive = false
         }
     }
+    // Predictive back for the System screen: it shrinks and slides back to the right with the finger, like the detail screen.
+    val systemBack = remember { Animatable(0f) }
+    var systemBackDir by remember { mutableFloatStateOf(1f) }
+    PredictiveBackHandler(enabled = showSystem) { progress ->
+        try {
+            progress.collect { event ->
+                systemBackDir = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                systemBack.snapTo(event.progress)
+            }
+            showSystem = false
+            systemBack.snapTo(0f)
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { systemBack.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
+        }
+    }
     // Safety net: never stay half-way between pages after an interrupted gesture.
     LaunchedEffect(backActive, tab) {
         if (!backActive) {
@@ -630,12 +645,26 @@ private fun MainShell(
             }
             AnimatedVisibility(
                 visible = showSystem,
-                enter = slideInVertically { it / 8 } + fadeIn(),
-                exit = slideOutVertically { it / 8 } + fadeOut(),
+                enter = if (reduce) fadeIn() else slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(200)),
+                exit = if (reduce) fadeOut() else slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(200)),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                BackHandler { showSystem = false }
-                Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // swallow touches so nothing reaches the tabs underneath
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .graphicsLayer {
+                            val p = systemBack.value
+                            val scale = 1f - 0.10f * p
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = systemBackDir * p * 28.dp.toPx()
+                            shape = RoundedCornerShape((28f * p).dp)
+                            clip = p > 0f
+                        },
+                ) {
                     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
                         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = { showSystem = false }) {

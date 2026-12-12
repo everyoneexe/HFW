@@ -125,9 +125,10 @@ fun PackChooserSheet(
     allowNone: Boolean,
     onPick: (String?) -> Unit,
     onDismiss: () -> Unit,
+    manualOnly: Boolean = false,
 ) {
     var packs by remember { mutableStateOf<List<IconPackInfo>?>(null) }
-    var manual by remember { mutableStateOf(false) }
+    var manual by remember { mutableStateOf(manualOnly) }
     var apps by remember { mutableStateOf<List<IconPackInfo>?>(null) }
     var query by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -164,67 +165,89 @@ fun PackChooserSheet(
                     }
                 }
             }
-            TextButton(onClick = { manual = false; error = null }) { Text(stringResource(R.string.pack_back)) }
+            TextButton(onClick = { if (manualOnly) onDismiss() else { manual = false; error = null } }) { Text(stringResource(R.string.pack_back)) }
         }
     }
 }
 
-/** Packs asked, in order, for apps the default pack has no icon for. */
+/** The one place that sets the default pack and the fallback packs: every pack found, each with its role. */
 @Composable
-fun FallbackPacksSheet(vm: HfwViewModel, onDismiss: () -> Unit) {
+fun PackSettingsSheet(vm: HfwViewModel, onDismiss: () -> Unit) {
+    var packs by remember { mutableStateOf<List<IconPackInfo>?>(null) }
+    var reload by remember { mutableStateOf(0) }
     var adding by remember { mutableStateOf(false) }
-    val list = vm.fallbackPacks
-    SheetFrame(stringResource(R.string.pack_fallbacks_title), onDismiss) {
-        Text(stringResource(R.string.pack_fallbacks_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(8.dp))
-        if (list.isEmpty()) Text(stringResource(R.string.pack_fallbacks_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
-        list.forEachIndexed { i, pkg ->
-            RowCard {
-                SettingItem(
-                    leadingContent = { PackAppIcon(pkg) },
-                    headlineContent = { Text(vm.packLabel(pkg) ?: pkg, fontWeight = FontWeight.Medium) },
-                    trailingContent = {
-                        Row {
-                            IconButton(onClick = { vm.chooseFallbackPacks(list.toMutableList().also { it.add(i - 1, it.removeAt(i)) }) }, enabled = i > 0) {
-                                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null)
-                            }
-                            IconButton(onClick = { vm.chooseFallbackPacks(list.toMutableList().also { it.add(i + 1, it.removeAt(i)) }) }, enabled = i < list.lastIndex) {
-                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null)
-                            }
-                            IconButton(onClick = { vm.chooseFallbackPacks(list - pkg) }) {
-                                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.pack_remove))
-                            }
-                        }
-                    },
-                )
-            }
+    LaunchedEffect(reload) { packs = vm.installedPacks() }
+    SheetFrame(stringResource(R.string.icon_pack_title), onDismiss) {
+        Text(stringResource(R.string.pack_settings_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LazyColumn(Modifier.fillMaxWidth().height(380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val list = packs
+            if (list == null) item { Text(stringResource(R.string.pack_loading)) }
+            else if (list.isEmpty()) item { Text(stringResource(R.string.icon_pack_none), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            else items(list, key = { it.pkg }) { p -> PackRoleRow(vm, p) }
+            item { PackLine(stringResource(R.string.pack_add_manual), stringResource(R.string.pack_add_manual_sub)) { adding = true } }
         }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = { adding = true }, enabled = list.size < PackMatcher.MAX_FALLBACKS, modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.pack_add))
-            }
-            Button(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.pack_done)) }
-        }
+        Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.pack_done)) }
     }
     if (adding) PackChooserSheet(
-        vm, stringResource(R.string.pack_add), exclude = list.toSet() + listOfNotNull(vm.defaultPack), allowNone = false,
-        onPick = { p -> if (p != null) vm.chooseFallbackPacks(list + p); adding = false },
+        vm, stringResource(R.string.pack_add_manual_title), exclude = emptySet(), allowNone = false, manualOnly = true,
+        onPick = { adding = false; reload++ },
         onDismiss = { adding = false },
     )
 }
 
+@Composable
+private fun PackRoleRow(vm: HfwViewModel, p: IconPackInfo) {
+    var open by remember { mutableStateOf(false) }
+    val fallbackAt = vm.fallbackPacks.indexOf(p.pkg)
+    val role = when {
+        p.pkg == vm.defaultPack -> stringResource(R.string.pack_role_default)
+        fallbackAt >= 0 -> stringResource(R.string.pack_role_fallback, fallbackAt + 1)
+        else -> stringResource(R.string.pack_role_none)
+    }
+    androidx.compose.foundation.layout.Box {
+        RowCard(onClick = { open = true }) {
+            SettingItem(
+                leadingContent = { PackAppIcon(p.pkg) },
+                headlineContent = { Text(p.label, fontWeight = FontWeight.Medium) },
+                supportingContent = { Text(role) },
+                trailingContent = {},
+            )
+        }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(stringResource(R.string.pack_menu_default)) },
+                onClick = { vm.chooseDefaultPack(p.pkg); open = false },
+            )
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(stringResource(R.string.pack_menu_fallback)) },
+                onClick = {
+                    if (vm.defaultPack == p.pkg) vm.chooseDefaultPack(null)
+                    vm.chooseFallbackPacks(vm.fallbackPacks - p.pkg + p.pkg)
+                    open = false
+                },
+            )
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(stringResource(R.string.pack_menu_off)) },
+                onClick = {
+                    if (vm.defaultPack == p.pkg) vm.chooseDefaultPack(null) else vm.chooseFallbackPacks(vm.fallbackPacks - p.pkg)
+                    open = false
+                },
+            )
+        }
+    }
+}
+
 private class PackRow(val key: String, val pack: String?, val on: Boolean, val switchable: Boolean, val note: Int? = null)
 
-/** Lists every app with what the packs would do to it, and holds the default and fallback pack choice in a fixed bar below. */
+/** Lists every app with what the chosen packs would do to it, and applies it. The packs themselves are chosen in [PackSettingsSheet]. */
 @Composable
-fun PackApplySheet(vm: HfwViewModel, onDismiss: () -> Unit) {
-    // recompute whenever the choice of packs changes
-    LaunchedEffect(vm.defaultPack, vm.fallbackPacks) { vm.computePackPlan() }
+fun PackApplySheet(vm: HfwViewModel, onOpenPacks: () -> Unit, onDismiss: () -> Unit) {
+    // a missing plan is worked out again: first open, a changed choice of packs, after an apply or a removal
+    LaunchedEffect(vm.defaultPack, vm.fallbackPacks, vm.packPlan == null, vm.packProgress == null) {
+        if (vm.packPlan == null && vm.packProgress == null) vm.computePackPlan()
+    }
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf<dev.hfw.data.AppItem?>(null) }
-    var chooseDefault by remember { mutableStateOf(false) }
-    var fallbacks by remember { mutableStateOf(false) }
     val plan = vm.packPlan
     val progress = vm.packProgress
     val noPacks = vm.defaultPack == null && vm.fallbackPacks.isEmpty()
@@ -235,7 +258,11 @@ fun PackApplySheet(vm: HfwViewModel, onDismiss: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 LinearWavyProgressIndicator(progress = { if (progress.second == 0) 0f else progress.first / progress.second.toFloat() }, modifier = Modifier.fillMaxWidth())
             }
-            noPacks -> Text(stringResource(R.string.pack_pick_first), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            noPacks -> {
+                Text(stringResource(R.string.pack_pick_first), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = onOpenPacks, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.pack_open_packs)) }
+            }
             vm.packPlanning || plan == null -> {
                 Text(stringResource(R.string.pack_planning))
                 LinearWavyProgressIndicator(Modifier.fillMaxWidth())
@@ -283,25 +310,6 @@ fun PackApplySheet(vm: HfwViewModel, onDismiss: () -> Unit) {
         }
         if (progress == null) {
             Spacer(Modifier.height(8.dp))
-            // the pack choice stays in view while the list scrolls
-            RowCard(onClick = { chooseDefault = true }) {
-                SettingItem(
-                    leadingContent = { vm.defaultPack?.let { PackAppIcon(it) } },
-                    headlineContent = { Text(stringResource(R.string.pack_default_title), fontWeight = FontWeight.Medium) },
-                    supportingContent = { Text(vm.packLabel(vm.defaultPack) ?: stringResource(R.string.pack_default_none_short)) },
-                    trailingContent = {},
-                )
-            }
-            RowCard(onClick = { fallbacks = true }) {
-                SettingItem(
-                    leadingContent = {},
-                    headlineContent = { Text(stringResource(R.string.pack_fallbacks), fontWeight = FontWeight.Medium) },
-                    supportingContent = {
-                        Text(if (vm.fallbackPacks.isEmpty()) stringResource(R.string.pack_fallbacks_sub) else vm.fallbackPacks.joinToString(", ") { vm.packLabel(it) ?: it })
-                    },
-                    trailingContent = {},
-                )
-            }
             Spacer(Modifier.height(4.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.protected_cancel)) }
@@ -313,12 +321,6 @@ fun PackApplySheet(vm: HfwViewModel, onDismiss: () -> Unit) {
             }
         }
     }
-    if (chooseDefault) PackChooserSheet(
-        vm, stringResource(R.string.pack_default_pick), exclude = emptySet(), allowNone = true,
-        onPick = { vm.chooseDefaultPack(it); chooseDefault = false },
-        onDismiss = { chooseDefault = false },
-    )
-    if (fallbacks) FallbackPacksSheet(vm, onDismiss = { fallbacks = false })
     editing?.let { app ->
         val currentIcon by androidx.compose.runtime.produceState<HfwViewModel.CurrentIcon?>(null, app.key, app.iconRev) {
             value = if (app.iconChanged) vm.currentIcon(app) else null

@@ -77,32 +77,6 @@ object IconCodec {
         null
     }
 
-    /** A filled-tile pack icon turned into adaptive layers: the tile as foreground, its colour behind it, the glyph as themed layer. */
-    class TileLayers(val fg: Bitmap, val color: Int, val mono: Bitmap)
-
-    /** Null when [flat] is not a filled tile (see [TileIcon]); the caller then keeps it a flat icon. */
-    fun tileLayers(flat: Bitmap): TileLayers? = try {
-        val size = minOf(flat.width, flat.height)
-        val px = IntArray(size * size)
-        flat.getPixels(px, 0, size, 0, 0, size, size)
-        val info = TileIcon.analyze(px, size)
-        if (info == null) null else {
-            val crop = Bitmap.createBitmap(flat, info.left, info.top, info.side, info.side)
-            // the tile fills the 72 dp window exactly: a round mask then shows tile colour only, the glyph keeps its place
-            val fg = inset(crop, 1f)
-            if (crop !== flat) crop.recycle()
-            if (fg == null) null else {
-                val layer = IntArray(fg.width * fg.height)
-                fg.getPixels(layer, 0, fg.width, 0, 0, fg.width, fg.height)
-                val alpha = TileIcon.glyphAlpha(layer, info.color)
-                val mono = Bitmap.createBitmap(IntArray(alpha.size) { alpha[it] shl 24 }, fg.width, fg.height, Bitmap.Config.ARGB_8888)
-                TileLayers(fg, info.color, mono)
-            }
-        }
-    } catch (_: Throwable) {
-        null
-    }
-
     /** How much of the visible window a picture fills when it must show whole. */
     const val FIT_FRACTION = 0.7f
 

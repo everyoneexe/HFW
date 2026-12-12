@@ -53,6 +53,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -693,27 +694,35 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         chooseFallbackPacks(fallbackPacks - pkg)
     }
 
-    /** Works out, without changing anything, which apps the packs would give an icon to. */
+    private var planJob: kotlinx.coroutines.Job? = null
+
+    /** Works out, without changing anything, which apps the packs would give an icon to. A newer call replaces a running one. */
     fun computePackPlan() {
         val order = listOfNotNull(defaultPack) + fallbackPacks
-        if (order.isEmpty() || packPlanning) return
+        planJob?.cancel()
+        if (order.isEmpty()) { packPlanning = false; return }
         packPlanning = true
-        viewModelScope.launch {
-            val day = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH)
-            val tags = packTags
-            val excludedNow = packExcluded
-            val items = apps.filter { Caps.icon && !it.lookProtected }
-            val plan = withContext(Dispatchers.IO) {
-                PackMatcher.plan(
-                    items.map { PackApp("${it.userId}:${it.pkg}", it.pkg) },
-                    order,
-                    { pack, pkg -> iconPackRepo.suggestion(pack, pkg, day) },
-                    { key -> items.any { "${it.userId}:${it.pkg}" == key && it.iconChanged } && key !in tags },
-                    { key -> key in excludedNow },
-                )
+        planJob = viewModelScope.launch {
+            try {
+                val day = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH)
+                val tags = packTags
+                val excludedNow = packExcluded
+                val items = apps.filter { Caps.icon && !it.lookProtected }
+                val plan = withContext(Dispatchers.IO) {
+                    PackMatcher.plan(
+                        items.map { PackApp("${it.userId}:${it.pkg}", it.pkg) },
+                        order,
+                        { pack, pkg -> iconPackRepo.suggestion(pack, pkg, day) },
+                        { key -> items.any { "${it.userId}:${it.pkg}" == key && it.iconChanged } && key !in tags },
+                        { key -> key in excludedNow },
+                    )
+                }
+                // the choice of packs may have changed while this ran; that call has started its own run
+                if (!isActive) return@launch
+                packPlan = plan
+            } finally {
+                if (planJob === coroutineContext[Job]) packPlanning = false
             }
-            packPlan = plan
-            packPlanning = false
         }
     }
 
@@ -739,13 +748,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     private fun encodePackIcon(pack: String, drawable: String, px: Int): ByteArray? {
         val icon = iconPackRepo.layers(pack, drawable) ?: return null
         return try {
-            if (icon.flat != null) {
-                // a filled tile becomes a real adaptive icon, so the launcher does not put it on its own white plate
-                val tile = IconCodec.tileLayers(icon.flat)
-                if (tile != null) {
-                    try { IconCodec.encodeLayered(tile.fg, null, tile.color, tile.mono, px) } finally { tile.fg.recycle(); tile.mono.recycle() }
-                } else IconCodec.encodePng(icon.flat, px)
-            } else IconCodec.encodeLayered(icon.foreground, icon.background, if (icon.background == null) icon.backgroundColor else null, icon.monochrome, px)
+            if (icon.flat != null) IconCodec.encodePng(icon.flat, px)
+            else IconCodec.encodeLayered(icon.foreground, icon.background, if (icon.background == null) icon.backgroundColor else null, icon.monochrome, px)
         } finally {
             icon.flat?.recycle(); icon.foreground?.recycle(); icon.background?.recycle(); icon.monochrome?.recycle()
         }

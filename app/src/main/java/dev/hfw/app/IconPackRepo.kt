@@ -155,38 +155,7 @@ class IconPackRepo(private val ctx: Context) {
             if (fg != null) return PackIcon(null, fg, bg, color, mono)
         }
         val flat = draw(d, px) ?: return null
-        // A flat picture handed over as it is gets put on a plate by the launcher (a small square in a white circle). Both kinds
-        // become adaptive: a filled tile fills the icon with its own colour, a glyph on transparent room sits on the pack's usual
-        // background. The themed layer is the glyph's own shape.
-        IconCodec.tileLayers(flat)?.let { t ->
-            flat.recycle()
-            return PackIcon(null, t.fg, null, t.color, t.mono)
-        }
-        IconCodec.inset(flat, 1f)?.let { fg ->
-            flat.recycle()
-            return PackIcon(null, fg, null, commonBackground(pack), null)
-        }
         return PackIcon(flat, null, null, null, null)
-    }
-
-    private val backgrounds = HashMap<String, Int>()
-
-    /** The solid background most of a pack's adaptive icons use, so its flat icons look like the rest. */
-    fun commonBackground(pack: String): Int = synchronized(backgrounds) {
-        backgrounds.getOrPut(pack) {
-            val names = index(pack)?.drawables.orEmpty()
-            val step = maxOf(1, names.size / 80)
-            val counts = HashMap<Int, Int>()
-            if (Build.VERSION.SDK_INT >= 26) {
-                var i = 0
-                while (i < names.size) {
-                    val d = drawable(pack, names[i])
-                    if (d is AdaptiveIconDrawable) (d.background as? ColorDrawable)?.color?.let { counts[it] = (counts[it] ?: 0) + 1 }
-                    i += step
-                }
-            }
-            counts.maxByOrNull { it.value }?.key?.let { it or (0xFF shl 24) } ?: DEFAULT_BACKGROUND
-        }
     }
 
     /** Writes the layers as PNG files in the cache folder; the sheet decodes them like any gallery pick. */
@@ -211,9 +180,6 @@ class IconPackRepo(private val ctx: Context) {
     }
 
     companion object {
-        /** Light gray, used when a pack has no adaptive icon to take a background from. */
-        const val DEFAULT_BACKGROUND = 0xFFE3E3E3.toInt()
-
         val ACTIONS = listOf(
             "org.adw.launcher.THEMES",
             "com.novalauncher.THEME",
