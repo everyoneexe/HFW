@@ -9,10 +9,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -101,8 +103,7 @@ fun ChangeIconSheet(
 }
 
 private const val ICON_MAIN = 0
-private const val ICON_SOURCE = 1
-private const val ICON_PACKS = 2
+private const val ICON_PACKS = 1
 
 /**
  * The Change icon pages: the three rows, then one page deeper where the icon comes from (gallery or an icon pack), then the
@@ -156,7 +157,9 @@ fun ChangeIconPages(
     }
     var help by rememberSaveable { mutableStateOf(false) }
     var iconPage by rememberSaveable { mutableStateOf(ICON_MAIN) }
-    androidx.activity.compose.BackHandler(enabled = iconPage != ICON_MAIN) { iconPage = if (iconPage == ICON_PACKS) ICON_SOURCE else ICON_MAIN }
+    // the Icon card opens in place to ask where the icon comes from
+    var sourceOpen by rememberSaveable { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = iconPage != ICON_MAIN) { iconPage = ICON_MAIN }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -190,11 +193,6 @@ fun ChangeIconPages(
 
     Paged(iconPage, depth = { it }) { pg ->
     when (pg) {
-        ICON_SOURCE -> IconSourcePage(
-            onGallery = { iconPage = ICON_MAIN; pick(SLOT_FG) },
-            onPack = { iconPage = ICON_PACKS },
-            onBack = { iconPage = ICON_MAIN },
-        )
         ICON_PACKS -> if (packs != null) IconPackPage(
             repo = packs,
             suggestFor = pkg,
@@ -223,7 +221,7 @@ fun ChangeIconPages(
                     }
                 }
             },
-            onBack = { iconPage = ICON_SOURCE },
+            onBack = { iconPage = ICON_MAIN },
         )
         // same layout as the settings pickers: left title, blocks in the app's card colour, Cancel / Apply at the bottom
         else -> Column(Modifier.fillMaxWidth()) {
@@ -282,8 +280,13 @@ fun ChangeIconPages(
                         thumb = fgImg,
                         chosen = fg != null,
                         onClear = { fg = null; fit = false },
-                        onClick = { if (packs != null) iconPage = ICON_SOURCE else pick(SLOT_FG) },
+                        onClick = { if (packs != null) sourceOpen = !sourceOpen else pick(SLOT_FG) },
                     ) {
+                        if (sourceOpen && packs != null) {
+                            SourceChoice(androidx.compose.material.icons.Icons.Rounded.Image, stringResource(R.string.icon_source_gallery)) { sourceOpen = false; pick(SLOT_FG) }
+                            SourceChoice(androidx.compose.material.icons.Icons.Rounded.Apps, stringResource(R.string.icon_source_pack)) { sourceOpen = false; iconPage = ICON_PACKS }
+                            Spacer(Modifier.height(8.dp))
+                        }
                         if (fg != null) {
                             Row(
                                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
@@ -420,7 +423,7 @@ private fun SlotCard(
     extra: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
-        Column {
+        Column(Modifier.animateContentSize()) {
             Row(
                 Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -446,6 +449,18 @@ private fun SlotCard(
             }
             extra?.invoke(this)
         }
+    }
+}
+
+@Composable
+private fun SourceChoice(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null)
+        Spacer(Modifier.width(16.dp))
+        Text(text, style = MaterialTheme.typography.bodyLarge)
     }
 }
 

@@ -92,7 +92,7 @@ fun <P> Paged(page: P, depth: (P) -> Int, modifier: Modifier = Modifier, content
                 SizeTransform(clip = true)
         },
         label = "sheetPage",
-    ) { content(it) }
+    ) { Column(Modifier.fillMaxWidth()) { content(it) } }
 }
 
 /** The rounded search field of the Apps screen, for lists inside sheets. */

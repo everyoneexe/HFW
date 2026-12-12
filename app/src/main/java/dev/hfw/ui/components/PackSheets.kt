@@ -99,27 +99,6 @@ private fun PackLine(text: String, sub: String? = null, pkg: String? = null, onC
     }
 }
 
-/** Where a new foreground icon comes from: a page of the Change icon sheet. */
-@Composable
-fun IconSourcePage(onGallery: () -> Unit, onPack: () -> Unit, onBack: () -> Unit) {
-    SheetPage(stringResource(R.string.layered_fg), onBack) {
-        RowCard(onClick = onGallery) {
-            SettingItem(
-                leadingContent = { RowIcon(Icons.Rounded.Image) },
-                headlineContent = { Text(stringResource(R.string.icon_source_gallery), fontWeight = FontWeight.Medium) },
-                trailingContent = {},
-            )
-        }
-        RowCard(onClick = onPack) {
-            SettingItem(
-                leadingContent = { RowIcon(Icons.Rounded.Apps) },
-                headlineContent = { Text(stringResource(R.string.icon_source_pack), fontWeight = FontWeight.Medium) },
-                trailingContent = {},
-            )
-        }
-    }
-}
-
 /** Picks an installed app that is an icon pack HFW did not find by itself. [onAdded] runs once the app is accepted as a pack. */
 @Composable
 private fun ManualPackPage(vm: HfwViewModel, onAdded: () -> Unit, onBack: () -> Unit) {
