@@ -612,6 +612,15 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     /** The icon an app wears now, split into the sheet's rows, so changing one row does not start from nothing. */
     class CurrentIcon(val flat: Uri, val layered: Boolean, val fg: Uri?, val bg: Uri?, val bgColor: Int?, val mono: Uri?)
 
+    /** The icon a pack would give an app, split into the sheet's rows, for an app that has no icon of its own change yet. */
+    suspend fun packIconFor(pack: String, drawable: String): CurrentIcon? = withContext(Dispatchers.IO) {
+        try {
+            val f = iconPackRepo.export(pack, drawable) ?: return@withContext null
+            val flat = f.flat ?: f.foreground ?: return@withContext null
+            CurrentIcon(flat, f.flat == null, f.foreground, f.background, f.backgroundColor, f.monochrome)
+        } catch (_: Throwable) { null }
+    }
+
     suspend fun currentIcon(item: AppItem): CurrentIcon? = withContext(Dispatchers.IO) {
         try {
             val bytes = (store.iconBytes(item.pkg, item.userId) ?: store.iconBytes(item.pkg))?.first ?: return@withContext null

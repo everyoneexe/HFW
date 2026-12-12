@@ -1,7 +1,17 @@
 package dev.hfw.ui.components
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,6 +60,12 @@ import dev.hfw.R
 import dev.hfw.app.IconPackInfo
 import dev.hfw.app.PackMatcher
 import kotlinx.coroutines.launch
+
+/** Keeps what a list cannot scroll any more (and its fling) from dragging the bottom sheet that holds it. */
+private val KeepScrollInList = object : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset = available
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity = available
+}
 
 @Composable
 private fun SheetFrame(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
@@ -139,7 +155,7 @@ fun PackChooserSheet(
 
     SheetFrame(if (manual) stringResource(R.string.pack_add_manual_title) else title, onDismiss) {
         if (!manual) {
-            LazyColumn(Modifier.fillMaxWidth().height(380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.nestedScroll(KeepScrollInList).fillMaxWidth().height(380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (allowNone) item { PackLine(stringResource(R.string.pack_none)) { onPick(null) } }
                 val list = packs
                 if (list == null) item { Text(stringResource(R.string.pack_loading)) }
@@ -154,7 +170,7 @@ fun PackChooserSheet(
                 label = { Text(stringResource(R.string.pack_search)) }, modifier = Modifier.fillMaxWidth(),
             )
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
-            LazyColumn(Modifier.fillMaxWidth().height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.nestedScroll(KeepScrollInList).fillMaxWidth().height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val list = apps
                 if (list == null) item { Text(stringResource(R.string.pack_loading)) }
                 else items(list.filter { it.pkg !in exclude && (query.isBlank() || it.label.contains(query, true) || it.pkg.contains(query, true)) }, key = { it.pkg }) { a ->
@@ -176,14 +192,17 @@ fun PackSettingsSheet(vm: HfwViewModel, onDismiss: () -> Unit) {
     var packs by remember { mutableStateOf<List<IconPackInfo>?>(null) }
     var reload by remember { mutableStateOf(0) }
     var adding by remember { mutableStateOf(false) }
+    var openPack by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(reload) { packs = vm.installedPacks() }
     SheetFrame(stringResource(R.string.icon_pack_title), onDismiss) {
         Text(stringResource(R.string.pack_settings_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LazyColumn(Modifier.fillMaxWidth().height(380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.nestedScroll(KeepScrollInList).fillMaxWidth().height(380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val list = packs
             if (list == null) item { Text(stringResource(R.string.pack_loading)) }
             else if (list.isEmpty()) item { Text(stringResource(R.string.icon_pack_none), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            else items(list, key = { it.pkg }) { p -> PackRoleRow(vm, p) }
+            else items(list, key = { it.pkg }) { p ->
+                PackRoleRow(vm, p, expanded = openPack == p.pkg, onToggle = { openPack = if (openPack == p.pkg) null else p.pkg })
+            }
             item { PackLine(stringResource(R.string.pack_add_manual), stringResource(R.string.pack_add_manual_sub)) { adding = true } }
         }
         Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.pack_done)) }
@@ -196,44 +215,54 @@ fun PackSettingsSheet(vm: HfwViewModel, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun PackRoleRow(vm: HfwViewModel, p: IconPackInfo) {
-    var open by remember { mutableStateOf(false) }
+private fun PackRoleRow(vm: HfwViewModel, p: IconPackInfo, expanded: Boolean, onToggle: () -> Unit) {
     val fallbackAt = vm.fallbackPacks.indexOf(p.pkg)
+    val isDefault = p.pkg == vm.defaultPack
     val role = when {
-        p.pkg == vm.defaultPack -> stringResource(R.string.pack_role_default)
+        isDefault -> stringResource(R.string.pack_role_default)
         fallbackAt >= 0 -> stringResource(R.string.pack_role_fallback, fallbackAt + 1)
         else -> stringResource(R.string.pack_role_none)
     }
-    androidx.compose.foundation.layout.Box {
-        RowCard(onClick = { open = true }) {
-            SettingItem(
-                leadingContent = { PackAppIcon(p.pkg) },
-                headlineContent = { Text(p.label, fontWeight = FontWeight.Medium) },
-                supportingContent = { Text(role) },
-                trailingContent = {},
-            )
-        }
-        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            androidx.compose.material3.DropdownMenuItem(
-                text = { Text(stringResource(R.string.pack_menu_default)) },
-                onClick = { vm.chooseDefaultPack(p.pkg); open = false },
-            )
-            androidx.compose.material3.DropdownMenuItem(
-                text = { Text(stringResource(R.string.pack_menu_fallback)) },
-                onClick = {
+    // the box grows to show the three choices under the pack, and shrinks back once one is taken
+    RowCard(modifier = Modifier.animateContentSize()) {
+        Column {
+            Box(Modifier.fillMaxWidth().clickable(onClick = onToggle)) {
+                SettingItem(
+                    leadingContent = { PackAppIcon(p.pkg) },
+                    headlineContent = { Text(p.label, fontWeight = FontWeight.Medium) },
+                    supportingContent = { Text(role) },
+                    trailingContent = {},
+                )
+            }
+            if (expanded) {
+                RoleChoice(stringResource(R.string.pack_menu_default), isDefault) {
+                    vm.chooseDefaultPack(p.pkg)
+                    onToggle()
+                }
+                RoleChoice(stringResource(R.string.pack_menu_fallback), fallbackAt >= 0) {
                     if (vm.defaultPack == p.pkg) vm.chooseDefaultPack(null)
                     vm.chooseFallbackPacks(vm.fallbackPacks - p.pkg + p.pkg)
-                    open = false
-                },
-            )
-            androidx.compose.material3.DropdownMenuItem(
-                text = { Text(stringResource(R.string.pack_menu_off)) },
-                onClick = {
+                    onToggle()
+                }
+                RoleChoice(stringResource(R.string.pack_menu_off), !isDefault && fallbackAt < 0) {
                     if (vm.defaultPack == p.pkg) vm.chooseDefaultPack(null) else vm.chooseFallbackPacks(vm.fallbackPacks - p.pkg)
-                    open = false
-                },
-            )
+                    onToggle()
+                }
+                Spacer(Modifier.height(8.dp))
+            }
         }
+    }
+}
+
+@Composable
+private fun RoleChoice(text: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 10.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.RadioButton(selected = selected, onClick = null)
+        Spacer(Modifier.size(16.dp))
+        Text(text)
     }
 }
 
@@ -256,7 +285,13 @@ fun PackApplySheet(vm: HfwViewModel, onOpenPacks: () -> Unit, onDismiss: () -> U
             progress != null -> {
                 Text(stringResource(R.string.pack_progress, progress.first, progress.second))
                 Spacer(Modifier.height(8.dp))
-                LinearWavyProgressIndicator(progress = { if (progress.second == 0) 0f else progress.first / progress.second.toFloat() }, modifier = Modifier.fillMaxWidth())
+                // waits for the real value, then glides there instead of jumping
+                val shown by animateFloatAsState(
+                    if (progress.second == 0) 0f else progress.first / progress.second.toFloat(),
+                    animationSpec = tween(450, easing = FastOutSlowInEasing),
+                    label = "packProgress",
+                )
+                LinearWavyProgressIndicator(progress = { shown }, modifier = Modifier.fillMaxWidth())
             }
             noPacks -> {
                 Text(stringResource(R.string.pack_pick_first), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -282,7 +317,7 @@ fun PackApplySheet(vm: HfwViewModel, onOpenPacks: () -> Unit, onDismiss: () -> U
                         plan.unmatched.map { PackRow(it, null, on = false, switchable = false, note = R.string.pack_row_none) } +
                         plan.skipped.map { PackRow(it, null, on = false, switchable = false, note = R.string.pack_row_hand) }
                 }
-                LazyColumn(Modifier.fillMaxWidth().height(320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyColumn(Modifier.nestedScroll(KeepScrollInList).fillMaxWidth().height(320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(rows, key = { it.key }) { row ->
                         val app = vm.find(row.key)
                         // the row opens the icon panel, so any app can get a hand-picked icon before the pack runs; only the switch turns it off
@@ -323,7 +358,11 @@ fun PackApplySheet(vm: HfwViewModel, onOpenPacks: () -> Unit, onDismiss: () -> U
     }
     editing?.let { app ->
         val currentIcon by androidx.compose.runtime.produceState<HfwViewModel.CurrentIcon?>(null, app.key, app.iconRev) {
-            value = if (app.iconChanged) vm.currentIcon(app) else null
+            // an app that already wears an icon starts from it; otherwise from the icon the pack would give it
+            value = if (app.iconChanged) vm.currentIcon(app) else {
+                val m = vm.packPlan?.let { pl -> (pl.matches + pl.excluded).firstOrNull { it.key == app.key } }
+                if (m != null) vm.packIconFor(m.pack, m.drawable) else null
+            }
         }
         ChangeIconSheet(
             app = app,
