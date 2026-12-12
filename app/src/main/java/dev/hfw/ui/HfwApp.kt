@@ -201,8 +201,15 @@ fun HfwApp(vm: HfwViewModel) {
     val savedMessage = stringResource(R.string.module_saved)
     val saveFailed = stringResource(R.string.module_save_failed)
     val moduleOpenFailed = stringResource(R.string.module_open_failed)
+    val message = remember { mutableStateOf<Pair<Int, Int>?>(null) }
     LaunchedEffect(vm) {
-        vm.messages.collect { res -> notify(context.getString(res)) }
+        vm.messages.collect { res ->
+            message.value = (message.value?.first?.plus(1) ?: 0) to res
+        }
+    }
+    val messageText = message.value?.let { stringResource(it.second) }
+    LaunchedEffect(message.value) {
+        messageText?.let(notify)
     }
     // the version is in the name: several copies may end up in Downloads, and the root manager shows the name when installing
     val moduleFileName = "${dev.hfw.Identity.APP_NAME}-SELinux-module-v${dev.hfw.BuildConfig.BUNDLED_MODULE_VERSION}.zip"

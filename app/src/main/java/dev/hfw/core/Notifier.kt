@@ -1,5 +1,6 @@
 package dev.hfw.core
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -336,6 +337,7 @@ internal object Notifier {
     }
 
     /** What PackageManagerService sends after a component/app change; Settings and many apps reload their lists on it. */
+    @SuppressLint("WrongConstant") // Hidden framework flag required for background launcher delivery.
     private fun packageChangedIntent(pkgs: List<String>, profile: UserHandle) {
         val ctx = Runtime.contextOf(null) ?: return
         val be = Runtime.be()

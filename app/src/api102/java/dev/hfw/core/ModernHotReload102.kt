@@ -28,6 +28,7 @@ internal object ModernHotReload102 {
     }
 
     fun onHotReloaded(module: ModernModule, param: XposedModuleInterface.HotReloadedParam) {
+        if (module.apiVersion < XposedInterface.API_102) return
         val handles = param.oldHookHandles.associateBy { it.executable }.toMutableMap()
         val newHandles = mutableListOf<HookHandle>()
         val classLoader = param.oldHookHandles.firstOrNull()?.executable?.declaringClass?.classLoader
