@@ -213,7 +213,7 @@ class AppCatalog(private val ctx: Context, private val client: HookClient) {
 
     private fun profileOf(userId: Int, handle: UserHandle, la: LauncherApps?): AppProfile {
         if (userId == ownUser) return AppProfile.MAIN
-        if (Build.VERSION.SDK_INT >= 31) try {
+        if (Build.VERSION.SDK_INT >= 35) try {
             val type = la?.getLauncherUserInfo(handle)?.userType.orEmpty()
             when {
                 type.contains("CLONE", true) -> return AppProfile.CLONE

@@ -621,6 +621,7 @@ fun SettingsScreen(
         val probe = vm.iconProbe
         val context = androidx.compose.ui.platform.LocalContext.current
         val stateLine = stringResource(R.string.icon_details_state, vm.iconHealth.name)
+        val copiedMessage = stringResource(R.string.icon_details_copied)
         val detailsText = if (probe == null) {
             stateLine
         } else {
@@ -657,7 +658,7 @@ fun SettingsScreen(
                     onClick = {
                         val cm = context.getSystemService(android.content.ClipboardManager::class.java)
                         cm?.setPrimaryClip(android.content.ClipData.newPlainText("HFW Icon Health", detailsText))
-                        android.widget.Toast.makeText(context, context.getString(R.string.icon_details_copied), android.widget.Toast.LENGTH_SHORT).show()
+                        android.widget.Toast.makeText(context, copiedMessage, android.widget.Toast.LENGTH_SHORT).show()
                         showIconDetails = false
                     },
                 ) { Text(stringResource(R.string.icon_details_copy)) }
