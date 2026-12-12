@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -41,9 +40,7 @@ import androidx.compose.material3.Switch
 import dev.hfw.app.IconPackRepo
 import kotlinx.coroutines.launch
 import androidx.compose.material3.Surface
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,6 +97,28 @@ fun ChangeIconSheet(
     needsModuleBanner: Boolean = false,
     onSetupModule: () -> Unit = {},
 ) {
+    SheetShell(onDismiss) { ChangeIconPages(app, packs, current, onApply, onReset, onDismiss, needsModuleBanner, onSetupModule) }
+}
+
+private const val ICON_MAIN = 0
+private const val ICON_SOURCE = 1
+private const val ICON_PACKS = 2
+
+/**
+ * The Change icon pages: the three rows, then one page deeper where the icon comes from (gallery or an icon pack), then the
+ * pack's own icons. Lives in a sheet of its own ([ChangeIconSheet]) or as a page of another sheet.
+ */
+@Composable
+fun ChangeIconPages(
+    app: AppItem,
+    packs: IconPackRepo? = null,
+    current: dev.hfw.HfwViewModel.CurrentIcon? = null,
+    onApply: (fg: Uri?, bg: Uri?, bgColor: Int?, mono: Uri?, fit: Boolean) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+    needsModuleBanner: Boolean = false,
+    onSetupModule: () -> Unit = {},
+) {
     val pkg = app.pkg
     val scheme = MaterialTheme.colorScheme
     val ctx = LocalContext.current
@@ -136,8 +155,8 @@ fun ChangeIconSheet(
         }
     }
     var help by rememberSaveable { mutableStateOf(false) }
-    var sourceMenu by remember { mutableStateOf(false) }
-    var packSheet by remember { mutableStateOf(false) }
+    var iconPage by rememberSaveable { mutableStateOf(ICON_MAIN) }
+    androidx.activity.compose.BackHandler(enabled = iconPage != ICON_MAIN) { iconPage = if (iconPage == ICON_PACKS) ICON_SOURCE else ICON_MAIN }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -169,9 +188,45 @@ fun ChangeIconSheet(
     }
     val showFit = fg != null && fit
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    Paged(iconPage, depth = { it }) { pg ->
+    when (pg) {
+        ICON_SOURCE -> IconSourcePage(
+            onGallery = { iconPage = ICON_MAIN; pick(SLOT_FG) },
+            onPack = { iconPage = ICON_PACKS },
+            onBack = { iconPage = ICON_MAIN },
+        )
+        ICON_PACKS -> if (packs != null) IconPackPage(
+            repo = packs,
+            suggestFor = pkg,
+            onPick = { pack, drawable ->
+                iconPage = ICON_MAIN
+                scope.launch {
+                    val files = withContext(Dispatchers.IO) { packs.export(pack, drawable) }
+                    if (files != null) {
+                        // an adaptive pack icon fills all three rows, a flat one only the icon row; each row stays editable
+                        fit = false
+                        monoSeeded = false
+                        if (files.adaptive) {
+                            fg = files.foreground
+                            mono = files.monochrome
+                            when {
+                                files.backgroundColor != null -> { bgMode = BG_COLOR; bgColor = files.backgroundColor }
+                                files.background != null -> { bgMode = BG_IMAGE; bg = files.background }
+                                else -> { bgMode = BG_OWN; bg = null }
+                            }
+                        } else {
+                            fg = files.flat
+                            mono = null
+                            bg = null
+                            bgMode = BG_OWN
+                        }
+                    }
+                }
+            },
+            onBack = { iconPage = ICON_SOURCE },
+        )
         // same layout as the settings pickers: left title, blocks in the app's card colour, Cancel / Apply at the bottom
-        Column(Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp)) {
+        else -> Column(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     stringResource(R.string.layered_title),
@@ -227,7 +282,7 @@ fun ChangeIconSheet(
                         thumb = fgImg,
                         chosen = fg != null,
                         onClear = { fg = null; fit = false },
-                        onClick = { if (packs != null) sourceMenu = true else pick(SLOT_FG) },
+                        onClick = { if (packs != null) iconPage = ICON_SOURCE else pick(SLOT_FG) },
                     ) {
                         if (fg != null) {
                             Row(
@@ -324,46 +379,7 @@ fun ChangeIconSheet(
             }
             Spacer(Modifier.height(8.dp))
         }
-    }
-    if (sourceMenu) {
-        IconSourceSheet(
-            onGallery = { sourceMenu = false; pick(SLOT_FG) },
-            onPack = { sourceMenu = false; packSheet = true },
-            onDismiss = { sourceMenu = false },
-        )
-    }
-    if (packSheet && packs != null) {
-        IconPackSheet(
-            repo = packs,
-            suggestFor = pkg,
-            onPick = { pack, drawable ->
-                packSheet = false
-                scope.launch {
-                    val files = withContext(Dispatchers.IO) { packs.export(pack, drawable) }
-                    if (files != null) {
-                        // an adaptive pack icon fills all three rows, a flat one only the icon row; each row stays editable
-                        fit = false
-                        monoSeeded = false
-                        if (files.adaptive) {
-                            fg = files.foreground
-                            mono = files.monochrome
-                            when {
-                                files.backgroundColor != null -> { bgMode = BG_COLOR; bgColor = files.backgroundColor }
-                                files.background != null -> { bgMode = BG_IMAGE; bg = files.background }
-                                else -> { bgMode = BG_OWN; bg = null }
-                            }
-                        } else {
-                            fg = files.flat
-                            mono = null
-                            bg = null
-                            bgMode = BG_OWN
-                        }
-                    }
-                }
-            },
-            onDismiss = { packSheet = false },
-        )
-    }
+    } }
     if (help) {
         AlertDialog(
             onDismissRequest = { help = false },

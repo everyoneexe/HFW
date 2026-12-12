@@ -4,6 +4,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -50,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -65,20 +67,6 @@ import kotlinx.coroutines.launch
 private val KeepScrollInList = object : NestedScrollConnection {
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset = available
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity = available
-}
-
-@Composable
-private fun SheetFrame(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(12.dp))
-            CompositionLocalProvider(LocalSegments provides null) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-    }
 }
 
 /** The launcher icon of an installed app, for lists of packs. */
@@ -111,10 +99,10 @@ private fun PackLine(text: String, sub: String? = null, pkg: String? = null, onC
     }
 }
 
-/** Where a new foreground icon comes from. A sheet from the bottom, like every other chooser here. */
+/** Where a new foreground icon comes from: a page of the Change icon sheet. */
 @Composable
-fun IconSourceSheet(onGallery: () -> Unit, onPack: () -> Unit, onDismiss: () -> Unit) {
-    SheetFrame(stringResource(R.string.layered_fg), onDismiss) {
+fun IconSourcePage(onGallery: () -> Unit, onPack: () -> Unit, onBack: () -> Unit) {
+    SheetPage(stringResource(R.string.layered_fg), onBack) {
         RowCard(onClick = onGallery) {
             SettingItem(
                 leadingContent = { RowIcon(Icons.Rounded.Image) },
@@ -132,56 +120,27 @@ fun IconSourceSheet(onGallery: () -> Unit, onPack: () -> Unit, onDismiss: () -> 
     }
 }
 
-/** Picks one icon pack: the ones HFW found, plus a way to add an app by hand when HFW missed the pack. */
+/** Picks an installed app that is an icon pack HFW did not find by itself. [onAdded] runs once the app is accepted as a pack. */
 @Composable
-fun PackChooserSheet(
-    vm: HfwViewModel,
-    title: String,
-    exclude: Set<String>,
-    allowNone: Boolean,
-    onPick: (String?) -> Unit,
-    onDismiss: () -> Unit,
-    manualOnly: Boolean = false,
-) {
-    var packs by remember { mutableStateOf<List<IconPackInfo>?>(null) }
-    var manual by remember { mutableStateOf(manualOnly) }
+private fun ManualPackPage(vm: HfwViewModel, onAdded: () -> Unit, onBack: () -> Unit) {
     var apps by remember { mutableStateOf<List<IconPackInfo>?>(null) }
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val noPackText = stringResource(R.string.pack_not_a_pack)
-    LaunchedEffect(Unit) { packs = vm.installedPacks() }
-    LaunchedEffect(manual) { if (manual && apps == null) apps = vm.installedAppsForPackPicker() }
-
-    SheetFrame(if (manual) stringResource(R.string.pack_add_manual_title) else title, onDismiss) {
-        if (!manual) {
-            LazyColumn(Modifier.nestedScroll(KeepScrollInList).fillMaxWidth().height(380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (allowNone) item { PackLine(stringResource(R.string.pack_none)) { onPick(null) } }
-                val list = packs
-                if (list == null) item { Text(stringResource(R.string.pack_loading)) }
-                else items(list.filter { it.pkg !in exclude }, key = { it.pkg }) { p ->
-                    PackLine(p.label, if (p.pkg in vm.manualPacks) stringResource(R.string.pack_added_by_hand) else null, p.pkg) { onPick(p.pkg) }
-                }
-                item { PackLine(stringResource(R.string.pack_add_manual), stringResource(R.string.pack_add_manual_sub)) { manual = true } }
-            }
-        } else {
-            OutlinedTextField(
-                value = query, onValueChange = { query = it }, singleLine = true,
-                label = { Text(stringResource(R.string.pack_search)) }, modifier = Modifier.fillMaxWidth(),
-            )
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
-            LazyColumn(Modifier.nestedScroll(KeepScrollInList).fillMaxWidth().height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val list = apps
-                if (list == null) item { Text(stringResource(R.string.pack_loading)) }
-                else items(list.filter { it.pkg !in exclude && (query.isBlank() || it.label.contains(query, true) || it.pkg.contains(query, true)) }, key = { it.pkg }) { a ->
-                    PackLine(a.label, a.pkg, a.pkg) {
-                        scope.launch {
-                            if (vm.addManualPack(a.pkg)) onPick(a.pkg) else error = noPackText
-                        }
-                    }
+    LaunchedEffect(Unit) { apps = vm.installedAppsForPackPicker() }
+    SheetPage(stringResource(R.string.pack_add_manual_title), onBack) {
+        SearchPill(query, { query = it }, stringResource(R.string.pack_search))
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        Spacer(Modifier.height(4.dp))
+        LazyColumn(Modifier.nestedScroll(KeepScrollInList).fillMaxWidth().height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val list = apps
+            if (list == null) item { Text(stringResource(R.string.pack_loading)) }
+            else items(list.filter { query.isBlank() || it.label.contains(query, true) || it.pkg.contains(query, true) }, key = { it.pkg }) { a ->
+                PackLine(a.label, a.pkg, a.pkg) {
+                    scope.launch { if (vm.addManualPack(a.pkg)) onAdded() else error = noPackText }
                 }
             }
-            TextButton(onClick = { if (manualOnly) onDismiss() else { manual = false; error = null } }) { Text(stringResource(R.string.pack_back)) }
         }
     }
 }
@@ -189,12 +148,27 @@ fun PackChooserSheet(
 /** The one place that sets the default pack and the fallback packs: every pack found, each with its role. */
 @Composable
 fun PackSettingsSheet(vm: HfwViewModel, onDismiss: () -> Unit) {
-    var packs by remember { mutableStateOf<List<IconPackInfo>?>(null) }
+    SheetShell(onDismiss) { PackSettingsPages(vm, onDone = onDismiss) }
+}
+
+/** The pack list and, one page deeper, the manual add. Lives in a sheet of its own or as a page of another sheet. */
+@Composable
+fun PackSettingsPages(vm: HfwViewModel, onDone: () -> Unit) {
+    var adding by rememberSaveable { mutableStateOf(false) }
     var reload by remember { mutableStateOf(0) }
-    var adding by remember { mutableStateOf(false) }
+    BackHandler(enabled = adding) { adding = false }
+    Paged(adding, depth = { if (it) 1 else 0 }) { manual ->
+        if (manual) ManualPackPage(vm, onAdded = { adding = false; reload++ }, onBack = { adding = false })
+        else PackListPage(vm, reload, onAdd = { adding = true }, onDone = onDone)
+    }
+}
+
+@Composable
+private fun PackListPage(vm: HfwViewModel, reload: Int, onAdd: () -> Unit, onDone: () -> Unit) {
+    var packs by remember { mutableStateOf<List<IconPackInfo>?>(null) }
     var openPack by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(reload) { packs = vm.installedPacks() }
-    SheetFrame(stringResource(R.string.icon_pack_title), onDismiss) {
+    SheetPage(stringResource(R.string.icon_pack_title)) {
         Text(stringResource(R.string.pack_settings_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyColumn(Modifier.nestedScroll(KeepScrollInList).fillMaxWidth().height(380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val list = packs
@@ -203,15 +177,10 @@ fun PackSettingsSheet(vm: HfwViewModel, onDismiss: () -> Unit) {
             else items(list, key = { it.pkg }) { p ->
                 PackRoleRow(vm, p, expanded = openPack == p.pkg, onToggle = { openPack = if (openPack == p.pkg) null else p.pkg })
             }
-            item { PackLine(stringResource(R.string.pack_add_manual), stringResource(R.string.pack_add_manual_sub)) { adding = true } }
+            item { PackLine(stringResource(R.string.pack_add_manual), stringResource(R.string.pack_add_manual_sub)) { onAdd() } }
         }
-        Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.pack_done)) }
+        Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.pack_done)) }
     }
-    if (adding) PackChooserSheet(
-        vm, stringResource(R.string.pack_add_manual_title), exclude = emptySet(), allowNone = false, manualOnly = true,
-        onPick = { adding = false; reload++ },
-        onDismiss = { adding = false },
-    )
 }
 
 @Composable
@@ -268,19 +237,75 @@ private fun RoleChoice(text: String, selected: Boolean, onClick: () -> Unit) {
 
 private class PackRow(val key: String, val pack: String?, val on: Boolean, val switchable: Boolean, val note: Int? = null)
 
-/** Lists every app with what the chosen packs would do to it, and applies it. The packs themselves are chosen in [PackSettingsSheet]. */
+/** Lists every app with what the chosen packs would do to it, and applies it. The packs themselves are set on the Icon packs page. */
 @Composable
-fun PackApplySheet(vm: HfwViewModel, onOpenPacks: () -> Unit, onDismiss: () -> Unit) {
+fun PackApplySheet(vm: HfwViewModel, onDismiss: () -> Unit) {
+    SheetShell(onDismiss) { PackApplyPages(vm, onDismiss) }
+}
+
+private const val APPLY_LIST = 0
+private const val APPLY_EDIT = 1
+private const val APPLY_PACKS = 2
+
+@Composable
+private fun PackApplyPages(vm: HfwViewModel, onDismiss: () -> Unit) {
     // a missing plan is worked out again: first open, a changed choice of packs, after an apply or a removal
     LaunchedEffect(vm.defaultPack, vm.fallbackPacks, vm.packPlan == null, vm.packProgress == null) {
         if (vm.packPlan == null && vm.packProgress == null) vm.computePackPlan()
     }
     val scope = rememberCoroutineScope()
-    var editing by remember { mutableStateOf<dev.hfw.data.AppItem?>(null) }
+    var page by rememberSaveable { mutableStateOf(APPLY_LIST) }
+    var editKey by rememberSaveable { mutableStateOf<String?>(null) }
+    // the list keeps its place while a page above it is open
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    fun backToList() {
+        page = APPLY_LIST
+        // an icon change is written in the background; look again once it has landed
+        scope.launch { kotlinx.coroutines.delay(700); vm.computePackPlan() }
+    }
+    BackHandler(enabled = page != APPLY_LIST) { backToList() }
+    Paged(page, depth = { it }) { pg ->
+        when (pg) {
+            APPLY_EDIT -> {
+                val app = editKey?.let { vm.find(it) }
+                if (app != null) {
+                    val currentIcon by androidx.compose.runtime.produceState<HfwViewModel.CurrentIcon?>(null, app.key, app.iconRev) {
+                        // an app that already wears an icon starts from it; otherwise from the icon the pack would give it
+                        value = if (app.iconChanged) vm.currentIcon(app) else {
+                            val m = vm.packPlan?.let { pl -> (pl.matches + pl.excluded).firstOrNull { it.key == app.key } }
+                            if (m != null) vm.packIconFor(m.pack, m.drawable) else null
+                        }
+                    }
+                    ChangeIconPages(
+                        app = app,
+                        packs = vm.iconPackRepo,
+                        current = currentIcon,
+                        onApply = { fg, bg, bgColor, mono, fit -> vm.setIcon(app, fg, bg, bgColor, mono, fit, false) },
+                        onReset = { vm.resetIcon(app, false) },
+                        onDismiss = { backToList() },
+                        needsModuleBanner = false,
+                        onSetupModule = {},
+                    )
+                }
+            }
+            APPLY_PACKS -> PackSettingsPages(vm, onDone = { page = APPLY_LIST })
+            else -> PackApplyList(vm, listState, onEdit = { editKey = it; page = APPLY_EDIT }, onPacks = { page = APPLY_PACKS }, onDismiss = onDismiss)
+        }
+    }
+}
+
+@Composable
+private fun PackApplyList(
+    vm: HfwViewModel,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    onEdit: (String) -> Unit,
+    onPacks: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val plan = vm.packPlan
     val progress = vm.packProgress
     val noPacks = vm.defaultPack == null && vm.fallbackPacks.isEmpty()
-    SheetFrame(stringResource(R.string.pack_apply_title), onDismiss) {
+    SheetPage(stringResource(R.string.pack_apply_title)) {
         when {
             progress != null -> {
                 Text(stringResource(R.string.pack_progress, progress.first, progress.second))
@@ -296,7 +321,7 @@ fun PackApplySheet(vm: HfwViewModel, onOpenPacks: () -> Unit, onDismiss: () -> U
             noPacks -> {
                 Text(stringResource(R.string.pack_pick_first), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = onOpenPacks, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.pack_open_packs)) }
+                Button(onClick = onPacks, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.pack_open_packs)) }
             }
             vm.packPlanning || plan == null -> {
                 Text(stringResource(R.string.pack_planning))
@@ -317,11 +342,11 @@ fun PackApplySheet(vm: HfwViewModel, onOpenPacks: () -> Unit, onDismiss: () -> U
                         plan.unmatched.map { PackRow(it, null, on = false, switchable = false, note = R.string.pack_row_none) } +
                         plan.skipped.map { PackRow(it, null, on = false, switchable = false, note = R.string.pack_row_hand) }
                 }
-                LazyColumn(Modifier.nestedScroll(KeepScrollInList).fillMaxWidth().height(320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyColumn(Modifier.nestedScroll(KeepScrollInList).fillMaxWidth().height(320.dp), state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(rows, key = { it.key }) { row ->
                         val app = vm.find(row.key)
-                        // the row opens the icon panel, so any app can get a hand-picked icon before the pack runs; only the switch turns it off
-                        RowCard(onClick = if (app != null) ({ editing = app }) else null) {
+                        // the row opens the icon page, so any app can get a hand-picked icon before the pack runs; only the switch turns it off
+                        RowCard(onClick = if (app != null) ({ onEdit(app.key) }) else null) {
                             SettingItem(
                                 leadingContent = { if (app != null) AppIcon(app, 40.dp) },
                                 headlineContent = { Text(app?.label ?: row.key, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontWeight = FontWeight.Medium) },
@@ -344,7 +369,6 @@ fun PackApplySheet(vm: HfwViewModel, onOpenPacks: () -> Unit, onDismiss: () -> U
             }
         }
         if (progress == null) {
-            Spacer(Modifier.height(8.dp))
             Spacer(Modifier.height(4.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.protected_cancel)) }
@@ -355,28 +379,5 @@ fun PackApplySheet(vm: HfwViewModel, onOpenPacks: () -> Unit, onDismiss: () -> U
                 ) { Text(stringResource(R.string.custom_apply)) }
             }
         }
-    }
-    editing?.let { app ->
-        val currentIcon by androidx.compose.runtime.produceState<HfwViewModel.CurrentIcon?>(null, app.key, app.iconRev) {
-            // an app that already wears an icon starts from it; otherwise from the icon the pack would give it
-            value = if (app.iconChanged) vm.currentIcon(app) else {
-                val m = vm.packPlan?.let { pl -> (pl.matches + pl.excluded).firstOrNull { it.key == app.key } }
-                if (m != null) vm.packIconFor(m.pack, m.drawable) else null
-            }
-        }
-        ChangeIconSheet(
-            app = app,
-            packs = vm.iconPackRepo,
-            current = currentIcon,
-            onApply = { fg, bg, bgColor, mono, fit -> vm.setIcon(app, fg, bg, bgColor, mono, fit, false) },
-            onReset = { vm.resetIcon(app, false) },
-            onDismiss = {
-                editing = null
-                // the change is written in the background; look again once it has landed
-                scope.launch { kotlinx.coroutines.delay(700); vm.computePackPlan() }
-            },
-            needsModuleBanner = false,
-            onSetupModule = {},
-        )
     }
 }

@@ -368,7 +368,7 @@ fun SettingsScreen(
                     )
                 }
                 if (choosing) dev.hfw.ui.components.PackSettingsSheet(vm, onDismiss = { choosing = false })
-                if (applying) dev.hfw.ui.components.PackApplySheet(vm, onOpenPacks = { applying = false; choosing = true }, onDismiss = { applying = false })
+                if (applying) dev.hfw.ui.components.PackApplySheet(vm, onDismiss = { applying = false })
             }
 
             // ---- hiding ----

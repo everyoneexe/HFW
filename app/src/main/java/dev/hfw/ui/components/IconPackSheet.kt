@@ -75,25 +75,25 @@ private fun PackThumb(repo: IconPackRepo, pack: String, name: String, size: Dp) 
 }
 
 /**
- * The icon packs on the device, then the icons of the one picked. [suggestFor] is the package whose icon the pack may have
- * a match for (a calendar's match is today's date).
+ * A page of the Change icon sheet: the icon packs on the device, then the icons of the one picked. [suggestFor] is the package
+ * whose icon the pack may have a match for (a calendar's match is today's date).
  */
 @Composable
-fun IconPackSheet(
+fun IconPackPage(
     repo: IconPackRepo,
     suggestFor: String,
     onPick: (pack: String, drawable: String) -> Unit,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
 ) {
     val packs by produceState<List<IconPackInfo>?>(null) { value = withContext(Dispatchers.IO) { repo.installedPacks() } }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.navigationBarsPadding().padding(horizontal = 24.dp)) {
-            val list = packs
-            val pack = list?.firstOrNull { it.pkg == selected }
-            if (pack == null) {
-                Text(stringResource(R.string.icon_pack_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(12.dp))
+    // back from a pack's icons goes to the pack list first; composed after the Change icon handler, so it wins
+    androidx.activity.compose.BackHandler(enabled = selected != null) { selected = null }
+    Column(Modifier.fillMaxWidth()) {
+        val list = packs
+        val pack = list?.firstOrNull { it.pkg == selected }
+        if (pack == null) {
+            SheetPage(stringResource(R.string.icon_pack_title), onBack) {
                 when {
                     list == null -> Unit
                     list.isEmpty() -> Text(
@@ -121,11 +121,11 @@ fun IconPackSheet(
                         }
                     }
                 }
-            } else {
-                PackIcons(repo, pack, suggestFor, onBack = { selected = null }, onPick = { onPick(pack.pkg, it) })
             }
-            Spacer(Modifier.height(16.dp))
+        } else {
+            PackIcons(repo, pack, suggestFor, onBack = { selected = null }, onPick = { onPick(pack.pkg, it) })
         }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -150,13 +150,7 @@ private fun ColumnScope.PackIcons(repo: IconPackRepo, pack: IconPackInfo, sugges
         )
         return
     }
-    OutlinedTextField(
-        value = query,
-        onValueChange = { query = it },
-        singleLine = true,
-        label = { Text(stringResource(R.string.icon_pack_search)) },
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-    )
+    SearchPill(query, { query = it }, stringResource(R.string.icon_pack_search), Modifier.padding(vertical = 8.dp))
     val shown = remember(idx, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) idx.drawables else idx.drawables.filter { q in it.lowercase() }
