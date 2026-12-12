@@ -17,7 +17,11 @@ import dev.hfw.app.ImportFailure
 import dev.hfw.app.ImportResult
 import dev.hfw.app.Services
 import dev.hfw.app.Syncer
+import android.os.Build
+import dev.hfw.app.GlyphColor
 import dev.hfw.app.IconCodec
+import dev.hfw.app.PackIconStyler
+import dev.hfw.app.PackStyle
 import dev.hfw.app.IconPackInfo
 import dev.hfw.app.IconPlan
 import dev.hfw.app.PackApp
@@ -650,6 +654,31 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var defaultPack by mutableStateOf(prefs.defaultPack); private set
     var fallbackPacks by mutableStateOf(prefs.fallbackPacks); private set
     var manualPacks by mutableStateOf(prefs.manualPacks); private set
+    var packStyle by mutableStateOf(prefs.packStyle); private set
+    var packStyleColor by mutableStateOf(prefs.packStyleColor); private set
+
+    fun choosePackStyle(style: PackStyle) { packStyle = style; prefs.packStyle = style }
+    fun choosePackStyleColor(color: Int) { packStyleColor = color; prefs.packStyleColor = color }
+
+    /** The dark and the light tone of the system colour; plain grays where the system has none (before Android 12). */
+    private fun systemTones(): PackIconStyler.Tones = try {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val app = getApplication<Application>()
+            PackIconStyler.Tones(
+                app.getColor(android.R.color.system_accent2_800) or (0xFF shl 24),
+                app.getColor(android.R.color.system_accent2_100) or (0xFF shl 24),
+            )
+        } else PackIconStyler.Tones(GlyphColor.DARK_NEUTRAL, GlyphColor.LIGHT_NEUTRAL)
+    } catch (_: Throwable) { PackIconStyler.Tones(GlyphColor.DARK_NEUTRAL, GlyphColor.LIGHT_NEUTRAL) }
+
+    /** Small pictures of what a few of the planned icons look like in [style], for the style sheet. */
+    suspend fun packStylePreview(style: PackStyle, color: Int): List<android.graphics.Bitmap> = withContext(Dispatchers.IO) {
+        val plan = packPlan ?: return@withContext emptyList()
+        val every = maxOf(1, plan.matches.size / 6)
+        plan.matches.filterIndexed { i, _ -> i % every == 0 }.take(6).mapNotNull { m ->
+            encodePackIcon(m.pack, m.drawable, 128, style, color)?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+        }
+    }
     var packPlan by mutableStateOf<PackPlan?>(null); private set
     var packExcluded by mutableStateOf(prefs.packExcluded); private set
     var packPlanning by mutableStateOf(false); private set
@@ -671,6 +700,16 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     fun packLabel(pkg: String?): String? = pkg?.let {
         try { getApplication<Application>().packageManager.getApplicationInfo(it, 0).loadLabel(getApplication<Application>().packageManager).toString() } catch (_: Throwable) { null }
+    }
+
+    /** Moves a fallback pack one place up (-1) or down (+1) in the order the fallbacks are asked. */
+    fun moveFallbackPack(pkg: String, by: Int) {
+        val list = fallbackPacks.toMutableList()
+        val at = list.indexOf(pkg)
+        val to = at + by
+        if (at < 0 || to !in list.indices) return
+        list.add(to, list.removeAt(at))
+        chooseFallbackPacks(list)
     }
 
     fun chooseDefaultPack(pkg: String?) {
@@ -754,11 +793,16 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun encodePackIcon(pack: String, drawable: String, px: Int): ByteArray? {
+    private fun encodePackIcon(pack: String, drawable: String, px: Int, style: PackStyle = packStyle, fixed: Int = packStyleColor): ByteArray? {
         val icon = iconPackRepo.layers(pack, drawable) ?: return null
         return try {
-            if (icon.flat != null) IconCodec.encodePng(icon.flat, px)
-            else IconCodec.encodeLayered(icon.foreground, icon.background, if (icon.background == null) icon.backgroundColor else null, icon.monochrome, px)
+            if (icon.flat != null) {
+                // in a style other than the launcher's, a flat picture becomes an adaptive icon on a background; otherwise it goes as it is
+                val styled = PackIconStyler.style(icon.flat, style, fixed, systemTones())
+                if (styled != null) {
+                    try { IconCodec.encodeLayered(styled.fg, null, styled.color, styled.mono, px) } finally { styled.fg.recycle(); styled.mono?.recycle() }
+                } else IconCodec.encodePng(icon.flat, px)
+            } else IconCodec.encodeLayered(icon.foreground, icon.background, if (icon.background == null) icon.backgroundColor else null, icon.monochrome, px)
         } finally {
             icon.flat?.recycle(); icon.foreground?.recycle(); icon.background?.recycle(); icon.monochrome?.recycle()
         }

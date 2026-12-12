@@ -153,17 +153,51 @@ private fun PackListPage(vm: HfwViewModel, reload: Int, onAdd: () -> Unit, onDon
             val list = packs
             if (list == null) item { Text(stringResource(R.string.pack_loading)) }
             else if (list.isEmpty()) item { Text(stringResource(R.string.icon_pack_none), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            else items(list, key = { it.pkg }) { p ->
-                PackRoleRow(vm, p, expanded = openPack == p.pkg, onToggle = { openPack = if (openPack == p.pkg) null else p.pkg })
+            else {
+                val def = list.firstOrNull { it.pkg == vm.defaultPack }
+                val fallbacks = vm.fallbackPacks.mapNotNull { pk -> list.firstOrNull { it.pkg == pk } }
+                val unused = list.filter { it.pkg != def?.pkg && it.pkg !in vm.fallbackPacks }
+                val toggle = { pkg: String -> openPack = if (openPack == pkg) null else pkg }
+                item(key = "h_default") { PackHeader(R.string.pack_section_default) }
+                if (def != null) item(key = def.pkg) { PackRoleRow(vm, def, openPack == def.pkg, 0) { toggle(def.pkg) } }
+                else item(key = "e_default") { PackEmpty(R.string.pack_section_default_empty) }
+                item(key = "h_fallback") { PackHeader(R.string.pack_section_fallback) }
+                if (fallbacks.isNotEmpty()) items(fallbacks, key = { it.pkg }) { p -> PackRoleRow(vm, p, openPack == p.pkg, fallbacks.size) { toggle(p.pkg) } }
+                else item(key = "e_fallback") { PackEmpty(R.string.pack_section_fallback_empty) }
+                if (unused.isNotEmpty()) {
+                    item(key = "h_unused") { PackHeader(R.string.pack_section_unused) }
+                    items(unused, key = { it.pkg }) { p -> PackRoleRow(vm, p, openPack == p.pkg, 0) { toggle(p.pkg) } }
+                }
             }
-            item { PackLine(stringResource(R.string.pack_add_manual), stringResource(R.string.pack_add_manual_sub)) { onAdd() } }
+            item(key = "add") { PackLine(stringResource(R.string.pack_add_manual), stringResource(R.string.pack_add_manual_sub)) { onAdd() } }
         }
         Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.pack_done)) }
     }
 }
 
 @Composable
-private fun PackRoleRow(vm: HfwViewModel, p: IconPackInfo, expanded: Boolean, onToggle: () -> Unit) {
+private fun PackHeader(text: Int) {
+    Text(
+        stringResource(text),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 8.dp, top = 8.dp),
+    )
+}
+
+@Composable
+private fun PackEmpty(text: Int) {
+    Text(
+        stringResource(text),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 8.dp),
+    )
+}
+
+/** [fallbackCount] is how many fallback packs there are (0 for a pack that is not one): two or more show the move arrows. */
+@Composable
+private fun PackRoleRow(vm: HfwViewModel, p: IconPackInfo, expanded: Boolean, fallbackCount: Int, onToggle: () -> Unit) {
     val fallbackAt = vm.fallbackPacks.indexOf(p.pkg)
     val isDefault = p.pkg == vm.defaultPack
     val role = when {
@@ -179,7 +213,18 @@ private fun PackRoleRow(vm: HfwViewModel, p: IconPackInfo, expanded: Boolean, on
                     leadingContent = { PackAppIcon(p.pkg) },
                     headlineContent = { Text(p.label, fontWeight = FontWeight.Medium) },
                     supportingContent = { Text(role) },
-                    trailingContent = {},
+                    trailingContent = {
+                        if (fallbackAt >= 0 && fallbackCount > 1) {
+                            Row {
+                                androidx.compose.material3.IconButton(onClick = { vm.moveFallbackPack(p.pkg, -1) }, enabled = fallbackAt > 0) {
+                                    androidx.compose.material3.Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = stringResource(R.string.pack_move_up))
+                                }
+                                androidx.compose.material3.IconButton(onClick = { vm.moveFallbackPack(p.pkg, 1) }, enabled = fallbackAt < fallbackCount - 1) {
+                                    androidx.compose.material3.Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = stringResource(R.string.pack_move_down))
+                                }
+                            }
+                        }
+                    },
                 )
             }
             if (expanded) {

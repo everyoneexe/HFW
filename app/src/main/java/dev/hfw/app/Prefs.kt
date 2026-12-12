@@ -22,6 +22,14 @@ class Prefs(ctx: Context) {
     var defaultPack: String?
         get() = sp.getString("defaultPack", null)
         set(v) = sp.edit().apply { if (v == null) remove("defaultPack") else putString("defaultPack", v) }.apply()
+    /** How a flat pack icon gets a background (see [PackStyle]). */
+    var packStyle: PackStyle
+        get() = enumOf("packStyle", PackStyle.LAUNCHER)
+        set(v) = sp.edit().putInt("packStyle", v.ordinal).apply()
+    /** The colour of [PackStyle.FIXED]. */
+    var packStyleColor: Int
+        get() = sp.getInt("packStyleColor", 0xFF2B2B2B.toInt())
+        set(v) = sp.edit().putInt("packStyleColor", v).apply()
     /** Packs asked next, in order, for apps the default pack has no icon for. */
     var fallbackPacks: List<String>
         get() = sp.getString("fallbackPacks", "")!!.split('\n').filter { it.isNotBlank() }

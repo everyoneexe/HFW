@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.foundation.lazy.items
@@ -339,8 +340,9 @@ fun SettingsScreen(
             // ---- icon packs ----
             if (!system && Caps.icon) item(key = "packs") {
                 var choosing by remember { mutableStateOf(false) }
+                var styling by remember { mutableStateOf(false) }
                 var applying by remember { mutableStateOf(false) }
-                Group(R.string.group_packs, 3) {
+                Group(R.string.group_packs, 4) {
                     InfoRow(
                         icon = Icons.Rounded.Apps,
                         title = stringResource(R.string.pack_settings),
@@ -349,6 +351,21 @@ fun SettingsScreen(
                         } ?: stringResource(R.string.pack_settings_sub),
                         ok = true,
                         onClick = { choosing = true },
+                        chevron = true,
+                    )
+                    InfoRow(
+                        icon = Icons.Rounded.Palette,
+                        title = stringResource(R.string.pack_style),
+                        subtitle = stringResource(
+                            when (vm.packStyle) {
+                                dev.hfw.app.PackStyle.LAUNCHER -> R.string.pack_style_launcher
+                                dev.hfw.app.PackStyle.SYSTEM -> R.string.pack_style_system
+                                dev.hfw.app.PackStyle.FIXED -> R.string.pack_style_fixed
+                                dev.hfw.app.PackStyle.AUTO -> R.string.pack_style_auto
+                            },
+                        ),
+                        ok = true,
+                        onClick = { styling = true },
                         chevron = true,
                     )
                     InfoRow(
@@ -368,6 +385,7 @@ fun SettingsScreen(
                     )
                 }
                 if (choosing) dev.hfw.ui.components.PackSettingsSheet(vm, onDismiss = { choosing = false })
+                if (styling) dev.hfw.ui.components.PackStyleSheet(vm, onDismiss = { styling = false })
                 if (applying) dev.hfw.ui.components.PackApplySheet(vm, onDismiss = { applying = false })
             }
 
