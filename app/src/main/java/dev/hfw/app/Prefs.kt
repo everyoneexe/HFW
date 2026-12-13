@@ -116,6 +116,10 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putBoolean("onlineCategories", v).apply()
 
     /** Ask GitHub once a day whether a newer release exists (see [UpdateChecker]). Off until the person turns it on. */
+    /** Master switch: nothing in this app contacts the internet while it is off (default). */
+    var networkAccess: Boolean
+        get() = sp.getBoolean("networkAccess", false)
+        set(v) = sp.edit().putBoolean("networkAccess", v).apply()
     var updateCheck: Boolean
         get() = sp.getBoolean("updateCheck", false)
         set(v) = sp.edit().putBoolean("updateCheck", v).apply()

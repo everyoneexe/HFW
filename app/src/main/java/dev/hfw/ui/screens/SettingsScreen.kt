@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Image
@@ -599,13 +600,21 @@ fun SettingsScreen(
             // ---- updates ----
             if (system) item(key = "updates") {
                 val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
-                Group(R.string.group_updates, 2) {
+                Group(R.string.group_updates, 3) {
+                    SwitchRow(
+                        icon = Icons.Rounded.Public,
+                        title = stringResource(R.string.network_access),
+                        subtitle = stringResource(R.string.network_access_sub),
+                        checked = vm.networkAccess,
+                        onChange = { vm.chooseNetworkAccess(it) },
+                    )
                     SwitchRow(
                         icon = Icons.Rounded.Download,
                         title = stringResource(R.string.update_auto),
                         subtitle = stringResource(R.string.update_auto_sub),
-                        checked = vm.updateCheck,
+                        checked = vm.updateCheck && vm.networkAccess,
                         onChange = { vm.chooseUpdateCheck(it) },
+                        enabled = vm.networkAccess,
                     )
                     val u = vm.appUpdate
                     InfoRow(
@@ -615,7 +624,8 @@ fun SettingsScreen(
                             else -> stringResource(R.string.update_check_now)
                         },
                         subtitle = when (u) {
-                            HfwViewModel.AppUpdate.Idle -> stringResource(R.string.update_idle, BuildConfig.VERSION_NAME)
+                            HfwViewModel.AppUpdate.Idle -> if (vm.networkAccess) stringResource(R.string.update_idle, BuildConfig.VERSION_NAME) else stringResource(R.string.update_network_off)
+                            is HfwViewModel.AppUpdate.Downloading -> stringResource(R.string.update_downloading, u.percent)
                             HfwViewModel.AppUpdate.Checking -> stringResource(R.string.update_checking)
                             HfwViewModel.AppUpdate.UpToDate -> stringResource(R.string.update_uptodate, BuildConfig.VERSION_NAME)
                             HfwViewModel.AppUpdate.Failed -> stringResource(R.string.update_failed)
@@ -623,7 +633,7 @@ fun SettingsScreen(
                         },
                         ok = u is HfwViewModel.AppUpdate.UpToDate,
                         onClick = {
-                            if (u is HfwViewModel.AppUpdate.Available) runCatching { uriHandler.openUri(u.url) } else vm.checkForUpdate()
+                            if (u is HfwViewModel.AppUpdate.Available) vm.installUpdate() else vm.checkForUpdate()
                         },
                         failIcon = Icons.Rounded.Refresh,
                     )

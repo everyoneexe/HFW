@@ -6,10 +6,13 @@ import java.net.URL
 
 /** What the latest GitHub release says, compared with the installed version. */
 sealed interface UpdateResult {
-    class Available(val tag: String, val url: String) : UpdateResult
+    class Available(val tag: String, val url: String, val apk: ApkAsset? = null) : UpdateResult
     data object UpToDate : UpdateResult
     data object Failed : UpdateResult
 }
+
+/** The APK attached to a release: where it lives, how big it should be and, when GitHub states one, its SHA-256. */
+class ApkAsset(val url: String, val size: Long, val sha256: String?)
 
 /**
  * Asks GitHub whether a newer release exists. It only ever reads: one GET to a fixed address, no body, no cookies, no account,
@@ -67,7 +70,23 @@ object UpdateChecker {
         if (!Versions.isNewer(latest, current)) return UpdateResult.UpToDate
         // only ever offer a page of this project; anything else in the reply is ignored
         val url = o.optString("html_url", "").takeIf { it.startsWith(PAGE) } ?: (PAGE + "releases/latest")
-        return UpdateResult.Available(tag, url)
+        return UpdateResult.Available(tag, url, apkOf(o))
+    }
+
+    /** The first `.apk` asset whose download address is a release download of this project; others are ignored. */
+    private fun apkOf(release: JSONObject): ApkAsset? {
+        val assets = release.optJSONArray("assets") ?: return null
+        for (i in 0 until assets.length()) {
+            val a = assets.optJSONObject(i) ?: continue
+            val url = a.optString("browser_download_url", "")
+            if (!a.optString("name", "").endsWith(".apk", ignoreCase = true)) continue
+            if (!url.startsWith(PAGE + "releases/download/")) continue
+            val size = a.optLong("size", 0L)
+            if (size <= 0L) continue
+            val sha = a.optString("digest", "").removePrefix("sha256:").takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' } }
+            return ApkAsset(url, size, sha)
+        }
+        return null
     }
 }
 

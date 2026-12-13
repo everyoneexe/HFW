@@ -2,12 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Package discovery and optional, user-enabled online category metadata. No network request is made by default. -->
+    <!-- Network is used only after the person turns on "Network access" (off by default) and only reaches GitHub and Google Play, see network_security_config. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
         <intent>
@@ -25,6 +26,8 @@
     <application
         android:name=".app.HfwApplication"
         android:allowBackup="false"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:usesCleartextTraffic="false"
         android:description="@string/xposed_description"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher_default"

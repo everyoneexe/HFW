@@ -251,7 +251,6 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { syncer.sepolicyPendingVersion.collect { sepolicyPendingVersion = it; updateIconHealth() } }
         viewModelScope.launch { syncer.reverted.collect { if (it > 0) _messages.trySend(R.string.msg_reverted) } }
         dev.hfw.app.CalendarRefresh.runAsync(application)
-        checkForUpdate(auto = true)
         refresh()
     }
 
@@ -695,7 +694,16 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         data object Checking : AppUpdate
         data object UpToDate : AppUpdate
         data object Failed : AppUpdate
+        class Downloading(val percent: Int) : AppUpdate
         class Available(val tag: String, val url: String) : AppUpdate
+    }
+
+    /** Master switch for everything that talks to the internet. Off until the person turns it on. */
+    var networkAccess by mutableStateOf(prefs.networkAccess); private set
+    fun chooseNetworkAccess(on: Boolean) {
+        networkAccess = on
+        prefs.networkAccess = on
+        if (on && updateCheck) checkForUpdate(auto = true)
     }
 
     var updateCheck by mutableStateOf(prefs.updateCheck); private set
@@ -712,7 +720,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     /** One request to GitHub; from the button it runs whenever asked, on its own only when allowed and not more than once a day. */
     fun checkForUpdate(auto: Boolean = false) {
-        if (appUpdate is AppUpdate.Checking) return
+        if (!prefs.networkAccess) return
+        if (appUpdate is AppUpdate.Checking || appUpdate is AppUpdate.Downloading) return
         if (auto && (!prefs.updateCheck || System.currentTimeMillis() - prefs.updateCheckedAt < 24 * 3_600_000L)) return
         appUpdate = AppUpdate.Checking
         viewModelScope.launch {
@@ -725,6 +734,41 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    /** Downloads the newest release APK from this project's GitHub page and hands it to the system installer. */
+    fun installUpdate() {
+        if (!prefs.networkAccess || appUpdate is AppUpdate.Downloading || appUpdate is AppUpdate.Checking) return
+        val ctx = getApplication<Application>()
+        if (!dev.hfw.app.UpdateInstaller.mayInstall(ctx)) {
+            dev.hfw.app.UpdateInstaller.openInstallPermission(ctx)
+            _messages.trySend(R.string.update_allow_install)
+            return
+        }
+        viewModelScope.launch {
+            appUpdate = AppUpdate.Checking
+            val found = withContext(Dispatchers.IO) { dev.hfw.app.UpdateChecker.check(BuildConfig.VERSION_NAME) }
+            if (found !is dev.hfw.app.UpdateResult.Available) {
+                appUpdate = if (found is dev.hfw.app.UpdateResult.UpToDate) AppUpdate.UpToDate else AppUpdate.Failed
+                return@launch
+            }
+            val available = AppUpdate.Available(found.tag, found.url)
+            val asset = found.apk
+            if (asset == null) {
+                appUpdate = available
+                _messages.trySend(R.string.update_no_apk)
+                return@launch
+            }
+            appUpdate = AppUpdate.Downloading(0)
+            val file = withContext(Dispatchers.IO) {
+                dev.hfw.app.UpdateInstaller.download(ctx, asset) { p -> if (appUpdate is AppUpdate.Downloading) appUpdate = AppUpdate.Downloading(p) }
+            }
+            appUpdate = if (file == null) AppUpdate.Failed else available
+            if (file != null) dev.hfw.app.UpdateInstaller.install(ctx, file)
+        }
+    }
+
+    // Declared after the state it touches: initializers run in order, so this must stay below `appUpdate` and `updateCheck`.
+    init { checkForUpdate(auto = true) }
 
     var keepCalendarIcons by mutableStateOf(prefs.keepCalendarIcons); private set
     fun chooseKeepCalendarIcons(on: Boolean) {
