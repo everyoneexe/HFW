@@ -150,7 +150,7 @@ class PlayCategoryBackendTest {
         val dir = Files.createTempDirectory("hfw-play-count-limit").toFile()
         try {
             val file = File(dir, "categories.json")
-            val apps = (0..10_000).map { index -> app("com.p" + "%05d".format(index), "SOCIAL") }
+            val apps = (0..10_000).map { index -> app("com.p" + index.toString().padStart(5, '0'), "SOCIAL") }
             val backend = PlayCategoryBackend(file, enabled = { true }, now = { 1L }, details = { apps })
             val result = categories(backend, apps.map { it.packageName })
             assertEquals(10_000, result.size)
