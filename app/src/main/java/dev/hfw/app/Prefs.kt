@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.res.Configuration
 import dev.hfw.data.ActivityEntry
 import dev.hfw.data.ActivityKind
-import dev.hfw.data.AppIconPreset
 import dev.hfw.data.AppSort
 import dev.hfw.data.IconSize
 import dev.hfw.data.ThemeMode
@@ -19,6 +18,59 @@ class Prefs(ctx: Context) {
     private inline fun <reified E : Enum<E>> enumOf(key: String, def: E): E =
         enumValues<E>().getOrElse(sp.getInt(key, def.ordinal)) { def }
 
+    /** The icon pack applied to every app it has an icon for (package name), or null. */
+    var defaultPack: String?
+        get() = sp.getString("defaultPack", null)
+        set(v) = sp.edit().apply { if (v == null) remove("defaultPack") else putString("defaultPack", v) }.apply()
+    /** How a flat pack icon gets a background (see [PackStyle]). */
+    var packStyle: PackStyle
+        get() = enumOf("packStyle", PackStyle.LAUNCHER)
+        set(v) = sp.edit().putInt("packStyle", v.ordinal).apply()
+    /** What happens to pack icons that are filled tiles when a style gives icons a background. */
+    var packTilePolicy: TilePolicy
+        get() = enumOf("packTilePolicy", TilePolicy.NEUTRAL)
+        set(v) = sp.edit().putInt("packTilePolicy", v.ordinal).apply()
+    /** The colour of [PackStyle.FIXED]. */
+    /** Keep the day number of pack calendar icons current (see [CalendarRefresh]). */
+    var keepCalendarIcons: Boolean
+        get() = sp.getBoolean("keepCalendarIcons", true)
+        set(v) = sp.edit().putBoolean("keepCalendarIcons", v).apply()
+
+    /** Apps wearing a day-by-day calendar icon: "userId:pkg" to "pack|format" (see [CalendarFamilies]). */
+    var calendarIcons: Map<String, String>
+        get() = sp.getString("calendarIcons", "")!!.lines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to it[1] } }.toMap()
+        set(v) = sp.edit().putString("calendarIcons", v.entries.joinToString("\n") { "${it.key}\t${it.value}" }).apply()
+
+    /** Icon packs whose icons are drawn on a rounded square tile instead of the launcher's shape. */
+    var packSquare: Set<String>
+        get() = sp.getString("packSquare", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
+        set(v) = sp.edit().putString("packSquare", v.joinToString("\n")).apply()
+
+    /** Year * 1000 + day of year of the last finished calendar refresh. */
+    var calendarStamp: Int
+        get() = sp.getInt("calendarStamp", 0)
+        set(v) = sp.edit().putInt("calendarStamp", v).apply()
+
+    var packStyleColor: Int
+        get() = sp.getInt("packStyleColor", 0xFF2B2B2B.toInt())
+        set(v) = sp.edit().putInt("packStyleColor", v).apply()
+    /** Packs asked next, in order, for apps the default pack has no icon for. */
+    var fallbackPacks: List<String>
+        get() = sp.getString("fallbackPacks", "")!!.split('\n').filter { it.isNotBlank() }
+        set(v) = sp.edit().putString("fallbackPacks", v.joinToString("\n")).apply()
+    /** Apps the person added as icon packs by hand because HFW did not find them. */
+    var manualPacks: Set<String>
+        get() = sp.getString("manualPacks", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
+        set(v) = sp.edit().putString("manualPacks", v.joinToString("\n")).apply()
+    /** Apps the person switched off in the pack list ("userId:pkg"): a bulk apply leaves them alone. */
+    var packExcluded: Set<String>
+        get() = sp.getString("packExcluded", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
+        set(v) = sp.edit().putString("packExcluded", v.joinToString("\n")).apply()
+    /** "userId:pkg" -> the pack that supplied that app's icon. Icons chosen by hand are not in here and are never overwritten. */
+    var packIcons: Map<String, String>
+        get() = sp.getString("packIcons", "")!!.lines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to it[1] } }.toMap()
+        set(v) = sp.edit().putString("packIcons", v.entries.joinToString("\n") { "${it.key}\t${it.value}" }).apply()
+
     var themeMode: ThemeMode
         get() = enumOf("theme", ThemeMode.SYSTEM)
         set(v) = sp.edit().putInt("theme", v.ordinal).apply()
@@ -32,21 +84,6 @@ class Prefs(ctx: Context) {
     var customColor: Int
         get() = sp.getInt("customColor", 0xFF4F7CAC.toInt())
         set(v) = sp.edit().putInt("customColor", v).apply()
-    var appIconPreset: AppIconPreset
-        get() = enumOf("appIconPreset", AppIconPreset.DEFAULT)
-        set(v) = sp.edit().putInt("appIconPreset", v.ordinal).apply()
-    var appIconNoBg: Boolean
-        get() = sp.getBoolean("appIconNoBg", false)
-        set(v) = sp.edit().putBoolean("appIconNoBg", v).apply()
-    var customIconBg: Int
-        get() = sp.getInt("customIconBg", AppIconPreset.DEFAULT.bg)
-        set(v) = sp.edit().putInt("customIconBg", v).apply()
-    var customIconOutline: Int
-        get() = sp.getInt("customIconOutline", AppIconPreset.DEFAULT.outline)
-        set(v) = sp.edit().putInt("customIconOutline", v).apply()
-    var customIconFill: Int
-        get() = sp.getInt("customIconFill", AppIconPreset.DEFAULT.fill)
-        set(v) = sp.edit().putInt("customIconFill", v).apply()
     var palette: Int
         get() = sp.getInt("palette", 0)
         set(v) = sp.edit().putInt("palette", v).apply()
@@ -77,6 +114,18 @@ class Prefs(ctx: Context) {
     var onlineCategories: Boolean
         get() = sp.getBoolean("onlineCategories", false)
         set(v) = sp.edit().putBoolean("onlineCategories", v).apply()
+
+    /** Ask GitHub once a day whether a newer release exists (see [UpdateChecker]). Off until the person turns it on. */
+    var updateCheck: Boolean
+        get() = sp.getBoolean("updateCheck", false)
+        set(v) = sp.edit().putBoolean("updateCheck", v).apply()
+    var updateCheckedAt: Long
+        get() = sp.getLong("updateCheckedAt", 0L)
+        set(v) = sp.edit().putLong("updateCheckedAt", v).apply()
+    /** The newer release found by the last check ("tag\turl"), or empty. */
+    var updateFound: String
+        get() = sp.getString("updateFound", "")!!
+        set(v) = sp.edit().putString("updateFound", v).apply()
 
     var showSystemApps: Boolean
         get() = sp.getBoolean("showSystemApps", false)

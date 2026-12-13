@@ -150,7 +150,7 @@ class PlayCategoryBackend(
                 val mask = item.getInt("mask")
                 val category = item.getString("category")
                 val fetchedAt = item.getLong("fetchedAt")
-                require(mask in 1..HideCategory.ALL)
+                require(mask != 0 && (mask and HideCategory.CATEGORIES.inv()) == 0)
                 require(category.isNotBlank())
                 require(fetchedAt >= 0)
                 out[key] = CacheEntry(mask, category, fetchedAt)

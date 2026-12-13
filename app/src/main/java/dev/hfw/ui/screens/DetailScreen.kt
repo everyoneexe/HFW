@@ -72,10 +72,7 @@ import dev.hfw.data.AppProfile
 import dev.hfw.data.Caps
 import dev.hfw.data.IconHealth
 import dev.hfw.state.Overlay
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import dev.hfw.ui.components.AppIcon
-import dev.hfw.ui.components.IconPickerSheet
 import dev.hfw.ui.components.Pill
 import dev.hfw.ui.components.RenameSheet
 import dev.hfw.ui.components.SectionTitle
@@ -137,17 +134,6 @@ fun DetailScreen(
     val requestHide: (Boolean) -> Unit = { hide ->
         if (hide && isSelf && !vm.hideSelfWarning) pendingRisky = 3 else vm.setHidden(app, hide)
     }
-    var pendingIconKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingIconAll by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        val key = pendingIconKey
-        val all = pendingIconAll
-        pendingIconKey = null
-        if (uri != null && key != null) {
-            vm.find(key)?.let { vm.setIconFromUri(it, uri, all) }
-        }
-    }
-
     val density = androidx.compose.ui.platform.LocalDensity.current
     val scroll = rememberScrollState()
     val statusPx = WindowInsets.statusBars.getTop(density)
@@ -329,7 +315,7 @@ fun DetailScreen(
             SectionTitle(stringResource(R.string.detail_actions))
 
             if (Caps.hide) {
-                if (vm.advancedMode && !isSelf) {
+                if (!isSelf) {
                     HideScopeCard(vm, app, onToggleHide = requestHide)
                 } else {
                     ActionCard(
@@ -345,6 +331,8 @@ fun DetailScreen(
                 Spacer(Modifier.height(12.dp))
             }
             if (Caps.icon) {
+                val appCtx = androidx.compose.ui.platform.LocalContext.current
+                val ownChoices = remember(app.pkg) { dev.hfw.app.AdaptiveInfo.hasIconChoices(appCtx.packageManager, app.pkg) }
                 ActionCard(
                     icon = Icons.Rounded.Image,
                     title = stringResource(R.string.action_icon),
@@ -354,6 +342,7 @@ fun DetailScreen(
                         app.iconChanged && (vm.iconHealth == IconHealth.UNKNOWN || vm.iconHealth == IconHealth.REBOOT_NEEDED) -> stringResource(R.string.icon_status_waiting)
                         app.iconChanged && app.iconStatus == Overlay.OK -> stringResource(R.string.icon_status_verified)
                         app.iconChanged -> stringResource(R.string.action_icon_pending)
+                        ownChoices -> stringResource(R.string.action_icon_own_choices)
                         else -> stringResource(R.string.action_icon_default)
                     },
                     onClick = {
@@ -478,18 +467,19 @@ fun DetailScreen(
         RenameSheet(app = app, onSave = { vm.setCustomLabel(app, it, applyAll) }, onDismiss = { showRename = false })
     }
     if (showIcons) {
-        IconPickerSheet(
+        val currentIcon by androidx.compose.runtime.produceState<dev.hfw.HfwViewModel.CurrentIcon?>(null, app.key, app.iconRev) {
+            value = if (app.iconChanged) vm.currentIcon(app) else null
+        }
+        dev.hfw.ui.components.ChangeIconSheet(
             app = app,
-            onGallery = {
-                pendingIconKey = app.key
-                pendingIconAll = applyAll
-                picker.launch("image/*")
-                showIcons = false
-            },
+            packs = vm.iconPackRepo,
+            current = currentIcon,
+            onApply = { fg, bg, bgColor, mono, fit -> vm.setIcon(app, fg, bg, bgColor, mono, fit, applyAll) },
             onReset = { vm.resetIcon(app, applyAll) },
             onDismiss = { showIcons = false },
             needsModuleBanner = vm.iconHealth == IconHealth.MODULE_MISSING || vm.iconHealth == IconHealth.INSTALLED_INEFFECTIVE,
             onSetupModule = onShowModule,
+            calendarPage = dev.hfw.ui.components.rememberCalendarPage(vm) { pack, format -> vm.setCalendarIcon(app, pack, format, applyAll) },
         )
     }
 }
