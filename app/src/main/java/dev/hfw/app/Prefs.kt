@@ -73,6 +73,10 @@ class Prefs(ctx: Context) {
     var advancedMode: Boolean
         get() = sp.getBoolean("advancedMode", false)
         set(v) = sp.edit().putBoolean("advancedMode", v).apply()
+    /** Backend gate only; no UI is wired yet. Offline unless explicitly enabled by a future settings control. */
+    var onlineCategories: Boolean
+        get() = sp.getBoolean("onlineCategories", false)
+        set(v) = sp.edit().putBoolean("onlineCategories", v).apply()
 
     var showSystemApps: Boolean
         get() = sp.getBoolean("showSystemApps", false)
