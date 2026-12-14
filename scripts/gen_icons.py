@@ -24,15 +24,37 @@ OPAL = ["E06C9A", "9A74E0", "4F9BE6"]
 LEGACY_OPAL = ["F4B6C8", "C9B3F0", "A9D2F5"]
 MARKS = ["opal", "black", "white"]
 
-# 3 backgrounds: id, English name, colour. The first one is the default icon (alias .LauncherDefault).
-# Every background combines with every mark (3 x 3 = 9 icons); the person judges what looks good.
+# 25 backgrounds: id, English name, colour. The first one is the default icon (alias .LauncherDefault).
+# Every background combines with every mark (25 x 3 = 75 icons); the person judges what looks good.
 BACKGROUNDS = [
     # dusty, deeper tones: opal and white read, most also black
     ("default", "Light gray", "EEEEEE"),
     ("kadife", "Velvet", "5E4B6B"),
     ("incir", "Fig", "6E4A66"),
+    ("gece_sisi", "Night mist", "3A4560"),
+    ("duman_moru", "Smoke violet", "6B5B8C"),
+    ("sis_mavisi", "Fog blue", "56708F"),
+    ("adacayi", "Sage", "5F7F6E"),
+    ("yosun", "Moss", "4F6B57"),
+    ("petrol", "Petrol", "4A7A82"),
+    ("kuru_gul", "Dried rose", "8A5566"),
+    ("kil", "Clay", "9A6A5E"),
+    ("cay", "Tea", "6F6A4A"),
     # mid tones: black and white read
+    ("pembe_toz", "Dusty pink", "B77B8E"),
+    ("wisteria", "Wisteria", "9D86BF"),
+    ("yalin_sis", "Slate mist", "8A93A8"),
+    ("somon", "Salmon", "C47F72"),
+    ("orkide", "Orchid", "A774B0"),
+    ("kantaron", "Cornflower", "6B94D1"),
     # light pastels: black reads
+    ("toz_gul", "Rose milk", "F6E3E8"),
+    ("sut_lila", "Milk lilac", "E7DDF7"),
+    ("nane", "Mint", "DDF2E6"),
+    ("seftali", "Peach", "FCE3D3"),
+    ("bulut", "Cloud", "DCEBFA"),
+    ("vanilya", "Vanilla", "FAF2D2"),
+    ("lavanta", "Lavender", "ECE6FA"),
 ]
 
 def lum(h):
