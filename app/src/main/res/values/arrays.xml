@@ -8,5 +8,6 @@
         <item>com.miui.home</item>
         <item>com.teslacoilsw.launcher</item>
         <item>app.lawnchair</item>
+        <item>com.android.settings</item>
     </string-array>
 </resources>
