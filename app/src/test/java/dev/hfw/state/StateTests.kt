@@ -98,6 +98,67 @@ class StateTests {
         assertEquals(listOf(Op.Hide(0, "x.a.b", true), Op.Forget("a.b")), q2)
     }
 
+    @Test fun queuePreservesGlobalIconAndProfileResetOrdering() {
+        val base = reduce(StateData(), Op.Icon("com.app", 7L))
+        val ops = listOf(
+            Op.Icon("com.app", 0L),
+            Op.Icon("com.app", 0L, user = 0),
+            Op.Icon("com.app", 8L),
+        )
+        val expected = reduce(base, *ops.toTypedArray())
+        val replayed = reduce(base, *PendingQueue.coalesce(ops).toTypedArray())
+        assertEquals(Canonical.hash(expected), Canonical.hash(replayed))
+        assertEquals(expected.icons, replayed.icons)
+    }
+
+    @Test fun iconQueueCoalescingMatchesOrderedReplayForShortSequences() {
+        val choices = listOf(
+            Op.Icon("com.app", 0L),
+            Op.Icon("com.app", 8L),
+            Op.Icon("com.app", 0L, user = 0),
+            Op.Icon("com.app", 9L, user = 0),
+        )
+        val bases = listOf(
+            StateData(),
+            StateData(apps = mapOf("com.app" to AppRule(iconRev = 7L))),
+            StateData(
+                apps = mapOf("com.app" to AppRule(iconRev = 7L)),
+                icons = mapOf(0 to mapOf("com.app" to AppRule(iconRev = 6L))),
+            ),
+        )
+        for (base in bases) for (length in 1..4) for (bits in 0 until (1 shl (2 * length))) {
+            val ops = List(length) { index -> choices[(bits shr (2 * index)) and 3] }
+            val queued = PendingQueue.coalesce(ops)
+            val expected = reduce(base, *ops.toTypedArray())
+            val replayed = reduce(base, *queued.toTypedArray())
+            assertEquals("base=$base ops=$ops queued=$queued", expected, replayed)
+        }
+    }
+
+    @Test fun exactDuplicateIconsCoalesceAcrossNonIconOpsWithoutChangingReplay() {
+        val reset = Op.Icon("com.app", 0L, user = 0)
+        val cleanup = Op.Icon("com.other", 0L, user = 10, cleanup = true)
+        val ops = listOf(
+            reset,
+            Op.Name("com.unrelated", "Name"),
+            reset,
+            Op.Hide(0, "com.other", true),
+            cleanup,
+            Op.HideScope(10, "com.other", HideScope.LAUNCHER),
+            cleanup,
+        )
+        val queued = PendingQueue.coalesce(ops)
+        assertEquals(1, queued.count { it == reset })
+        assertEquals(1, queued.count { it == cleanup })
+        val base = StateData(
+            apps = mapOf("com.app" to AppRule(iconRev = 7L)),
+            icons = mapOf(10 to mapOf(
+                "com.other" to AppRule(iconRev = 8L, overlayRev = 8L, overlayStatus = Overlay.OK),
+            )),
+        )
+        assertEquals(reduce(base, *ops.toTypedArray()), reduce(base, *queued.toTypedArray()))
+    }
+
     @Test fun replaceSupersedesEarlierOps() {
         val r = Op.Replace(StateData())
         val q = PendingQueue.coalesce(listOf(Op.Name("a.b", "1"), r, Op.Hide(0, "c.d", true)))
@@ -120,6 +181,30 @@ class StateTests {
         assertNull(lenient.hide[0]?.get("bad.val"))
         assertEquals("Good", lenient.apps["ok.pkg"]?.label)
         assertNull(lenient.apps["bad.pkg"])
+    }
+
+    @Test fun sameRevisionGlobalIconReaddSchedulesOverlayRebuild() {
+        val before = StateData(apps = mapOf(
+            "com.app" to AppRule(iconRev = 8L, overlayRev = 8L, overlayStatus = Overlay.OK),
+        ))
+        val after = reduce(before, Op.Forget("com.app"), Op.Icon("com.app", 8L))
+        assertEquals(0L, after.apps["com.app"]?.overlayRev)
+        assertEquals(Canonical.hash(before), Canonical.hash(after))
+        assertEquals(setOf("com.app"), Diff.between(before, after).icons)
+    }
+
+    @Test fun sameRevisionProfileIconReaddSchedulesOverlayRebuild() {
+        val before = StateData(icons = mapOf(0 to mapOf(
+            "com.app" to AppRule(iconRev = 8L, overlayRev = 8L, overlayStatus = Overlay.OK),
+        )))
+        val after = reduce(
+            before,
+            Op.Icon("com.app", 0L, user = 0, cleanup = true),
+            Op.Icon("com.app", 8L, user = 0),
+        )
+        assertEquals(0L, after.icons[0]?.get("com.app")?.overlayRev)
+        assertEquals(Canonical.hash(before), Canonical.hash(after))
+        assertEquals(setOf(0 to "com.app"), Diff.between(before, after).iconUsers)
     }
 
     @Test fun diffDetectsHideAutoNameAndIconChanges() {

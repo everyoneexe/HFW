@@ -49,6 +49,41 @@ class LegacyIconTransitionsTest {
         assertTrue((0 to "com.app") in diff.iconUsers)
     }
 
+    @Test fun removalOnlyLedgerDoesNotBlockAnExplicitInheritedReset() {
+        val before = StateData(
+            apps = mapOf("com.app" to AppRule(iconRev = 7L)),
+            icons = mapOf(0 to mapOf("com.app" to AppRule(iconRev = 0L, changedAt = 0L))),
+        )
+        val after = StateData(
+            apps = mapOf("com.app" to AppRule(iconRev = 7L)),
+            icons = mapOf(0 to mapOf("com.app" to AppRule(iconRev = 0L, changedAt = 100L))),
+        )
+        val diff = Diff.between(before, after)
+        assertTrue((0 to "com.app") in diff.iconUsers)
+        assertEquals(setOf(0 to "com.app"), LegacyIconTransitions.profileResets(before, after, diff.iconUsers))
+    }
+
+    @Test fun removalOnlyLedgerDisappearingDoesNotCreateResetWork() {
+        val before = StateData(
+            apps = mapOf("com.app" to AppRule(iconRev = 7L)),
+            icons = mapOf(0 to mapOf("com.app" to AppRule(iconRev = 0L, changedAt = 0L))),
+        )
+        val after = StateData(apps = mapOf("com.app" to AppRule(iconRev = 7L)))
+        val diff = Diff.between(before, after)
+        assertTrue(diff.iconUsers.isEmpty())
+        assertTrue(LegacyIconTransitions.profileResets(before, after, diff.iconUsers).isEmpty())
+    }
+
+    @Test fun explicitResetRemovalRefreshesTheInheritedGlobalIcon() {
+        val before = StateData(
+            apps = mapOf("com.app" to AppRule(iconRev = 7L)),
+            icons = mapOf(0 to mapOf("com.app" to AppRule(iconRev = 0L, changedAt = 100L))),
+        )
+        val after = StateData(apps = mapOf("com.app" to AppRule(iconRev = 7L)))
+        val diff = Diff.between(before, after)
+        assertEquals(setOf(0 to "com.app"), LegacyIconTransitions.profileResets(before, after, diff.iconUsers))
+    }
+
     @Test fun explicitResetRequiresAZeroRuleWithTimestamp() {
         assertTrue(LegacyIconTransitions.isExplicitReset(AppRule(iconRev = 0L, changedAt = 1L)))
         assertTrue(!LegacyIconTransitions.isExplicitReset(AppRule(iconRev = 7L, changedAt = 1L)))

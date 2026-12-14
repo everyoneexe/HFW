@@ -32,8 +32,8 @@ object BackupManager {
     private const val RULES_ENTRY = "rules.json"
     private const val MANIFEST_ENTRY = "manifest.json"
     private const val ICONS_PREFIX = "icons/"
-    private const val MAX_TOTAL_BYTES = 16 * 1024 * 1024
-    private const val MAX_ENTRIES = Limits.MAX_PACKAGES + 16
+    internal const val MAX_TOTAL_BYTES = 16 * 1024 * 1024
+    internal const val MAX_ENTRIES = Limits.MAX_PACKAGES + 16
 
     /** [appVersion] and [now] only go into the informational manifest. */
     fun exportZip(
@@ -48,6 +48,8 @@ object BackupManager {
             val rules = StateCodec.encodeText(snap.state, includeRuntime = false).toByteArray(Charsets.UTF_8)
             // Never write an archive that importZip would refuse: apply the same limits up front.
             if (snap.oversized > 0) return ExportResult(ExportFailure.ICON_TOO_LARGE)
+            if (snap.tooLarge) return ExportResult(ExportFailure.TOO_LARGE)
+            if (snap.incomplete > 0) return ExportResult(ExportFailure.IO)
             if (icons.size + 2 > MAX_ENTRIES) return ExportResult(ExportFailure.TOO_MANY_ENTRIES)
             if (rules.size > Limits.MAX_RULES_BYTES) return ExportResult(ExportFailure.TOO_LARGE)
             val manifest = JSONObject()
@@ -115,18 +117,21 @@ object BackupManager {
                     name.startsWith(ICONS_PREFIX) -> {
                         val fileName = name.removePrefix(ICONS_PREFIX)
                         if (!isValidIconFileName(fileName)) {
+                            val skipped = drainBounded(zis, MAX_TOTAL_BYTES - totalBytes) ?: return ImportResult(ImportFailure.TOO_LARGE)
+                            totalBytes += skipped
                             zis.closeEntry()
                             continue
                         }
                         val bytes = readBounded(zis, Limits.MAX_ICON_BYTES)
-                        if (bytes == null) {
-                            // one oversized icon is skipped (and counted as dropped by the store), not a reason to refuse the whole file
-                            zis.closeEntry()
-                            continue
-                        }
+                        if (bytes == null) return ImportResult(ImportFailure.TOO_LARGE)
                         totalBytes += bytes.size
                         if (totalBytes > MAX_TOTAL_BYTES) return ImportResult(ImportFailure.TOO_LARGE)
                         if (bytes.isNotEmpty() && validatePng(bytes)) icons[fileName] = bytes
+                    }
+                    else -> {
+                        // Unknown entries are tolerated, but their decompressed bytes still count against the same budget.
+                        val skipped = drainBounded(zis, MAX_TOTAL_BYTES - totalBytes) ?: return ImportResult(ImportFailure.TOO_LARGE)
+                        totalBytes += skipped
                     }
                 }
                 zis.closeEntry()
@@ -155,6 +160,17 @@ object BackupManager {
         val sep = base.indexOf('_')
         val pkg = if (sep > 0 && base.substring(0, sep).toIntOrNull() != null) base.substring(sep + 1) else base
         return Pkg.isValid(pkg)
+    }
+
+    private fun drainBounded(input: InputStream, maxBytes: Int): Int? {
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n <= 0) return total
+            total += n
+            if (total > maxBytes) return null
+        }
     }
 
     private fun readBounded(input: InputStream, maxBytes: Int): ByteArray? {

@@ -125,6 +125,8 @@ class RuleStore(private val dir: File) {
         if (q.size > PendingQueue.MAX) {
             // Replace carries the state, but not the forced launcher work. Keep the bounded refresh chunks behind it.
             q = listOf(Op.Replace(next)) + q.filterIsInstance<Op.Refresh>()
+            // An enormous refresh can exceed the limit even after the state was folded into Replace.
+            if (q.size > PendingQueue.MAX) { rollback(); return false }
         }
         if (!persist(next, q, allowOversizedShrink = true)) { rollback(); return false }
         state = next
@@ -241,12 +243,20 @@ class RuleStore(private val dir: File) {
     fun fullReplace(): Op.Replace = Op.Replace(state)
 
     /** Rules and active icon PNGs for backup export. [oversized] counts active icons that were too big to read (the export must fail, not drop them). */
-    class BackupSnapshot(val state: StateData, val icons: Map<String, ByteArray>, val oversized: Int)
+    class BackupSnapshot(
+        val state: StateData,
+        val icons: Map<String, ByteArray>,
+        val oversized: Int,
+        val incomplete: Int = 0,
+        val tooLarge: Boolean = false,
+    )
 
     /** Consistent snapshot of rules and active icon PNGs for backup export. */
     fun exportSnapshot(): BackupSnapshot = synchronized(lock) {
         val snap = state
         var oversized = 0
+        var tooLarge = false
+        var totalBytes = 0L
         val out = LinkedHashMap<String, ByteArray>()
         iconsDir().listFiles()?.forEach { f ->
             if (!f.isFile || !f.name.endsWith(".png")) return@forEach
@@ -260,9 +270,25 @@ class RuleStore(private val dir: File) {
             }
             if (!active) return@forEach
             if (f.length() > Limits.MAX_ICON_BYTES) { oversized++; return@forEach }
-            runCatching { out[f.name] = f.readBytes() }
+            if (tooLarge) return@forEach
+            if (out.size + 2 >= BackupManager.MAX_ENTRIES || totalBytes + f.length() > BackupManager.MAX_TOTAL_BYTES) {
+                tooLarge = true
+                return@forEach
+            }
+            val bytes = runCatching { f.readBytes() }.getOrNull() ?: return@forEach
+            totalBytes += bytes.size
+            if (totalBytes > BackupManager.MAX_TOTAL_BYTES) {
+                tooLarge = true
+            } else {
+                out[f.name] = bytes
+            }
         }
-        BackupSnapshot(snap, out, oversized)
+        var incomplete = 0
+        for ((pkg, rule) in snap.apps) if (rule.iconRev > 0L && "$pkg.png" !in out) incomplete++
+        for ((uid, byPkg) in snap.icons) for ((pkg, rule) in byPkg) {
+            if (rule.iconRev > 0L && "${uid}_$pkg.png" !in out) incomplete++
+        }
+        BackupSnapshot(snap, out, oversized, incomplete, tooLarge)
     }
 
     /**
@@ -358,7 +384,10 @@ class RuleStore(private val dir: File) {
             val combined = root.toString().toByteArray(Charsets.UTF_8)
             dir.mkdirs()
             val rf = rulesFile()
-            if (rf.isFile) DurableFiles.writeAtomically(rulesBackupFile().path, rf.readBytes())
+            // A recovered corrupt/newer primary must not overwrite the valid backup before the next durable write.
+            if (rf.isFile && StateCodec.decodeText(rf.readText(), strict = false) != null) {
+                DurableFiles.writeAtomically(rulesBackupFile().path, rf.readBytes())
+            }
             // The authoritative state and queue now share one atomic file. pending.json is only a downgrade mirror.
             DurableFiles.writeAtomically(rf.path, combined)
             writeLegacyPendingMirror(q)

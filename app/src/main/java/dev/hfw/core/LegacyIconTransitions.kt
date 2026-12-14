@@ -16,7 +16,12 @@ internal object LegacyIconTransitions {
             val afterRule = after.icons[uid]?.get(pkg)
             if (afterRule != null && afterRule.iconRev > 0L) return@filterTo false
             val beforeRule = before.icons[uid]?.get(pkg)
-            (beforeRule?.iconRev ?: 0L) > 0L ||
-                (beforeRule == null && (before.apps[pkg]?.iconRev ?: 0L) > 0L)
+            val globalActive = (before.apps[pkg]?.iconRev ?: 0L) > 0L
+            when {
+                (beforeRule?.iconRev ?: 0L) > 0L -> true
+                afterRule == null -> beforeRule != null && beforeRule.changedAt > 0L && globalActive
+                else -> (beforeRule == null || (beforeRule.iconRev <= 0L && beforeRule.changedAt <= 0L)) &&
+                    afterRule.changedAt > 0L && globalActive
+            }
         }
 }

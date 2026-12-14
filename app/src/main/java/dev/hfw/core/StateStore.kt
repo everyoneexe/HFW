@@ -124,7 +124,8 @@ internal object StateStore {
      * Applies [ops]. Returns null when the request is invalid or could not be persisted; the published snapshot is
      * then unchanged and the manager reports failure instead of believing the update was applied.
      */
-    fun update(ops: List<Op>): Update? = synchronized(writeLock) {
+    fun update(ops: List<Op>, allowWiped: Boolean = false): Update? = synchronized(writeLock) {
+        if (wiped && !allowWiped) return null
         ensureLoaded()
         val before = snapshot
         val reduced = try {
@@ -168,12 +169,17 @@ internal object StateStore {
 
     /** Drops everything known about [pkg] (uninstall). User-scoped only when the package still exists for other users. */
     fun forget(pkg: String, userId: Int?): Update? {
-        val ops = if (userId == null) listOf(Op.Forget(pkg)) else listOf(Op.Hide(userId, pkg, null), Op.Name(pkg, null, userId), Op.Icon(pkg, 0L, userId, cleanup = true))
+        val ops = if (userId == null) listOf(Op.Forget(pkg)) else listOf(
+            Op.Hide(userId, pkg, null),
+            Op.HideScope(userId, pkg, null),
+            Op.Name(pkg, null, userId),
+            Op.Icon(pkg, 0L, userId, cleanup = true),
+        )
         return update(ops)
     }
 
     /** Removal, step 1: publish the neutral state through the normal update path (overlays are unregistered, launchers are told). */
-    fun neutralize(): Update? = update(listOf(Op.Replace(neutralState())))
+    fun neutralize(): Update? = update(listOf(Op.Replace(neutralState())), allowWiped = true)
 
     /**
      * Removal, last step: deletes everything this module keeps in its directory except the SELinux module's own markers,
@@ -201,7 +207,8 @@ internal object StateStore {
         if (bytes.size > Limits.MAX_STATE_FILE_BYTES) false
         else {
             val f = stateFile()
-            if (f.isFile) runCatching { f.copyTo(backupFile(), overwrite = true) }
+            // Never replace a known-good recovery copy with an unreadable primary.
+            if (f.isFile && readFile(f) != null) DurableFiles.writeAtomically(backupFile().path, f.readBytes())
             DurableFiles.writeAtomically(f.path, bytes)
             true
         }

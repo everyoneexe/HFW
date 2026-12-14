@@ -82,6 +82,18 @@ class LegacyResetPersistenceTest {
         assertTrue(!dev.hfw.core.LegacyIconTransitions.isExplicitReset(ledger))
     }
 
+    @Test fun explicitResetAfterRemovalOnlyLedgerBecomesDurable() {
+        val before = StateData(
+            apps = mapOf("com.app" to AppRule(iconRev = 7L)),
+            icons = mapOf(0 to mapOf("com.app" to AppRule(iconRev = 0L, changedAt = 0L, overlayRev = 5L))),
+        )
+        val reduced = Reducer.reduce(before, listOf(Op.Icon("com.app", 0L, 0)), 1_234L)
+        val reset = reduced.data.icons[0]?.get("com.app")
+        assertEquals(1_234L, reset?.changedAt)
+        assertEquals(5L, reset?.overlayRev)
+        assertEquals(setOf(0 to "com.app"), reduced.overlayRemoveUsers)
+    }
+
     @Test fun removalOnlyLedgerCanStillUseGlobalFallback() {
         withStore("hfw-legacy-ledger-fallback") { _, store ->
             assertTrue(store.apply(listOf(Op.Icon("com.app", 7L, null)), "com.app" to byteArrayOf(1)))
