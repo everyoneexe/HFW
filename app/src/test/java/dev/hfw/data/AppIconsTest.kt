@@ -14,8 +14,8 @@ class AppIconsTest {
     fun idsAndAliasesAreUnique() {
         assertEquals(AppIcons.all.size, AppIcons.all.map { it.id }.toSet().size)
         assertEquals(AppIcons.all.size, AppIcons.all.map { it.aliasClass }.toSet().size)
-        assertEquals(3, AppIcons.backgrounds.size)
-        assertTrue("3 backgrounds x 3 marks, got ${AppIcons.all.size}", AppIcons.all.size == 9)
+        assertEquals(25, AppIcons.backgrounds.size)
+        assertTrue("25 backgrounds x 3 marks, got ${AppIcons.all.size}", AppIcons.all.size == 75)
         assertEquals(".LauncherDefault", AppIcons.default.aliasClass)
     }
 
