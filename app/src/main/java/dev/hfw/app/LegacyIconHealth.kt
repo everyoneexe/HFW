@@ -55,10 +55,6 @@ object LegacyIconHealth {
         return isActive(snapshot.at, now)
     }
 
-    /** New profiles need an immediate HOME query even while the other cached answers are still fresh. */
-    fun requiredLauncherQueries(users: Set<Int>, cachedUsers: Set<Int>, cacheExpired: Boolean): Set<Int> =
-        if (cacheExpired) users else users.filterTo(LinkedHashSet()) { it !in cachedUsers }
-
     /**
      * A managed profile's HOME intent can resolve to the framework's ForwardIntentToParent activity. In that case the
      * parent-user launcher is the process that actually renders the icon and produces the heartbeat. A missing HOME

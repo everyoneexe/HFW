@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.selected as semanticsSelected
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Switch
 import androidx.compose.foundation.horizontalScroll
@@ -144,7 +145,7 @@ fun AppsScreen(
                             )
                             Spacer(Modifier.height(12.dp))
                             Text(
-                                text = stringResource(R.string.apps_empty),
+                                text = stringResource(if (vm.loaded) R.string.apps_empty else R.string.apps_loading),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -232,18 +233,21 @@ fun AppsToolbar(vm: HfwViewModel, onSystemWarning: () -> Unit, modifier: Modifie
 @Composable
 private fun SearchField(query: String, onQuery: (String) -> Unit, modifier: Modifier = Modifier) {
     val transparent = Color.Transparent
+    val searchLabel = stringResource(R.string.search_hint)
     TextField(
         value = query,
         onValueChange = onQuery,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = searchLabel },
         singleLine = true,
         shape = CircleShape,
-        placeholder = { Text(stringResource(R.string.search_hint)) },
+        placeholder = { Text(searchLabel) },
         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
         trailingIcon = {
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQuery("") }) {
-                    Icon(Icons.Rounded.Close, contentDescription = null)
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.search_clear))
                 }
             }
         },

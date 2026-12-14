@@ -386,7 +386,7 @@ private fun LauncherCard(vm: HfwViewModel, modifier: Modifier) {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 launcher?.icon?.let {
-                    Image(bitmap = it, contentDescription = launcher?.label, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
+                    Image(bitmap = it, contentDescription = null, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
                     Spacer(Modifier.width(14.dp))
                 }
                 Column(Modifier.weight(1f)) {

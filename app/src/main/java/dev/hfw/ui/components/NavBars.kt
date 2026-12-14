@@ -119,7 +119,7 @@ fun ExpandingNavBar(
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(tab.icon, contentDescription = title, tint = fg)
+                        Icon(tab.icon, contentDescription = if (selected) null else title, tint = fg)
                         AnimatedVisibility(
                             visible = selected,
                             enter = fadeIn(tween(180)) + expandHorizontally(tween(220)),

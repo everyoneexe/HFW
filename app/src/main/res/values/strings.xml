@@ -14,7 +14,7 @@
     <string name="hero_active_sub_icons">Names and icons are ready</string>
     <string name="hero_partial">Some hooks are inactive</string>
     <string name="hero_partial_sub">Check the hook status in LSPosed/Vector logs</string>
-    <string name="hero_legacy_scope_sub">Add your launcher to HFW\'s scope and restart it</string>
+    <string name="hero_legacy_scope_sub">Add launcher scope, then restart it</string>
     <string name="home_legacy_icons_inactive">Custom icons are waiting for the launcher hook</string>
     <string name="status_selinux">SELinux rule module</string>
     <string name="tile_hidden">Hidden apps</string>
@@ -27,6 +27,7 @@
     <string name="activity_icon">Changed icon of %1$s</string>
     <string name="activity_reset">Reset %1$s</string>
     <string name="search_hint">Search apps</string>
+    <string name="search_clear">Clear search</string>
     <string name="filter_all">All</string>
     <string name="filter_icon">Icon changed</string>
     <string name="filter_renamed">Renamed</string>
@@ -35,7 +36,8 @@
         <item quantity="one">%d app</item>
         <item quantity="other">%d apps</item>
     </plurals>
-    <string name="apps_empty">No apps match your search or filters</string>
+    <string name="apps_empty">No apps match your filters</string>
+    <string name="apps_loading">Loading apps…</string>
     <string name="sort_title">Sort</string>
     <string name="sort_changed_first">Changed first</string>
     <string name="sort_name_asc">Name A–Z</string>
@@ -88,7 +90,7 @@
     <string name="lang_system">System</string>
     <string name="set_icon_size">Icon resolution</string>
     <string name="set_refresh">Refresh launchers now</string>
-    <string name="set_refresh_sub">Notify launchers about every customized app and rebuild icon overlays</string>
+    <string name="set_refresh_sub">Refresh all customized apps</string>
     <string name="set_auto_modules">Hide Xposed modules</string>
     <string name="set_auto_modules_sub">Hide detected modules automatically</string>
     <string name="set_auto_clones">Hide cloned apps</string>
@@ -218,7 +220,7 @@
     <string name="reset_all_profiles">All profiles</string>
     <string name="group_remove">Remove</string>
     <string name="remove_title">Remove module</string>
-    <string name="remove_sub">Undo everything and delete all module data</string>
+    <string name="remove_sub">Reset apps and delete module data</string>
     <string name="remove_sub_done">Already removed, finish the steps and reboot</string>
     <string name="remove_confirm_title">Remove the module?</string>
     <string name="remove_confirm_body">This puts every icon, name and hidden app back to normal and deletes all the module\'s data on this phone: your hide rules, names, icons and settings. Make a backup first if you may want them again.</string>
@@ -247,7 +249,7 @@
     <string name="remove_steps_note">Until the reboot the module stays loaded but does nothing, and it will not save or change anything.</string>
     <string name="group_backup">Backup</string>
     <string name="backup_export">Back up</string>
-    <string name="backup_export_sub">Save names, icons and hide rules to a file</string>
+    <string name="backup_export_sub">Save names, icons and hide rules</string>
     <string name="backup_import">Restore</string>
     <string name="backup_import_sub">Load a backup file</string>
     <string name="backup_import_title">Restore backup?</string>

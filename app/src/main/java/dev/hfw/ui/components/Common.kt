@@ -33,9 +33,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.hfw.R
 import dev.hfw.data.AppItem
 
 /** A rounded polygon "badge" that holds an icon. */
@@ -69,7 +72,9 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(start = 8.dp, top = 20.dp, bottom = 8.dp),
+        modifier = modifier
+            .semantics { heading() }
+            .padding(start = 8.dp, top = 20.dp, bottom = 8.dp),
     )
 }
 
@@ -77,14 +82,14 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun StatusBadges(app: AppItem, modifier: Modifier = Modifier) {
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (app.renamed) Badge(Icons.Rounded.Edit)
-        if (app.iconChanged) Badge(Icons.Rounded.Image)
-        if (app.hidden) Badge(Icons.Rounded.VisibilityOff)
+        if (app.renamed) Badge(Icons.Rounded.Edit, R.string.filter_renamed)
+        if (app.iconChanged) Badge(Icons.Rounded.Image, R.string.filter_icon)
+        if (app.hidden) Badge(Icons.Rounded.VisibilityOff, R.string.filter_hidden)
     }
 }
 
 @Composable
-private fun Badge(icon: ImageVector) {
+private fun Badge(icon: ImageVector, descriptionRes: Int) {
     Box(
         modifier = Modifier
             .size(28.dp)
@@ -92,7 +97,12 @@ private fun Badge(icon: ImageVector) {
             .background(MaterialTheme.colorScheme.secondaryContainer),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(16.dp))
+        Icon(
+            icon,
+            contentDescription = androidx.compose.ui.res.stringResource(descriptionRes),
+            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 

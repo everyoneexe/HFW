@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -81,6 +82,7 @@ import dev.hfw.ui.components.RenameSheet
 import dev.hfw.ui.components.SectionTitle
 import dev.hfw.ui.components.IconTrack
 import dev.hfw.ui.components.ShapedIcon
+import dev.hfw.ui.hasMeasuredModuleFailure
 import java.util.Date
 
 @Composable
@@ -268,6 +270,8 @@ fun DetailScreen(
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .onSizeChanged { nameH.floatValue = it.height.toFloat() }
+                                    // Only the overlay copy is visible; do not expose this measured placeholder to TalkBack.
+                                    .clearAndSetSemantics { }
                                     .graphicsLayer { alpha = 0f },
                             )
                             Column(Modifier.graphicsLayer { alpha = (1f - collapseP() * 2.2f).coerceIn(0f, 1f) }) {
@@ -350,9 +354,12 @@ fun DetailScreen(
                     title = stringResource(R.string.action_icon),
                     subtitle = when {
                         app.lookProtected -> stringResource(R.string.action_protected)
-                        Caps.legacyIconHooks && app.iconChanged && vm.legacyIconsActive -> stringResource(R.string.icon_status_legacy_active)
+                        Caps.legacyIconHooks && app.iconChanged && vm.legacyHookActiveFor(setOf(app.userId)) ->
+                            stringResource(R.string.icon_status_legacy_active)
                         Caps.legacyIconHooks && app.iconChanged -> stringResource(R.string.icon_status_legacy_scope)
                         app.iconStatus == Overlay.FAILED || app.iconStatus == Overlay.BLOCKED -> stringResource(R.string.action_icon_failed)
+                        Caps.iconOverlay && app.iconChanged && vm.iconHealth.hasMeasuredModuleFailure() ->
+                            stringResource(R.string.icon_banner_need_module)
                         app.iconChanged && (vm.iconHealth == IconHealth.UNKNOWN || vm.iconHealth == IconHealth.REBOOT_NEEDED) -> stringResource(R.string.icon_status_waiting)
                         app.iconChanged && app.iconStatus == Overlay.OK -> stringResource(R.string.icon_status_verified)
                         app.iconChanged -> stringResource(R.string.action_icon_pending)
@@ -361,7 +368,6 @@ fun DetailScreen(
                     onClick = {
                         when {
                             app.lookProtected -> Unit
-                            vm.iconHealth == IconHealth.UNKNOWN && Caps.iconOverlay -> onShowModule()
                             !warnSuppressed -> pendingRisky = 2
                             else -> showIcons = true
                         }
@@ -490,9 +496,11 @@ fun DetailScreen(
             },
             onReset = { vm.resetIcon(app, applyAll) },
             onDismiss = { showIcons = false },
-            needsModuleBanner = vm.iconHealth == IconHealth.MODULE_MISSING || vm.iconHealth == IconHealth.INSTALLED_INEFFECTIVE,
+            needsModuleBanner = vm.iconHealth.hasMeasuredModuleFailure(),
             legacyScopeBanner = Caps.legacyIconHooks,
-            legacyHookActive = vm.legacyIconsActive,
+            legacyHookActive = vm.legacyHookActiveFor(
+                (if (applyAll) siblings else listOf(app)).map { it.userId }.toSet(),
+            ),
             onSetupModule = onShowModule,
         )
     }

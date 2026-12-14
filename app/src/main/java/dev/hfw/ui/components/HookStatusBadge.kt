@@ -69,9 +69,14 @@ fun HookStatusBadge(
     var shown by remember { mutableStateOf(state) }
     var morph by remember { mutableStateOf(Morph(polygonFor(state), polygonFor(state))) }
     val progress = remember { Animatable(1f) }
+    val reduceMotion = LocalReduceMotion.current
 
-    LaunchedEffect(state) {
-        if (state != shown) {
+    LaunchedEffect(state, reduceMotion) {
+        if (reduceMotion) {
+            shown = state
+            morph = Morph(polygonFor(state), polygonFor(state))
+            progress.snapTo(1f)
+        } else if (state != shown) {
             morph = Morph(polygonFor(shown), polygonFor(state))
             progress.snapTo(0f)
             progress.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
@@ -87,8 +92,11 @@ fun HookStatusBadge(
     // Spins only while the Home tab is on screen; the pager keeps neighbouring tabs composed,
     // and an infinite animation there would keep producing frames for nothing.
     val rotation = remember { Animatable(0f) }
-    LaunchedEffect(active) {
-        if (!active) return@LaunchedEffect
+    LaunchedEffect(active, reduceMotion) {
+        if (!active || reduceMotion) {
+            rotation.snapTo(0f)
+            return@LaunchedEffect
+        }
         while (true) {
             val angle = rotation.value % 360f
             rotation.snapTo(angle)

@@ -35,6 +35,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -140,7 +142,11 @@ fun RenameSheet(app: AppItem, onSave: (String?) -> Unit, onDismiss: () -> Unit) 
         ),
     ) {
         Column(
-            modifier = Modifier.navigationBarsPadding().imePadding().padding(horizontal = 24.dp, vertical = 8.dp),
+            modifier = Modifier
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 8.dp),
         ) {
             Text(
                 text = stringResource(R.string.rename_title),
@@ -154,8 +160,9 @@ fun RenameSheet(app: AppItem, onSave: (String?) -> Unit, onDismiss: () -> Unit) 
                 Text(
                     text = text.ifBlank { app.label },
                     style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(start = 16.dp),
+                    modifier = Modifier.weight(1f).padding(start = 16.dp),
                     maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.height(16.dp))

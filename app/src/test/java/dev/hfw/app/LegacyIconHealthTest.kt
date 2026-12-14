@@ -1,6 +1,5 @@
 package dev.hfw.app
 
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,17 +34,6 @@ class LegacyIconHealthTest {
         assertTrue(LegacyIconHealth.isActive(seen, seen))
         assertTrue(LegacyIconHealth.isActive(seen, seen + LegacyIconHealth.ACTIVE_WINDOW_MS))
         assertFalse(LegacyIconHealth.isActive(seen, seen + LegacyIconHealth.ACTIVE_WINDOW_MS + 1L))
-    }
-
-    @Test fun newlyDiscoveredProfilesAreQueriedBeforeTheCacheExpires() {
-        assertEquals(
-            setOf(10, 20),
-            LegacyIconHealth.requiredLauncherQueries(users = setOf(0, 10, 20), cachedUsers = setOf(0), cacheExpired = false),
-        )
-        assertEquals(
-            setOf(0, 10, 20),
-            LegacyIconHealth.requiredLauncherQueries(users = setOf(0, 10, 20), cachedUsers = setOf(0), cacheExpired = true),
-        )
     }
 
     @Test fun forwardedWorkHomeUsesTheParentLauncherHeartbeat() {

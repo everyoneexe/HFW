@@ -244,6 +244,8 @@ fun SettingsScreen(
         )
     }
     var showLog by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    // The sheet is saveable, but the ViewModel/log lines are not. Restore an open sheet with fresh evidence.
+    androidx.compose.runtime.LaunchedEffect(showLog) { if (showLog) vm.loadLog() }
     if (showLog) dev.hfw.ui.components.LogSheet(vm.logLines, vm.logLoading, onRefresh = { vm.loadLog() }, onDismiss = { showLog = false })
     run {
         LazyColumn(
@@ -496,7 +498,7 @@ fun SettingsScreen(
                         title = stringResource(R.string.set_log),
                         subtitle = stringResource(R.string.set_log_sub),
                         ok = true,
-                        onClick = { vm.loadLog(); showLog = true },
+                        onClick = { showLog = true },
                     )
                 }
             }
@@ -1197,8 +1199,8 @@ private fun AppIconRow(vm: HfwViewModel) {
     }
     if (showPicker) {
         val presets = if (Caps.iconOverlay) AppIconPreset.entries else AppIconPreset.entries.filter { it != AppIconPreset.CUSTOM }
-        var selectedPreset by remember { mutableStateOf(cur) }
-        var selectedNoBg by remember {
+        var selectedPreset by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(cur) }
+        var selectedNoBg by androidx.compose.runtime.saveable.rememberSaveable {
             mutableStateOf(if (cur == AppIconPreset.CUSTOM) (vm.customIconBg ushr 24) == 0 else noBg)
         }
         PickerSheet(
