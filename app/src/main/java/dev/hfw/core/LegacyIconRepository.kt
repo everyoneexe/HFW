@@ -1,6 +1,7 @@
 package dev.hfw.core
 
 import android.app.Application
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -12,22 +13,18 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.LruCache
 import dev.hfw.Identity
 import dev.hfw.state.Limits
-import java.security.MessageDigest
 
-/** Bounded per-process decode cache. The provider is consulted every time, so a missed observer cannot leave a stale icon. */
+/** Bounded per-process icon cache. Provider I/O happens only on a miss/expiry or after a store change. */
 internal object LegacyIconRepository {
-    private data class Entry(
-        val bitmap: Bitmap,
-        val rev: Long,
-        val contentHash: ByteArray,
-        val layers: LegacyAdaptiveIcon.Layers?,
-    )
+    private data class Entry(val bitmap: Bitmap?, val layers: LegacyAdaptiveIcon.Layers?, val loadedAt: Long)
 
     private val provider = Uri.parse("content://${Identity.LEGACY_PROVIDER_AUTHORITY}")
-    private val cache = LruCache<String, Entry>(24)
+    private val observerUri = Uri.parse(Identity.LEGACY_PROVIDER_URI)
+    private val cache = LruCache<String, Entry>(64)
     private val heartbeatHandler by lazy { Handler(Looper.getMainLooper()) }
     private val heartbeatLock = Any()
     private var heartbeatStarted = false
@@ -44,36 +41,58 @@ internal object LegacyIconRepository {
         }
     }
 
+    private val observerLock = Any()
+    private var observerRegistered = false
+    private val observer = object : ContentObserver(heartbeatHandler) {
+        override fun onChange(selfChange: Boolean) {
+            cache.evictAll()
+        }
+    }
+
+    @Volatile
+    private var application: Application? = null
+
     fun icon(pkg: String, userId: Int, density: Int, original: () -> Drawable? = { null }): Drawable? {
         val app = currentApplication() ?: return null
         ensureHeartbeat()
+        ensureObserver(app)
         val effectiveDensity = if (density > 0) density else app.resources.displayMetrics.densityDpi
         val key = "$userId:$pkg@$effectiveDensity"
+        val now = SystemClock.uptimeMillis()
+        cache.get(key)?.let { entry ->
+            if (LegacyIconCachePolicy.isFresh(entry.loadedAt, now, entry.bitmap == null)) {
+                return iconForEntry(app, entry.bitmap, entry.layers, effectiveDensity, original)
+            }
+            cache.remove(key)
+        }
+
         val response = runCatching {
             app.contentResolver.call(provider, Identity.PROVIDER_METHOD_ICON, "$userId:$pkg", null)
         }.getOrNull() ?: return null
-        val png = response.getByteArray(Identity.PROVIDER_EXTRA_PNG) ?: return null
+        val png = response.getByteArray(Identity.PROVIDER_EXTRA_PNG)
+        if (png == null) {
+            cache.put(key, Entry(null, null, now))
+            return null
+        }
         val rev = response.getLong(Identity.PROVIDER_EXTRA_REV, 0L)
-        if (rev <= 0L || png.isEmpty() || png.size > Limits.MAX_ICON_BYTES) return null
-        val contentHash = MessageDigest.getInstance("SHA-256").digest(png)
-        cache.get(key)?.let {
-            if (it.rev == rev && it.contentHash.contentEquals(contentHash)) {
-                return iconForEntry(app, it.bitmap, it.layers, effectiveDensity, original)
-            }
+        if (rev <= 0L || png.isEmpty() || png.size > Limits.MAX_ICON_BYTES) {
+            cache.put(key, Entry(null, null, now))
+            return null
         }
         val bitmap = decodeBounded(png) ?: return null
         val layers = LegacyAdaptiveIcon.read(png)
-        cache.put(key, Entry(bitmap, rev, contentHash, layers))
+        cache.put(key, Entry(bitmap, layers, now))
         return iconForEntry(app, bitmap, layers, effectiveDensity, original)
     }
 
     private fun iconForEntry(
         app: Application,
-        bitmap: Bitmap,
+        bitmap: Bitmap?,
         layers: LegacyAdaptiveIcon.Layers?,
         density: Int,
         original: () -> Drawable?,
     ): Drawable? {
+        bitmap ?: return null
         val fgBytes = layers?.fg
         if (fgBytes != null) {
             val originalDrawable = original()
@@ -114,6 +133,17 @@ internal object LegacyIconRepository {
         }
     }.getOrNull()
 
+    private fun ensureObserver(app: Application) {
+        if (observerRegistered) return
+        synchronized(observerLock) {
+            if (observerRegistered) return
+            observerRegistered = runCatching {
+                app.contentResolver.registerContentObserver(observerUri, true, observer)
+                true
+            }.getOrDefault(false)
+        }
+    }
+
     private fun ensureHeartbeat() {
         if (heartbeatStarted) return
         synchronized(heartbeatLock) {
@@ -123,7 +153,10 @@ internal object LegacyIconRepository {
         }
     }
 
-    private fun currentApplication(): Application? = runCatching {
-        Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) as? Application
-    }.getOrNull()
+    private fun currentApplication(): Application? {
+        application?.let { return it }
+        return runCatching {
+            Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) as? Application
+        }.getOrNull()?.also { application = it }
+    }
 }

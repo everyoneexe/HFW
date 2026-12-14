@@ -16,6 +16,11 @@ import dev.hfw.Identity
 import dev.hfw.state.IconColors
 import dev.hfw.state.Limits
 import dev.hfw.state.Pkg
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Read-only PNG endpoint for launcher-process hooks on Android 13 and below. The private [RulesProvider] remains
@@ -25,10 +30,24 @@ class LegacyIconProvider : ContentProvider() {
     private enum class Access { DENIED, SYSTEM, LAUNCHER }
     private data class Decision(val access: Access, val at: Long, val packages: Set<String>, val launcherPackage: String? = null)
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val accessLock = Any()
     private val decisions = HashMap<Int, Decision>()
 
-    override fun onCreate(): Boolean = true
+    override fun onCreate(): Boolean {
+        val ctx = context ?: return false
+        scope.launch {
+            Services.get(ctx).store.changes.collect {
+                ctx.contentResolver.notifyChange(Uri.parse(Identity.LEGACY_PROVIDER_URI), null)
+            }
+        }
+        return true
+    }
+
+    override fun shutdown() {
+        scope.cancel()
+        super.shutdown()
+    }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         if (Build.VERSION.SDK_INT >= 34 || (method != Identity.PROVIDER_METHOD_ICON && method != Identity.LEGACY_PROVIDER_PING)) return null
