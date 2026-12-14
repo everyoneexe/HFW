@@ -142,7 +142,7 @@ fun ChangeIconPages(
     // start from the icon the app wears now, so one row can change without picking everything again
     androidx.compose.runtime.LaunchedEffect(current) {
         val c = current
-        if (c != null && !seeded && fg == null && bg == null && mono == null) {
+        if (c != null && !seeded && fg == null && bg == null && mono == null && bgMode == BG_OWN) {
             seeded = true
             if (c.layered) {
                 fg = c.fg
@@ -190,8 +190,8 @@ fun ChangeIconPages(
         fg != null || i == null || !anyLayer -> null
         !i.adaptive -> R.string.layered_need_fg_flat
         bgChosen && i.backgroundForeign -> R.string.layered_need_fg_system_bg
-        !bgChosen && mono != null && i.monochromeShared -> R.string.layered_need_fg_shared
-        !bgChosen && mono != null && !i.hasMonochrome -> R.string.layered_need_fg_no_mono
+        mono != null && i.monochromeShared -> R.string.layered_need_fg_shared
+        mono != null && !i.hasMonochrome -> R.string.layered_need_fg_no_mono
         else -> null
     }
     val showFit = fg != null && fit
@@ -271,7 +271,10 @@ fun ChangeIconPages(
                             )
                         }
                         PreviewTile(stringResource(R.string.layered_preview_themed)) {
-                            Layers(null, null, scheme.primaryContainer, monoImg ?: fgImg, scheme.onPrimaryContainer)
+                            Layers(
+                                null, null, scheme.primaryContainer, monoImg ?: fgImg, scheme.onPrimaryContainer,
+                                fitFraction = if (showFit && monoImg == null) IconCodec.FIT_FRACTION else null,
+                            )
                         }
                     }
                 }
@@ -387,7 +390,7 @@ fun ChangeIconPages(
                         onApply(fg, if (bgMode == BG_IMAGE) bg else null, if (bgMode == BG_COLOR) bgColor else null, mono, fit)
                         onDismiss()
                     },
-                    enabled = anyLayer && blocked == null && !(bgMode == BG_COLOR && !colorValid),
+                    enabled = anyLayer && blocked == null && !(bgMode == BG_COLOR && !colorValid) && (i != null || fg != null),
                     modifier = Modifier.weight(1f),
                 ) { Text(stringResource(R.string.layered_apply)) }
             }
@@ -491,7 +494,7 @@ private fun Layers(fg: ImageBitmap?, bg: ImageBitmap?, bgColor: Color?, monoOnCo
         if (bgColor != null) drawRect(bgColor)
         if (bg != null) drawLayer(bg, null)
         if (fg != null) drawLayer(fg, null, fitFraction)
-        if (monoOnColor != null) drawLayer(monoOnColor, monoTint)
+        if (monoOnColor != null) drawLayer(monoOnColor, monoTint, fitFraction)
     }
 }
 

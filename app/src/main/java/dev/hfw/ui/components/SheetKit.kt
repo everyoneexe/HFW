@@ -123,7 +123,9 @@ fun SearchPill(query: String, onQuery: (String) -> Unit, hint: String, modifier:
         placeholder = { Text(hint) },
         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
         trailingIcon = {
-            if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Rounded.Close, contentDescription = null) }
+            if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) {
+                Icon(Icons.Rounded.Close, contentDescription = androidx.compose.ui.res.stringResource(dev.hfw.R.string.search_clear))
+            }
         },
         colors = TextFieldDefaults.colors(
             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,

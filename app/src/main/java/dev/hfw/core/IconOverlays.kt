@@ -325,7 +325,9 @@ internal class IconOverlays {
             if (ai != null) break
         }
         if (ai == null) ai = pm.getApplicationInfo(pkg, 0)
-        val res = pm.getResourcesForApplication(ai!!)
+        // read the app's own resources, without the overlays this module or a theme enabled: an icon that an earlier flat
+        // override made look like a plain picture would otherwise never be recognised as adaptive again
+        val res = pm.getResourcesForApplication(android.content.pm.ApplicationInfo(ai!!).apply { resourceDirs = null })
         val ids = LinkedHashSet<Int>()
         if (ai.icon != 0) ids.add(ai.icon)
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg)

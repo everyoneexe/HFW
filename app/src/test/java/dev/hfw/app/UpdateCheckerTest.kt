@@ -67,4 +67,13 @@ class UpdateInstallerTest {
         assertEquals(1234L, r.apk!!.size)
         assertEquals(sha, r.apk!!.sha256)
     }
+
+    @Test
+    fun aDebugApkListedFirstIsNeverOffered() {
+        val body = """{"tag_name":"v0.2.0","html_url":"https://github.com/everyoneexe/HFW/releases/tag/v0.2.0","assets":[
+            {"name":"hfw-debug.apk","size":99,"browser_download_url":"https://github.com/everyoneexe/HFW/releases/download/v0.2.0/hfw-debug.apk"},
+            {"name":"hfw.apk","size":1234,"browser_download_url":"https://github.com/everyoneexe/HFW/releases/download/v0.2.0/hfw.apk"}]}"""
+        val r = UpdateChecker.parse(body, "0.1.0") as UpdateResult.Available
+        assertEquals("https://github.com/everyoneexe/HFW/releases/download/v0.2.0/hfw.apk", r.apk!!.url)
+    }
 }

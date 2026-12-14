@@ -43,7 +43,11 @@ class IconPackRepo(private val ctx: Context) {
     private val cache = ConcurrentHashMap<String, Pair<Long, IconPackIndex>>()
 
     /** Packs that answer a known theme intent and hold a readable appfilter (a pack without one has no icons to offer). */
-    fun installedPacks(manual: Set<String> = emptySet()): List<IconPackInfo> {
+    /** Packs the person added by hand; the picker of the Change icon sheet reads them from here. */
+    @Volatile
+    var manualPacks: Set<String> = emptySet()
+
+    fun installedPacks(manual: Set<String> = manualPacks): List<IconPackInfo> {
         val seen = LinkedHashMap<String, IconPackInfo>()
         for (action in ACTIONS) {
             val list = try { pm.queryIntentActivities(Intent(action), 0) } catch (_: Throwable) { emptyList() }
@@ -91,10 +95,18 @@ class IconPackRepo(private val ctx: Context) {
     private fun readTags(res: Resources, pack: String, name: String): List<PackTag> {
         val out = ArrayList<PackTag>()
         val id = res.getIdentifier(name, "xml", pack)
+        var stream: java.io.InputStream? = null
         val parser: XmlPullParser = if (id != 0) {
             try { res.getXml(id) } catch (_: Throwable) { return out }
         } else {
-            try { Xml.newPullParser().also { it.setInput(res.assets.open("$name.xml"), null) } } catch (_: Throwable) { return out }
+            try {
+                val s = res.assets.open("$name.xml")
+                stream = s
+                Xml.newPullParser().also { it.setInput(s, null) }
+            } catch (_: Throwable) {
+                runCatching { stream?.close() }
+                return out
+            }
         }
         try {
             while (parser.next() != XmlPullParser.END_DOCUMENT) {
@@ -107,6 +119,7 @@ class IconPackRepo(private val ctx: Context) {
             // a half-readable file still gives what was read
         } finally {
             (parser as? XmlResourceParser)?.close()
+            runCatching { stream?.close() }
         }
         return out
     }
@@ -171,10 +184,19 @@ class IconPackRepo(private val ctx: Context) {
                 Uri.fromFile(f)
             } catch (_: Throwable) { null } finally { b.recycle() }
         }
-        return PackIconFiles(
+        // a layer that cannot be saved must not be handed on as if the icon had none
+        val wantFlat = icon.flat != null
+        val wantFg = icon.foreground != null
+        val wantBg = icon.background != null
+        val wantMono = icon.monochrome != null
+        val files = PackIconFiles(
             save(icon.flat, "flat"), save(icon.foreground, "fg"), save(icon.background, "bg"),
             icon.backgroundColor, save(icon.monochrome, "mono"),
         )
+        if ((wantFlat && files.flat == null) || (wantFg && files.foreground == null) ||
+            (wantBg && files.background == null) || (wantMono && files.monochrome == null)
+        ) return null
+        return files
     }
 
     companion object {

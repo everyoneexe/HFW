@@ -156,7 +156,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     private var _showSystem by mutableStateOf(prefs.showSystemApps)
     /** System apps are not listed unless this is on (the switch in the sort menu). */
-    var showSystemApps: Boolean get() = _showSystem; set(v) { _showSystem = v; prefs.showSystemApps = v; syncSystemCategories() }
+    var showSystemApps: Boolean get() = _showSystem; set(v) { _showSystem = v; prefs.showSystemApps = v; syncSystemCategories(); scanCategories() }
     private var _sysWarn by mutableStateOf(prefs.systemWarningAccepted)
     /** True once the user confirmed the risk warning of that switch; cancelling leaves it false, so it is shown again. */
     var systemWarningAccepted: Boolean get() = _sysWarn; set(v) { _sysWarn = v; prefs.systemWarningAccepted = v }
@@ -223,51 +223,69 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
      * writes an explicit rule and remembers it ([Prefs.playHides]) to take it back when the choice changes. A rule the person
      * made themselves is never touched.
      */
+    private var scanGen = 0
+
     fun scanCategories() {
         scanJob?.cancel()
+        val gen = ++scanGen
         scanJob = viewModelScope.launch {
-            val enabled = store.state.autoHideCategories
-            val items = entries.filter { it.pkg != Identity.PACKAGE }
-            val play = HashMap<String, Int>()
-            categoryScanFailed = false
-            if (dev.hfw.state.HideCategory.active(enabled)) {
-                val pkgs = items.map { it.pkg }.distinct()
-                val online = prefs.networkAccess
-                if (online) categoryScan = 0 to pkgs.size
-                try {
-                    var done = 0
-                    for (chunk in pkgs.chunked(30)) {
-                        play.putAll(withContext(Dispatchers.IO) { sv.playCategories.categories(chunk) })
-                        done += chunk.size
-                        if (online) categoryScan = done to pkgs.size
+            try {
+                val enabled = store.state.autoHideCategories
+                val items = entries.filter { it.pkg != Identity.PACKAGE }
+                val play = HashMap<String, Int>()
+                categoryScanFailed = false
+                if (dev.hfw.state.HideCategory.active(enabled)) {
+                    val pkgs = items.map { it.pkg }.distinct()
+                    val online = prefs.networkAccess
+                    if (online) categoryScan = 0 to pkgs.size
+                    try {
+                        var done = 0
+                        for (chunk in pkgs.chunked(30)) {
+                            play.putAll(withContext(Dispatchers.IO) { sv.playCategories.categories(chunk) })
+                            done += chunk.size
+                            if (online) categoryScan = done to pkgs.size
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        categoryScanFailed = true
                     }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    categoryScanFailed = true
+                    // A failed lookup confirms nothing: leave every rule as it is instead of undoing them for lack of data.
+                    if (categoryScanFailed) return@launch
                 }
-                categoryScan = null
-            }
-            val s = store.state
-            val tracked = prefs.playHides
-            val ops = ArrayList<Op>()
-            val next = HashMap<String, Boolean>()
-            for (e in items) {
-                val explicit = s.hide[e.userId]?.get(e.pkg)
-                val key = "${e.userId}:${e.pkg}"
-                val owned = explicit != null && explicit == tracked[key]
-                if (explicit != null && !owned) continue // the person's own choice always wins
-                val system = e.categoryMask and dev.hfw.state.HideCategory.SYSTEM_APP
-                val local = dev.hfw.state.HideCategory.matches(e.categoryMask, enabled)
-                val want = dev.hfw.state.HideCategory.matches(play[e.pkg]?.let { it or system } ?: e.categoryMask, enabled)
-                if (want != local) {
-                    if (explicit != want) ops += Op.Hide(e.userId, e.pkg, want)
-                    next[key] = want
-                } else if (owned) {
-                    ops += Op.Hide(e.userId, e.pkg, null)
+                val s = store.state
+                val auto = StateData(autoHide = s.autoHide, autoHideClone = s.autoHideClone, autoHideCategories = enabled)
+                val tracked = prefs.playHides
+                val ops = ArrayList<Op>()
+                val next = HashMap<String, Boolean>()
+                val observed = HashSet<String>()
+                for (e in items) {
+                    val key = "${e.userId}:${e.pkg}"
+                    observed += key
+                    val explicit = s.hide[e.userId]?.get(e.pkg)
+                    val owned = explicit != null && explicit == tracked[key]
+                    if (explicit != null && !owned) continue // the person's own choice always wins
+                    val system = e.categoryMask and dev.hfw.state.HideCategory.SYSTEM_APP
+                    // The same decision the hook makes without an explicit rule, so module and profile rules are respected.
+                    val local = auto.shouldHide(e.pkg, e.userId, e.isModule, e.categoryMask)
+                    val want = auto.shouldHide(e.pkg, e.userId, e.isModule, play[e.pkg]?.let { it or system } ?: e.categoryMask)
+                    if (want != local) {
+                        if (explicit != want) ops += Op.Hide(e.userId, e.pkg, want)
+                        next[key] = want
+                    } else if (owned) {
+                        ops += Op.Hide(e.userId, e.pkg, null)
+                    }
                 }
+                // Rules of apps this scan did not see (another profile, an incomplete list) keep their owner while they still exist.
+                for ((key, hidden) in tracked) {
+                    if (key in observed) continue
+                    val user = key.substringBefore(':').toIntOrNull() ?: continue
+                    if (s.hide[user]?.get(key.substringAfter(':')) == hidden) next[key] = hidden
+                }
+                if (ops.isEmpty() || apply(ops, fromScan = true)) prefs.playHides = next
+            } finally {
+                if (gen == scanGen) categoryScan = null
             }
-            if (ops.isEmpty() || apply(ops)) prefs.playHides = next
         }
     }
 
@@ -580,9 +598,18 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         ops: List<Op>,
         icon: Pair<String, ByteArray>? = null,
         extraIcons: List<Pair<String, ByteArray>> = emptyList(),
+        fromScan: Boolean = false,
     ): Boolean {
         val ok = store.apply(ops, icon, extraIcons)
         if (!ok) _messages.trySend(R.string.msg_save_failed) else syncer.syncAsync()
+        if (ok && !fromScan) {
+            // A hide or show the person asks for is theirs from now on, even where it matches what a category scan wrote.
+            val own = prefs.playHides
+            if (own.isNotEmpty()) {
+                val mine = ops.filterIsInstance<Op.Hide>().map { "${it.user}:${it.pkg}" }.filter { it in own }
+                if (mine.isNotEmpty()) prefs.playHides = own - mine.toSet()
+            }
+        }
         return ok
     }
 
@@ -736,6 +763,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var defaultPack by mutableStateOf(prefs.defaultPack); private set
     var fallbackPacks by mutableStateOf(prefs.fallbackPacks); private set
     var manualPacks by mutableStateOf(prefs.manualPacks); private set
+    init { iconPackRepo.manualPacks = manualPacks }
     var packStyle by mutableStateOf(prefs.packStyle); private set
     var packStyleColor by mutableStateOf(prefs.packStyleColor); private set
 
@@ -762,6 +790,13 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     fun chooseNetworkAccess(on: Boolean) {
         networkAccess = on
         prefs.networkAccess = on
+        if (!on) {
+            // Turning access off stops what is already running: a download, an update lookup and a category lookup.
+            updateJob?.cancel()
+            scanJob?.cancel()
+            categoryScan = null
+            if (appUpdate is AppUpdate.Checking || appUpdate is AppUpdate.Downloading) appUpdate = AppUpdate.Idle
+        }
         if (on && updateCheck) checkForUpdate(auto = true)
         scanCategories()
     }
@@ -796,6 +831,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Downloads the newest release APK from this project's GitHub page and hands it to the system installer. */
+    private var updateJob: Job? = null
+
     fun installUpdate() {
         if (!prefs.networkAccess || appUpdate is AppUpdate.Downloading || appUpdate is AppUpdate.Checking) return
         val ctx = getApplication<Application>()
@@ -804,9 +841,10 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             _messages.trySend(R.string.update_allow_install)
             return
         }
-        viewModelScope.launch {
+        updateJob = viewModelScope.launch {
             appUpdate = AppUpdate.Checking
             val found = withContext(Dispatchers.IO) { dev.hfw.app.UpdateChecker.check(BuildConfig.VERSION_NAME) }
+            if (!prefs.networkAccess) { appUpdate = AppUpdate.Idle; return@launch }
             if (found !is dev.hfw.app.UpdateResult.Available) {
                 appUpdate = if (found is dev.hfw.app.UpdateResult.UpToDate) AppUpdate.UpToDate else AppUpdate.Failed
                 return@launch
@@ -820,8 +858,11 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             }
             appUpdate = AppUpdate.Downloading(0)
             val file = withContext(Dispatchers.IO) {
-                dev.hfw.app.UpdateInstaller.download(ctx, asset) { p -> if (appUpdate is AppUpdate.Downloading) appUpdate = AppUpdate.Downloading(p) }
+                dev.hfw.app.UpdateInstaller.download(ctx, asset, keepGoing = { isActive && prefs.networkAccess }) { p ->
+                    if (appUpdate is AppUpdate.Downloading) appUpdate = AppUpdate.Downloading(p)
+                }
             }
+            if (!prefs.networkAccess) { appUpdate = AppUpdate.Idle; return@launch }
             appUpdate = if (file == null) AppUpdate.Failed else available
             if (file != null) dev.hfw.app.UpdateInstaller.install(ctx, file)
         }
@@ -892,12 +933,14 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         if (!readable) return false
         manualPacks = manualPacks + pkg
         prefs.manualPacks = manualPacks
+        iconPackRepo.manualPacks = manualPacks
         return true
     }
 
     fun removeManualPack(pkg: String) {
         manualPacks = manualPacks - pkg
         prefs.manualPacks = manualPacks
+        iconPackRepo.manualPacks = manualPacks
         if (defaultPack == pkg) chooseDefaultPack(null)
         chooseFallbackPacks(fallbackPacks - pkg)
     }
@@ -976,8 +1019,11 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             val px = prefs.iconSize.px
             var done = 0
             var failed = 0
-            val stale = tags.keys - plan.matches.map { it.key }.toSet()
-            for (chunk in plan.matches.chunked(PACK_BATCH)) {
+            // Apps switched off in the list are left exactly as they are, so they are neither planned nor taken back.
+            val stale = tags.keys - plan.matches.map { it.key }.toSet() - plan.excluded.map { it.key }.toSet()
+            // The plan may be old: an icon chosen by hand since then must not be overwritten.
+            val handPicked = apps.filter { it.iconChanged && "${it.userId}:${it.pkg}" !in tags }.mapTo(HashSet()) { "${it.userId}:${it.pkg}" }
+            for (chunk in plan.matches.filter { it.key !in handPicked }.chunked(PACK_BATCH)) {
                 val ops = ArrayList<Op>()
                 val icons = ArrayList<Pair<String, ByteArray>>()
                 val taken = ArrayList<PackMatch>()
@@ -992,7 +1038,12 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 if (ops.isNotEmpty()) {
-                    if (apply(ops, extraIcons = icons)) taken.forEach { tags[it.key] = it.pack } else failed += taken.size
+                    if (apply(ops, extraIcons = icons)) {
+                        taken.forEach { tags[it.key] = it.pack }
+                        prefs.packIcons = tags // saved with each batch, so an interruption keeps what was applied
+                    } else {
+                        failed += taken.size
+                    }
                 }
                 done += chunk.size
                 packProgress = done to total
@@ -1004,7 +1055,14 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     val user = key.substringBefore(':').toIntOrNull() ?: continue
                     addIconResetOps(key.substringAfter(':'), setOf(user), ops, icons)
                 }
-                if (ops.isNotEmpty() && apply(ops.distinct(), extraIcons = icons)) chunk.forEach { tags.remove(it) }
+                if (ops.isNotEmpty()) {
+                    if (apply(ops.distinct(), extraIcons = icons)) {
+                        chunk.forEach { tags.remove(it) }
+                        prefs.packIcons = tags
+                    } else {
+                        failed += chunk.size
+                    }
+                }
             }
             packTags = tags
             prefs.packIcons = tags
@@ -1024,6 +1082,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val tags = HashMap(packTags)
             var done = 0
+            var failed = 0
             for (chunk in keys.chunked(PACK_BATCH)) {
                 val ops = ArrayList<Op>()
                 val icons = ArrayList<Pair<String, ByteArray>>()
@@ -1031,7 +1090,14 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     val user = key.substringBefore(':').toIntOrNull() ?: continue
                     addIconResetOps(key.substringAfter(':'), setOf(user), ops, icons)
                 }
-                if (ops.isNotEmpty() && apply(ops.distinct(), extraIcons = icons)) chunk.forEach { tags.remove(it) }
+                if (ops.isNotEmpty()) {
+                    if (apply(ops.distinct(), extraIcons = icons)) {
+                        chunk.forEach { tags.remove(it) }
+                        prefs.packIcons = tags
+                    } else {
+                        failed += chunk.size
+                    }
+                }
                 done += chunk.size
                 packProgress = done to keys.size
             }
@@ -1039,7 +1105,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             prefs.packIcons = tags
             packProgress = null
             packPlan = null
-            _messages.trySend(R.string.msg_pack_removed)
+            _messages.trySend(if (failed == 0) R.string.msg_pack_removed else R.string.msg_pack_partial)
         }
     }
 

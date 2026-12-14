@@ -79,7 +79,10 @@ object UpdateChecker {
         for (i in 0 until assets.length()) {
             val a = assets.optJSONObject(i) ?: continue
             val url = a.optString("browser_download_url", "")
-            if (!a.optString("name", "").endsWith(".apk", ignoreCase = true)) continue
+            val name = a.optString("name", "")
+            if (!name.endsWith(".apk", ignoreCase = true)) continue
+            // Never guess between builds: debug, test and unsigned APKs are not what a person should be handed to install.
+            if (Regex("debug|test|unsigned|androidtest", RegexOption.IGNORE_CASE).containsMatchIn(name)) continue
             if (!url.startsWith(PAGE + "releases/download/")) continue
             val size = a.optLong("size", 0L)
             if (size <= 0L) continue

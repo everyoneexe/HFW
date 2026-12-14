@@ -1298,11 +1298,12 @@ private fun AppIconRow(vm: HfwViewModel) {
     var showPicker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<AppIcon?>(null) }
     val cur = vm.appIcon
+    val iconCtx = androidx.compose.ui.platform.LocalContext.current
     RowCard(onClick = { showPicker = true }) {
         SettingItem(
             leadingContent = { HfwIconPreview(cur.bg, cur.mark, 32) },
             headlineContent = { Text(stringResource(R.string.set_app_icon), fontWeight = FontWeight.Medium) },
-            supportingContent = { Text(cur.name) },
+            supportingContent = { Text(cur.name(iconCtx)) },
             trailingContent = {
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             },
@@ -1329,7 +1330,7 @@ private fun AppIconRow(vm: HfwViewModel) {
                 HfwIconPreview(bg.color, mark, 132)
             }
             Text(
-                pending.name,
+                pending.name(iconCtx),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.fillMaxWidth(),
@@ -1345,6 +1346,7 @@ private fun AppIconRow(vm: HfwViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                 ) { page ->
                     val b = backgrounds[page]
+                    val bName = stringResource(b.nameRes)
                     val distance = kotlin.math.abs(pagerState.getOffsetDistanceInPages(page)).coerceAtMost(2f)
                     Box(
                         Modifier
@@ -1361,7 +1363,7 @@ private fun AppIconRow(vm: HfwViewModel) {
                             b.color, mark, 56,
                             Modifier
                                 .clickable { scope.launch { pagerState.animateScrollToPage(page) } }
-                                .semantics { contentDescription = b.name },
+                                .semantics { contentDescription = bName },
                         )
                     }
                 }
@@ -1386,7 +1388,7 @@ private fun AppIconRow(vm: HfwViewModel) {
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         HfwIconPreview(bg.color, m, 48)
-                        Text(m.label, style = MaterialTheme.typography.bodySmall, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                        Text(stringResource(m.labelRes), style = MaterialTheme.typography.bodySmall, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
                     }
                 }
             }
@@ -1396,7 +1398,7 @@ private fun AppIconRow(vm: HfwViewModel) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirm = null },
             title = { Text(stringResource(R.string.icon_change_title)) },
-            text = { Text(stringResource(R.string.icon_change_restarts, icon.name)) },
+            text = { Text(stringResource(R.string.icon_change_restarts, icon.name(iconCtx))) },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     confirm = null

@@ -37,7 +37,7 @@ object UpdateInstaller {
     }
 
     /** Returns the downloaded file, or null when anything is off (host, size, checksum, network). [onProgress] gets 0..100. */
-    fun download(ctx: Context, asset: ApkAsset, onProgress: (Int) -> Unit): File? {
+    fun download(ctx: Context, asset: ApkAsset, keepGoing: () -> Boolean = { true }, onProgress: (Int) -> Unit): File? {
         val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val tmp = File(dir, "hfw-update.apk.part")
@@ -57,13 +57,14 @@ object UpdateInstaller {
                 }
                 val code = conn.responseCode
                 if (code in 301..308 && code != 304) {
-                    val next = conn.getHeaderField("Location") ?: return null
+                    val next = conn.getHeaderField("Location")
+                    if (next == null) { conn.disconnect(); return null }
                     conn.disconnect()
                     url = URL(url, next)
                     hops++
                     continue
                 }
-                if (code != 200) return null
+                if (code != 200) { conn.disconnect(); return null }
                 break
             }
             val c = conn!!
@@ -79,7 +80,7 @@ object UpdateInstaller {
                             val n = input.read(buf)
                             if (n < 0) break
                             total += n
-                            if (total > limit) return null
+                            if (total > limit || !keepGoing()) return null
                             md.update(buf, 0, n)
                             o.write(buf, 0, n)
                             val p = (total * 100 / asset.size).toInt()

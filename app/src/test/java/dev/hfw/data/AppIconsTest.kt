@@ -47,11 +47,13 @@ class AppIconsTest {
     }
 
     @Test
-    fun nameAddsTheMarkOnlyWhenItIsNotTheBaseOne() {
-        val base = AppIcons.default
-        assertEquals("Light gray", base.name)
-        val white = AppIcons.of(base.background, IconMark.WHITE)
-        assertEquals("Light gray \u00b7 White", white.name)
+    fun everyNameIsAStringResource() {
+        val names = File(res, "values/icon_names.xml").readText()
+        for (b in AppIcons.backgrounds) assertTrue("icon_bg_${b.id}", "name=\"icon_bg_${b.id}\"" in names)
+        for (m in IconMark.entries) assertTrue("icon_mark_${m.name.lowercase()}", "name=\"icon_mark_${m.name.lowercase()}\"" in names)
+        assertTrue("name=\"icon_name_with_mark\"" in names)
+        // one string per background, not per icon
+        assertEquals(AppIcons.backgrounds.size, Regex("name=\"icon_bg_").findAll(names).count())
     }
 
     @Test
