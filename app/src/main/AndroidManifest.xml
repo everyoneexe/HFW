@@ -2,26 +2,36 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Package discovery and optional, user-enabled online category metadata. No network request is made by default. -->
+    <!-- Network is used only after the person turns on "Network access" (off by default) and only reaches GitHub and Google Play, see network_security_config. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="application/zip" />
         </intent>
+        <intent><action android:name="org.adw.launcher.THEMES" /></intent>
+        <intent><action android:name="com.novalauncher.THEME" /></intent>
+        <intent><action android:name="com.gau.go.launcherex.theme" /></intent>
+        <intent><action android:name="org.adw.launcher.icons.ACTION_PICK_ICON" /></intent>
+        <intent><action android:name="com.anddoes.launcher.THEME" /></intent>
+        <intent><action android:name="app.lawnchair.icons.THEME" /></intent>
     </queries>
 
     <application
         android:name=".app.HfwApplication"
         android:allowBackup="false"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:usesCleartextTraffic="false"
         android:description="@string/xposed_description"
         android:enableOnBackInvokedCallback="true"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@mipmap/ic_launcher_default"
+        android:roundIcon="@mipmap/ic_launcher_default"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.HFW">
@@ -43,11 +53,14 @@
             </intent-filter>
         </activity>
 
+        <!-- GENERATED-ALIASES-BEGIN (scripts/gen_icons.py) -->
         <activity-alias
             android:name=".LauncherDefault"
             android:enabled="true"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@mipmap/ic_launcher_default"
+            android:roundIcon="@mipmap/ic_launcher_default"
+            android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -56,10 +69,12 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherDark"
+            android:name=".Launcher_default_black"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_dark"
+            android:icon="@mipmap/ic_launcher_default_black"
+            android:roundIcon="@mipmap/ic_launcher_default_black"
+            android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -68,10 +83,12 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherPink"
+            android:name=".Launcher_default_white"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_pink"
+            android:icon="@mipmap/ic_launcher_default_white"
+            android:roundIcon="@mipmap/ic_launcher_default_white"
+            android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -80,10 +97,12 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherBlue"
+            android:name=".Launcher_kadife"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_blue"
+            android:icon="@mipmap/ic_launcher_kadife"
+            android:roundIcon="@mipmap/ic_launcher_kadife"
+            android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -92,10 +111,12 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherGreen"
+            android:name=".Launcher_kadife_black"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_green"
+            android:icon="@mipmap/ic_launcher_kadife_black"
+            android:roundIcon="@mipmap/ic_launcher_kadife_black"
+            android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -104,10 +125,12 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherAmber"
+            android:name=".Launcher_kadife_white"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_amber"
+            android:icon="@mipmap/ic_launcher_kadife_white"
+            android:roundIcon="@mipmap/ic_launcher_kadife_white"
+            android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -116,10 +139,12 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherDefaultNoBg"
+            android:name=".Launcher_incir"
             android:enabled="false"
             android:exported="true"
-            android:icon="@drawable/ic_launcher_default_nobg"
+            android:icon="@mipmap/ic_launcher_incir"
+            android:roundIcon="@mipmap/ic_launcher_incir"
+            android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -128,10 +153,12 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherDarkNoBg"
+            android:name=".Launcher_incir_black"
             android:enabled="false"
             android:exported="true"
-            android:icon="@drawable/ic_launcher_default_nobg"
+            android:icon="@mipmap/ic_launcher_incir_black"
+            android:roundIcon="@mipmap/ic_launcher_incir_black"
+            android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -140,10 +167,12 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".LauncherPinkNoBg"
+            android:name=".Launcher_incir_white"
             android:enabled="false"
             android:exported="true"
-            android:icon="@drawable/ic_launcher_default_nobg"
+            android:icon="@mipmap/ic_launcher_incir_white"
+            android:roundIcon="@mipmap/ic_launcher_incir_white"
+            android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -151,46 +180,7 @@
             </intent-filter>
         </activity-alias>
 
-        <activity-alias
-            android:name=".LauncherBlueNoBg"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@drawable/ic_launcher_blue_nobg"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-
-        <activity-alias
-            android:name=".LauncherGreenNoBg"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@drawable/ic_launcher_green_nobg"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-
-        <activity-alias
-            android:name=".LauncherAmberNoBg"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@drawable/ic_launcher_amber_nobg"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-
-
-
-
-
+        <!-- GENERATED-ALIASES-END -->
 
         <!-- system_server pulls icon PNGs from here; only uid 1000 (and this app) is served, see RulesProvider -->
         <provider
@@ -213,6 +203,7 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

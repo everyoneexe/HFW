@@ -33,7 +33,8 @@ HFW hooks `system_server` rather than modifying target APKs, so app data, signat
 
 - Supports Main, Work, Clone, and Private Space profiles.
 - Detects Xposed modules automatically (classic and modern APIs), with per-app and bulk controls.
-- Network access is disabled by default. If online category metadata is enabled, only those lookups use the network; rules and state stay local on-device.
+- Network access is off by default (System screen, "Network access"). While it is off the app makes no request at all. When it is on, the app can reach only GitHub (update check and download) and Google Play (app categories); every other host is blocked by the network security config. Nothing about rules, names or icons is ever sent.
+- The optional update check asks the GitHub releases API once a day (or on "Check now"). Tapping an available update downloads the release APK from this repository, verifies its size and, when GitHub lists one for the file, its SHA-256 and hands it to the system installer. Google Play categories send the package names of installed apps to play.google.com when category hiding is on.
 
 > **Not an HMA-OSS / Hide My Applist alternative:** HFW hides apps from user-facing system surfaces (launcher, shortcuts, widgets, share sheet, "Open with", notifications). It does **not** hide installed packages from other apps, banking/Play Integrity checks, or root/applist detectors.
 
@@ -60,9 +61,11 @@ Each app can use the global defaults from Settings or its own custom hide mask:
 Names and icons work like hiding: set them globally or per profile, and reset them at any time.
 
 - [x] **Rename** — give any app a new name; the original name is always shown inside HFW.
-- [x] **Icons** — pick any image (it is cropped to a square) as an app's icon; system apps are supported too. On Android 14+ this needs the bundled SELinux module.
+- [x] **Icons** — one screen with three rows: the icon, a background and an optional themed layer. HFW resizes, crops and encodes the images for you. System apps are supported too. On Android 14+ this needs the bundled SELinux module.
 - [x] **Profiles** — change one profile only, or apply the name and icon to all profiles at once.
-- [x] **HFW's own icon** — choose a preset or build your own with the color picker.
+- [x] **HFW's own icon** — build the icon from 25 soft background colors and a text style (opal gradient, black or white); every background takes every text style. The choice switches the launcher entry, so it works on every Android version without a module or SELinux.
+
+For image sizes, layers, themed icons, apps that switch their own icon and HFW's 75 own icons, read the **[icon guide](docs/ICONS.md)**. The question mark on the icon screen opens a short version of it.
 
 ## Requirements
 
@@ -112,9 +115,12 @@ Requires **JDK 21** and **Android SDK (Platform 37)**.
 
 If you edit `sepolicy-module/`, rebuild `app/src/main/assets/hfw_sepolicy.zip` with `scripts/pack-sepolicy.sh`.
 
+The launcher icon catalog is generated: edit `BACKGROUNDS` in `scripts/gen_icons.py` and run `python3 scripts/gen_icons.py` to rewrite the manifest aliases, adaptive icons and `AppIcons.kt`. Ids and alias names must never change once released; colors may.
+
 ## Credits
 
 - App icon letterforms are derived from the H, F, and W glyphs of [Madimi One](https://fonts.google.com/specimen/Madimi+One) by Taurai Valerie Mtake and Mirko Velimirovic (The Madimi One Project Authors), licensed under SIL OFL-1.1. The glyphs were converted to vector paths and adapted for the app icon.
+- The launcher icon picker follows the approach of [Morphe Manager](https://github.com/MorpheApp/morphe-manager) (GPL-3.0): one adaptive icon and one `activity-alias` per icon, switched by enabling one alias and disabling the rest. HFW's icons and artwork are its own; Morphe's branding is not used.
 
 ## Translations
 
