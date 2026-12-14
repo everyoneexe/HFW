@@ -42,10 +42,13 @@ internal object LegacyIconRepository {
     }
 
     private val observerLock = Any()
+    @Volatile
+    private var settingsProcess = false
     private var observerRegistered = false
     private val observer = object : ContentObserver(heartbeatHandler) {
         override fun onChange(selfChange: Boolean) {
             cache.evictAll()
+            if (settingsProcess) LegacySettingsRefresh.markDirty()
         }
     }
 
@@ -134,6 +137,7 @@ internal object LegacyIconRepository {
     }.getOrNull()
 
     private fun ensureObserver(app: Application) {
+        settingsProcess = app.packageName == "com.android.settings"
         if (observerRegistered) return
         synchronized(observerLock) {
             if (observerRegistered) return

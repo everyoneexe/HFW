@@ -70,14 +70,13 @@ class LegacyIconProvider : ContentProvider() {
             LegacyIconHealth.record(services.prefs, decision.launcherPackage.orEmpty(), callerUser)
         }
         if (method == Identity.LEGACY_PROVIDER_PING) return Bundle().apply { putBoolean("ok", true) }
-        if (arg == null) return null
-        val sep = arg.indexOf(':')
-        val userId = if (sep > 0) arg.substring(0, sep).toIntOrNull() else null
-        if (sep > 0 && (userId == null || userId < 0)) return null
+        val (userId, pkg) = parseLegacyIconRequest(arg) ?: return null
         val associatedProfiles = runCatching {
-            ctx.getSystemService(UserManager::class.java)?.userProfiles?.mapTo(HashSet()) { it.hashCode() }.orEmpty()
+            ctx.getSystemService(UserManager::class.java)?.let {
+                readLegacyAssociatedProfileIds(it, Process.myUid() / PER_USER_RANGE)
+            }.orEmpty()
         }.getOrDefault(emptySet())
-        if (userId != null && !LegacyIconAccess.canReadProfile(
+        if (!LegacyIconAccess.canReadProfile(
                 isSystem = decision.access == Access.SYSTEM,
                 isDefaultLauncher = isDefaultLauncher,
                 callerUser = callerUser,
@@ -87,8 +86,6 @@ class LegacyIconProvider : ContentProvider() {
         ) {
             return null
         }
-        val pkg = if (sep > 0) arg.substring(sep + 1) else arg
-        if (!Pkg.isValid(pkg)) return null
         val store = services.store
         val (png, rev) = LegacyIconLookup.resolve(store, pkg, userId) ?: return null
         if (png.isEmpty() || png.size > Limits.MAX_ICON_BYTES || rev <= 0L) return null
@@ -138,4 +135,14 @@ class LegacyIconProvider : ContentProvider() {
         const val ACCESS_CACHE_MS = 30_000L
         const val PER_USER_RANGE = 100_000
     }
+}
+
+/** The legacy client always supplies a profile; a package-only request must not bypass profile authorization. */
+internal fun parseLegacyIconRequest(arg: String?): Pair<Int, String>? {
+    val value = arg ?: return null
+    val sep = value.indexOf(':')
+    if (sep <= 0) return null
+    val userId = value.substring(0, sep).toIntOrNull()?.takeIf { it in 0..Limits.MAX_USER_ID } ?: return null
+    val pkg = value.substring(sep + 1)
+    return if (Pkg.isValid(pkg)) userId to pkg else null
 }

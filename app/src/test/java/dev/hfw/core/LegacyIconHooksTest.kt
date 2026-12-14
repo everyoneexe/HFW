@@ -16,6 +16,12 @@ class LegacyIconHooksTest {
         assertEquals(listOf("getIcon", "loadUnbadgedItemIcon"), backend.methods.map { it.name })
     }
 
+    @Test fun settingsAlsoInstallsTheAppDetailsRefreshHook() {
+        val backend = FakeBackend()
+        assertTrue(LegacyIconHooks.install(LegacyIconHooksTest::class.java.classLoader!!, backend, "com.android.settings"))
+        assertEquals(listOf("getIcon", "loadUnbadgedItemIcon", "onWindowFocusChanged"), backend.methods.map { it.name })
+    }
+
     @Test fun missingOptionalClassDoesNotPreventTheOtherHook() {
         val backend = FakeBackend(includeLauncher = false)
         assertTrue(LegacyIconHooks.install(LegacyIconHooksTest::class.java.classLoader!!, backend))

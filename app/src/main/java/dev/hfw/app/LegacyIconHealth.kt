@@ -55,6 +55,32 @@ object LegacyIconHealth {
         return isActive(snapshot.at, now)
     }
 
+    /** New profiles need an immediate HOME query even while the other cached answers are still fresh. */
+    fun requiredLauncherQueries(users: Set<Int>, cachedUsers: Set<Int>, cacheExpired: Boolean): Set<Int> =
+        if (cacheExpired) users else users.filterTo(LinkedHashSet()) { it !in cachedUsers }
+
+    /**
+     * A managed profile's HOME intent can resolve to the framework's ForwardIntentToParent activity. In that case the
+     * parent-user launcher is the process that actually renders the icon and produces the heartbeat. A missing HOME
+     * answer stays inactive instead of borrowing an unrelated parent launcher's health.
+     */
+    fun isProfileIconActive(
+        heartbeats: Map<Pair<Int, String>, Snapshot>,
+        profileUser: Int,
+        profileLauncher: String?,
+        parentUser: Int,
+        parentLauncher: String?,
+        now: Long,
+    ): Boolean {
+        val forwarded = profileLauncher == "android"
+        return isLauncherActive(
+            heartbeats = heartbeats,
+            currentLauncher = if (forwarded) parentLauncher else profileLauncher,
+            managerUser = if (forwarded) parentUser else profileUser,
+            now = now,
+        )
+    }
+
     fun isActive(lastSeen: Long, now: Long): Boolean =
         lastSeen > 0L && now >= lastSeen && now - lastSeen <= ACTIVE_WINDOW_MS
 

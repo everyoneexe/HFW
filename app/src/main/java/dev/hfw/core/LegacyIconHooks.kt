@@ -11,7 +11,7 @@ internal object LegacyIconHooks {
     private const val USER_NULL = -10_000
     private const val PER_USER_RANGE = 100_000
 
-    fun install(classLoader: ClassLoader, backend: HookBackend): Boolean {
+    fun install(classLoader: ClassLoader, backend: HookBackend, packageName: String = ""): Boolean {
         var launcherHook = false
         var packageHook = false
         val launcherInfo = backend.findClassIfExists("android.content.pm.LauncherActivityInfo", classLoader)
@@ -65,7 +65,24 @@ internal object LegacyIconHooks {
                 ) != null
             }.onFailure { backend.log("Unable to hook ApplicationPackageManager.loadUnbadgedItemIcon", it) }.getOrDefault(false)
         }
-        return launcherHook || packageHook
+        val settingsRefresh = packageName == "com.android.settings" && runCatching {
+            backend.findAndHookMethod(
+                android.app.Activity::class.java,
+                "onWindowFocusChanged",
+                Boolean::class.javaPrimitiveType!!,
+                callback = object : HookCallback() {
+                    override fun after(param: HookParam) {
+                        val activity = param.thisObject as? android.app.Activity ?: return
+                        val focused = param.args.getOrNull(0) as? Boolean == true
+                        if (!focused || !LegacySettingsRefresh.consume(activity.javaClass.name, activity.intent?.action)) return
+                        activity.runOnUiThread {
+                            if (!activity.isFinishing && !activity.isDestroyed) activity.recreate()
+                        }
+                    }
+                },
+            ) != null
+        }.onFailure { backend.log("Unable to hook Settings App info refresh", it) }.getOrDefault(false)
+        return launcherHook || packageHook || settingsRefresh
     }
 
     private fun userId(app: ApplicationInfo): Int = if (app.uid >= 0) app.uid / PER_USER_RANGE else Process.myUid() / PER_USER_RANGE

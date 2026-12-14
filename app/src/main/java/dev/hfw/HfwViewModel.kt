@@ -210,7 +210,12 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     init {
         updateLegacyIconHealth()
         viewModelScope.launch {
-            store.changes.collect { changes = it; rebuild(); pending = store.pendingCount }
+            store.changes.collect {
+                changes = it
+                rebuild()
+                pending = store.pendingCount
+                updateLegacyIconHealth()
+            }
         }
         viewModelScope.launch { syncer.link.collect { link = it; updateUpdateState(); updateIconHealth() } }
         viewModelScope.launch {
@@ -246,12 +251,13 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     private fun updateLegacyIconHealth() {
         val now = android.os.SystemClock.elapsedRealtime()
         val ownUser = android.os.Process.myUid() / 100_000
-        if (now - launcherCacheAt >= 30_000L) {
-            for (uid in entries.map { it.userId }.toSet() + ownUser) {
-                launcherByUser[uid] = sv.client.defaultLauncher(uid)
-            }
-            launcherCacheAt = now
+        val users = entries.map { it.userId }.toSet() + ownUser
+        val cacheExpired = launcherCacheAt == 0L || now - launcherCacheAt >= 30_000L
+        val queryUsers = LegacyIconHealth.requiredLauncherQueries(users, launcherByUser.keys, cacheExpired)
+        for (uid in queryUsers) {
+            launcherByUser[uid] = sv.client.defaultLauncher(uid)
         }
+        if (cacheExpired) launcherCacheAt = now
         val currentLauncher = launcherByUser[ownUser] ?: runCatching {
             val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             getApplication<Application>().packageManager.resolveActivity(home, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
@@ -263,9 +269,14 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         val mainActive = !ownNeedsIcons || LegacyIconHealth.isLauncherActive(legacyHeartbeat, currentLauncher, ownUser, now)
         val secondaryReady = entries.filter { it.userId != ownUser }.all { item ->
             (store.state.iconRuleOf(item.pkg, item.userId)?.iconRev ?: 0L) <= 0L ||
-                launcherByUser[item.userId]?.let { launcher ->
-                    legacyHeartbeat[item.userId to launcher]?.let { LegacyIconHealth.isActive(it.at, now) }
-                } == true
+                LegacyIconHealth.isProfileIconActive(
+                    heartbeats = legacyHeartbeat,
+                    profileUser = item.userId,
+                    profileLauncher = launcherByUser[item.userId],
+                    parentUser = ownUser,
+                    parentLauncher = currentLauncher,
+                    now = now,
+                )
         }
         legacyIconsActive = Caps.legacyIconHooks && mainActive && secondaryReady
     }
@@ -348,6 +359,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 rebuild()
+                updateLegacyIconHealth()
                 loaded = true
             } catch (_: Throwable) {
                 // Keep the UI responsive and say so: without this the first load would stay on the loading state for good.

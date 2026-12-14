@@ -60,11 +60,21 @@ internal object Ipc {
                         reply(param, "{}")
                         return
                     }
-                    val infos = runCatching {
-                        Runtime.be().callMethod(pm, "queryIntentActivitiesAsUser", home, 0, uid) as? List<*>
-                    }.getOrNull()
-                    val pkg = infos?.firstOrNull()?.let {
-                        (it as? android.content.pm.ResolveInfo)?.activityInfo?.packageName
+                    // Resolve the actual HOME selection, including ForwardIntentToParent for a managed profile.
+                    // The IPC arrives with the manager's Binder identity; only system_server may inspect other users.
+                    val identity = Binder.clearCallingIdentity()
+                    val pkg = try {
+                        val resolved = runCatching {
+                            Runtime.be().callMethod(pm, "resolveActivityAsUser", home, 0, uid) as? android.content.pm.ResolveInfo
+                        }.getOrNull()
+                        resolved?.activityInfo?.packageName ?: runCatching {
+                            val infos = Runtime.be().callMethod(pm, "queryIntentActivitiesAsUser", home, 0, uid) as? List<*>
+                            infos?.firstOrNull()?.let {
+                                (it as? android.content.pm.ResolveInfo)?.activityInfo?.packageName
+                            }
+                        }.getOrNull()
+                    } finally {
+                        Binder.restoreCallingIdentity(identity)
                     }
                     reply(param, JSONObject().put("pkg", pkg ?: "").toString())
                 }

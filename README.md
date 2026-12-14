@@ -69,6 +69,7 @@ Names and icons work like hiding: set them globally or per profile, and reset th
 - Root with **LSPosed** or **Vector** (libxposed API 101 or newer).
 - For custom icons on Android 8-13: the launcher must be selected in HFW's module scope. Target apps do not need to be scoped.
 - For custom icons on Android 14+: the bundled SELinux module (`hfw_sepolicy.zip`), exportable directly from the app.
+- Vector's modern `scope.list` is not API-qualified, so its recommended legacy launchers and Settings can also appear in the manager on Android 14+. They are unused there: process hooks are installed only on Android 8-13. The legacy manifest scope remains API-qualified through `values-v34`.
 
 ## Installation
 

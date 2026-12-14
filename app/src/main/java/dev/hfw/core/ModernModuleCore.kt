@@ -25,7 +25,7 @@ abstract class ModernModuleCore : XposedModule() {
             param.packageName == dev.hfw.Identity.PACKAGE || param.packageName == "android" || param.packageName == "system"
         ) return
         try {
-            val installed = LegacyIconHooks.install(param.classLoader, ModernHookBackend(this, LinkedHashMap()))
+            val installed = LegacyIconHooks.install(param.classLoader, ModernHookBackend(this, LinkedHashMap()), param.packageName)
             log(android.util.Log.INFO, dev.hfw.Identity.TAG, "Legacy icon hooks installed in ${param.packageName}: $installed")
         } catch (t: Throwable) {
             log(android.util.Log.ERROR, dev.hfw.Identity.TAG, "Failed to install legacy icon hooks in ${param.packageName}", t)
