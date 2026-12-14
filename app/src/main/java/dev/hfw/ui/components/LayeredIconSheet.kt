@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.foundation.layout.width
@@ -103,14 +102,12 @@ fun ChangeIconSheet(
     onDismiss: () -> Unit,
     needsModuleBanner: Boolean = false,
     onSetupModule: () -> Unit = {},
-    calendarPage: (@Composable (onBack: () -> Unit, onDone: () -> Unit) -> Unit)? = null,
 ) {
-    SheetShell(onDismiss, fixedHeight = true) { ChangeIconPages(app, packs, current, onApply, onReset, onDismiss, needsModuleBanner, onSetupModule, calendarPage) }
+    SheetShell(onDismiss, fixedHeight = true) { ChangeIconPages(app, packs, current, onApply, onReset, onDismiss, needsModuleBanner, onSetupModule) }
 }
 
 private const val ICON_MAIN = 0
 private const val ICON_PACKS = 1
-private const val ICON_CALENDAR = 2
 
 /**
  * The Change icon pages: the three rows, then one page deeper where the icon comes from (gallery or an icon pack), then the
@@ -126,8 +123,6 @@ fun ChangeIconPages(
     onDismiss: () -> Unit,
     needsModuleBanner: Boolean = false,
     onSetupModule: () -> Unit = {},
-    /** The page that offers the day-by-day calendar icons; null hides the option. [onDone] is called once one is applied. */
-    calendarPage: (@Composable (onBack: () -> Unit, onDone: () -> Unit) -> Unit)? = null,
 ) {
     val pkg = app.pkg
     val scheme = MaterialTheme.colorScheme
@@ -234,7 +229,6 @@ fun ChangeIconPages(
             onBack = { iconPage = ICON_MAIN },
         )
         // same layout as the settings pickers: left title, blocks in the app's card colour, Cancel / Apply at the bottom
-        ICON_CALENDAR -> calendarPage?.invoke({ iconPage = ICON_MAIN }, { iconPage = ICON_MAIN; onDismiss() })
         else -> Column(Modifier.fillMaxSize()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -262,11 +256,6 @@ fun ChangeIconPages(
                             )
                             TextButton(onClick = { onDismiss(); onSetupModule() }) { Text(stringResource(R.string.icon_banner_setup)) }
                         }
-                    }
-                }
-                if (calendarPage != null) {
-                    Surface(shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-                        SourceChoice(Icons.Rounded.CalendarMonth, stringResource(R.string.calendar_card)) { iconPage = ICON_CALENDAR }
                     }
                 }
                 Surface(shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {

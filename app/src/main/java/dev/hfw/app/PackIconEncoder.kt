@@ -3,7 +3,7 @@ package dev.hfw.app
 import android.content.Context
 import android.os.Build
 
-/** Turns one pack icon into the PNG HFW stores, following Icon style and the tile policy. Used by the app and by the daily calendar refresh. */
+/** Turns one pack icon into the PNG HFW stores, following Icon style and the tile policy.. */
 class PackIconEncoder(private val ctx: Context, private val repo: IconPackRepo) {
     /** The dark and the light tone of the system colour; plain grays where the system has none (before Android 12). */
     fun tones(): PackIconStyler.Tones = try {

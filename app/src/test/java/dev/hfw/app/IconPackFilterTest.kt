@@ -27,13 +27,6 @@ class IconPackFilterTest {
     }
 
     @Test
-    fun calendarPicksTodaysDrawable() {
-        val idx = IconPackFilter.parse(listOf(tag("calendar", "component" to "ComponentInfo{c/c.Cal}", "prefix" to "cal_")))!!
-        assertEquals("cal_9", IconPackFilter.calendarDrawable(idx, "c/c.Cal", 9))
-        assertNull(IconPackFilter.calendarDrawable(idx, "c/c.Other", 9))
-    }
-
-    @Test
     fun clockKeepsItsRestingTime() {
         val idx = IconPackFilter.parse(listOf(tag("dynamic-clock", "drawable" to "clk", "defaultHour" to "9", "defaultMinute" to "41")))!!
         assertEquals(9, idx.clocks["clk"]!!.defaultHour)

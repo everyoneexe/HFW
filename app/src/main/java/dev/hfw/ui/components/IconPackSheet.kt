@@ -61,7 +61,6 @@ import dev.hfw.app.IconPackInfo
 import dev.hfw.app.IconPackRepo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.Calendar
 
 // keyed by pack, update time and drawable: an updated pack never shows its old pictures
 private class Thumb(val image: ImageBitmap, val luminance: Float)
@@ -124,7 +123,7 @@ private fun platePick(glyph: Int, scheme: androidx.compose.material3.ColorScheme
 
 /**
  * A page of the Change icon sheet: the icon packs on the device, then the icons of the one picked. [suggestFor] is the package
- * whose icon the pack may have a match for (a calendar's match is today's date).
+ * whose icon the pack may have a match for.
  */
 @Composable
 fun IconPackPage(
@@ -182,8 +181,7 @@ fun IconPackPage(
 @Composable
 private fun ColumnScope.PackIcons(repo: IconPackRepo, pack: IconPackInfo, suggestFor: String, onPick: (String) -> Unit) {
     val index by produceState<IconPackIndex?>(null, pack.pkg) { value = withContext(Dispatchers.IO) { repo.index(pack.pkg) } }
-    val today = remember { Calendar.getInstance().get(Calendar.DAY_OF_MONTH) }
-    val suggestion by produceState<String?>(null, pack.pkg, suggestFor) { value = withContext(Dispatchers.IO) { repo.suggestion(pack.pkg, suggestFor, today) } }
+    val suggestion by produceState<String?>(null, pack.pkg, suggestFor) { value = withContext(Dispatchers.IO) { repo.suggestion(pack.pkg, suggestFor) } }
     var query by rememberSaveable { mutableStateOf("") }
     val idx = index
     if (idx == null) {

@@ -197,7 +197,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         set(v) { apply(listOf(Op.Auto(null, null, hideSuggestions = v))) }
     var autoHideCategories: Int
         get() = store.state.autoHideCategories.also { changes }
-        set(v) { apply(listOf(Op.Auto(null, null, autoHideCategories = withSystemBit(v)))) }
+        set(v) { apply(listOf(Op.Auto(null, null, autoHideCategories = withSystemBit(v)))); scanCategories() }
 
     /** Category hiding reaches built-in system apps only while "Show system apps" is on; the hook reads that from this bit. */
     private fun withSystemBit(v: Int): Int = when {
@@ -210,6 +210,65 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         val cur = store.state.autoHideCategories
         val want = withSystemBit(cur)
         if (want != cur) apply(listOf(Op.Auto(null, null, autoHideCategories = want)))
+    }
+
+    /** done / total while apps are being sorted into categories through Google Play, otherwise null. */
+    var categoryScan by mutableStateOf<Pair<Int, Int>?>(null); private set
+    var categoryScanFailed by mutableStateOf(false); private set
+    private var scanJob: Job? = null
+
+    /**
+     * Sorts apps into categories with Google Play's data (when network access is on) and turns the result into hide or show
+     * rules the hook already understands. The hook only knows Android's own category, so where Play disagrees with it the app
+     * writes an explicit rule and remembers it ([Prefs.playHides]) to take it back when the choice changes. A rule the person
+     * made themselves is never touched.
+     */
+    fun scanCategories() {
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch {
+            val enabled = store.state.autoHideCategories
+            val items = entries.filter { it.pkg != Identity.PACKAGE }
+            val play = HashMap<String, Int>()
+            categoryScanFailed = false
+            if (dev.hfw.state.HideCategory.active(enabled)) {
+                val pkgs = items.map { it.pkg }.distinct()
+                val online = prefs.networkAccess
+                if (online) categoryScan = 0 to pkgs.size
+                try {
+                    var done = 0
+                    for (chunk in pkgs.chunked(30)) {
+                        play.putAll(withContext(Dispatchers.IO) { sv.playCategories.categories(chunk) })
+                        done += chunk.size
+                        if (online) categoryScan = done to pkgs.size
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    categoryScanFailed = true
+                }
+                categoryScan = null
+            }
+            val s = store.state
+            val tracked = prefs.playHides
+            val ops = ArrayList<Op>()
+            val next = HashMap<String, Boolean>()
+            for (e in items) {
+                val explicit = s.hide[e.userId]?.get(e.pkg)
+                val key = "${e.userId}:${e.pkg}"
+                val owned = explicit != null && explicit == tracked[key]
+                if (explicit != null && !owned) continue // the person's own choice always wins
+                val system = e.categoryMask and dev.hfw.state.HideCategory.SYSTEM_APP
+                val local = dev.hfw.state.HideCategory.matches(e.categoryMask, enabled)
+                val want = dev.hfw.state.HideCategory.matches(play[e.pkg]?.let { it or system } ?: e.categoryMask, enabled)
+                if (want != local) {
+                    if (explicit != want) ops += Op.Hide(e.userId, e.pkg, want)
+                    next[key] = want
+                } else if (owned) {
+                    ops += Op.Hide(e.userId, e.pkg, null)
+                }
+            }
+            if (ops.isEmpty() || apply(ops)) prefs.playHides = next
+        }
     }
 
     fun toggleAutoHideCategory(flag: Int) {
@@ -250,7 +309,6 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { syncer.sepolicyVersion.collect { sepolicyVersion = it; updateIconHealth() } }
         viewModelScope.launch { syncer.sepolicyPendingVersion.collect { sepolicyPendingVersion = it; updateIconHealth() } }
         viewModelScope.launch { syncer.reverted.collect { if (it > 0) _messages.trySend(R.string.msg_reverted) } }
-        dev.hfw.app.CalendarRefresh.runAsync(application)
         refresh()
     }
 
@@ -333,6 +391,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 rebuild()
                 loaded = true
+                scanCategories()
             } catch (_: Throwable) {
                 // Keep the UI responsive and say so: without this the first load would stay on the loading state for good.
                 _messages.trySend(R.string.msg_refresh_failed)
@@ -704,6 +763,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         networkAccess = on
         prefs.networkAccess = on
         if (on && updateCheck) checkForUpdate(auto = true)
+        scanCategories()
     }
 
     var updateCheck by mutableStateOf(prefs.updateCheck); private set
@@ -770,13 +830,6 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     // Declared after the state it touches: initializers run in order, so this must stay below `appUpdate` and `updateCheck`.
     init { checkForUpdate(auto = true) }
 
-    var keepCalendarIcons by mutableStateOf(prefs.keepCalendarIcons); private set
-    fun chooseKeepCalendarIcons(on: Boolean) {
-        keepCalendarIcons = on
-        prefs.keepCalendarIcons = on
-        if (on) dev.hfw.app.CalendarRefresh.runAsync(getApplication(), force = true)
-    }
-
     /** Small pictures of what a few of the planned icons look like in [style], for the style sheet. */
     suspend fun packStylePreview(style: PackStyle, color: Int, tiles: TilePolicy): List<android.graphics.Bitmap> = withContext(Dispatchers.IO) {
         val plan = packPlan ?: return@withContext emptyList()
@@ -793,13 +846,9 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     val packIconCount: Int get() = packTags.size
     private var packTags by mutableStateOf(prefs.packIcons)
 
-    /** A hand-made icon or a reset ends both a pack icon and a day-by-day calendar icon on those apps. */
+    /** A hand-made icon or a reset ends the pack icon on those apps. */
     private fun untagPackIcons(items: List<AppItem>) {
         val keys = items.map { "${it.userId}:${it.pkg}" }.toSet()
-        if (keys.any { it in calendarTags }) {
-            calendarTags = calendarTags - keys
-            prefs.calendarIcons = calendarTags
-        }
         if (keys.none { it in packTags }) return
         packTags = packTags - keys
         prefs.packIcons = packTags
@@ -863,7 +912,6 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         packPlanning = true
         planJob = viewModelScope.launch {
             try {
-                val day = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH)
                 val tags = packTags
                 val excludedNow = packExcluded
                 val items = apps.filter { Caps.icon && !it.lookProtected }
@@ -871,7 +919,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     PackMatcher.plan(
                         items.map { PackApp("${it.userId}:${it.pkg}", it.pkg) },
                         order,
-                        { pack, pkg -> iconPackRepo.suggestion(pack, pkg, day) },
+                        { pack, pkg -> iconPackRepo.suggestion(pack, pkg) },
                         { key -> items.any { "${it.userId}:${it.pkg}" == key && it.iconChanged } && key !in tags },
                         { key -> key in excludedNow },
                     )
@@ -912,41 +960,6 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     fun choosePackSquare(pack: String, on: Boolean) {
         packSquare = if (on) packSquare + pack else packSquare - pack
         prefs.packSquare = packSquare
-    }
-
-    private var calendarTags by mutableStateOf(prefs.calendarIcons)
-
-    /** Calendar series of every installed icon pack that has one: pack package, label and the series (format strings). */
-    class CalendarPack(val pkg: String, val label: String, val families: List<String>)
-
-    suspend fun calendarPacks(): List<CalendarPack> = withContext(Dispatchers.IO) {
-        iconPackRepo.installedPacks(manualPacks).mapNotNull { p ->
-            iconPackRepo.calendarFamilies(p.pkg).takeIf { it.isNotEmpty() }?.let { CalendarPack(p.pkg, p.label, it) }
-        }
-    }
-
-    /** Puts today's picture of a pack's calendar series on [item]; the app then keeps the day current (see [dev.hfw.app.CalendarRefresh]). */
-    fun setCalendarIcon(item: AppItem, pack: String, format: String, allProfiles: Boolean = false) {
-        viewModelScope.launch {
-            val name = dev.hfw.app.CalendarFamilies.nameFor(format, java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH))
-            val png = withContext(Dispatchers.IO) { encodePackIcon(pack, name, prefs.iconSize.px) }
-            if (png == null) { _messages.trySend(R.string.msg_icon_unreadable); return@launch }
-            val ops = ArrayList<Op>()
-            val icons = ArrayList<Pair<String, ByteArray>>()
-            val list = targets(item, allProfiles)
-            for (t in list) {
-                ops.add(Op.Icon(t.pkg, store.nextIconRev(t.pkg, t.userId), t.userId))
-                icons.add("${t.userId}:${t.pkg}" to png)
-            }
-            if (apply(ops, extraIcons = icons)) {
-                untagPackIcons(list)
-                calendarTags = calendarTags + list.associate { "${it.userId}:${it.pkg}" to "$pack|$format" }
-                prefs.calendarIcons = calendarTags
-                prefs.calendarStamp = 0
-                log(ActivityKind.ICON_CHANGED, item)
-                watchOverlay()
-            }
-        }
     }
 
     /**

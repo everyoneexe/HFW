@@ -33,8 +33,8 @@ HFW hooks `system_server` rather than modifying target APKs, so app data, signat
 
 - Supports Main, Work, Clone, and Private Space profiles.
 - Detects Xposed modules automatically (classic and modern APIs), with per-app and bulk controls.
-- Network access is disabled by default. If online category metadata is enabled, only those lookups use the network; rules and state stay local on-device.
-- The optional update check (System screen, off by default) makes one read-only request to the GitHub releases API; a manual "Check now" does the same on demand. It sends nothing about the device and downloads or installs nothing.
+- Network access is off by default (System screen, "Network access"). While it is off the app makes no request at all. When it is on, the app can reach only GitHub (update check and download) and Google Play (app categories); every other host is blocked by the network security config. Nothing about rules, names or icons is ever sent.
+- The optional update check asks the GitHub releases API once a day (or on "Check now"). Tapping an available update downloads the release APK from this repository, verifies its size and SHA-256 and hands it to the system installer. Google Play categories send the package names of installed apps to play.google.com when category hiding is on.
 
 > **Not an HMA-OSS / Hide My Applist alternative:** HFW hides apps from user-facing system surfaces (launcher, shortcuts, widgets, share sheet, "Open with", notifications). It does **not** hide installed packages from other apps, banking/Play Integrity checks, or root/applist detectors.
 

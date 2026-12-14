@@ -31,25 +31,10 @@ class Prefs(ctx: Context) {
         get() = enumOf("packTilePolicy", TilePolicy.NEUTRAL)
         set(v) = sp.edit().putInt("packTilePolicy", v.ordinal).apply()
     /** The colour of [PackStyle.FIXED]. */
-    /** Keep the day number of pack calendar icons current (see [CalendarRefresh]). */
-    var keepCalendarIcons: Boolean
-        get() = sp.getBoolean("keepCalendarIcons", true)
-        set(v) = sp.edit().putBoolean("keepCalendarIcons", v).apply()
-
-    /** Apps wearing a day-by-day calendar icon: "userId:pkg" to "pack|format" (see [CalendarFamilies]). */
-    var calendarIcons: Map<String, String>
-        get() = sp.getString("calendarIcons", "")!!.lines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to it[1] } }.toMap()
-        set(v) = sp.edit().putString("calendarIcons", v.entries.joinToString("\n") { "${it.key}\t${it.value}" }).apply()
-
     /** Icon packs whose icons are drawn on a rounded square tile instead of the launcher's shape. */
     var packSquare: Set<String>
         get() = sp.getString("packSquare", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
         set(v) = sp.edit().putString("packSquare", v.joinToString("\n")).apply()
-
-    /** Year * 1000 + day of year of the last finished calendar refresh. */
-    var calendarStamp: Int
-        get() = sp.getInt("calendarStamp", 0)
-        set(v) = sp.edit().putInt("calendarStamp", v).apply()
 
     var packStyleColor: Int
         get() = sp.getInt("packStyleColor", 0xFF2B2B2B.toInt())
@@ -110,16 +95,12 @@ class Prefs(ctx: Context) {
     var advancedMode: Boolean
         get() = sp.getBoolean("advancedMode", false)
         set(v) = sp.edit().putBoolean("advancedMode", v).apply()
-    /** Backend gate only; no UI is wired yet. Offline unless explicitly enabled by a future settings control. */
-    var onlineCategories: Boolean
-        get() = sp.getBoolean("onlineCategories", false)
-        set(v) = sp.edit().putBoolean("onlineCategories", v).apply()
 
-    /** Ask GitHub once a day whether a newer release exists (see [UpdateChecker]). Off until the person turns it on. */
     /** Master switch: nothing in this app contacts the internet while it is off (default). */
     var networkAccess: Boolean
         get() = sp.getBoolean("networkAccess", false)
         set(v) = sp.edit().putBoolean("networkAccess", v).apply()
+    /** Ask GitHub once a day whether a newer release exists (see [UpdateChecker]). Off until the person turns it on. */
     var updateCheck: Boolean
         get() = sp.getBoolean("updateCheck", false)
         set(v) = sp.edit().putBoolean("updateCheck", v).apply()
@@ -130,6 +111,11 @@ class Prefs(ctx: Context) {
     var updateFound: String
         get() = sp.getString("updateFound", "")!!
         set(v) = sp.edit().putString("updateFound", v).apply()
+
+    /** Hides and shows HFW itself set from Google Play categories, "userId:pkg" to hidden. Lets them be taken back when the choice changes. */
+    var playHides: Map<String, Boolean>
+        get() = sp.getString("playHides", "")!!.lines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to (it[1] == "1") } }.toMap()
+        set(v) = sp.edit().putString("playHides", v.entries.joinToString("\n") { "${it.key}\t${if (it.value) "1" else "0"}" }).apply()
 
     var showSystemApps: Boolean
         get() = sp.getBoolean("showSystemApps", false)

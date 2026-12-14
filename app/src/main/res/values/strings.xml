@@ -202,10 +202,6 @@
     <string name="set_auto_categories">Hide by category</string>
     <string name="set_auto_categories_off">None selected</string>
     <string name="set_auto_categories_sub">Automatically hide apps matching these Android categories. Built-in system apps are included only while "Show system apps" is on</string>
-    <string name="calendar_card">Calendar icon (changes daily)</string>
-    <string name="calendar_title">Calendar icon</string>
-    <string name="calendar_help">Pick a calendar picture from an icon pack. It shows today\'s date and changes by itself each day.</string>
-    <string name="calendar_none">None of your icon packs has a calendar with a picture for every day.</string>
     <string name="pack_square_title">Square tile</string>
     <string name="pack_square_help">Draws this pack\'s icons on a rounded square tile instead of the launcher\'s shape. Needs a style other than Launcher. How it looks depends on the launcher.</string>
     <string name="group_updates">Updates</string>
@@ -218,14 +214,14 @@
     <string name="update_network_off">Turn on network access to check for updates</string>
     <string name="update_no_apk">This release has no APK attached</string>
     <string name="update_allow_install">Allow HFW to install updates, then tap again</string>
+    <string name="cat_scanning">Sorting apps into categories… %1$d / %2$d</string>
+    <string name="cat_scan_failed">Could not reach Google Play. Android\'s own categories are used.</string>
     <string name="network_access">Network access</string>
     <string name="network_access_sub">Off by default. When on, HFW may contact only GitHub (updates) and Google Play (app categories). Nothing is sent to anyone else.</string>
     <string name="update_idle">Installed: %1$s</string>
     <string name="update_checking">Checking…</string>
     <string name="update_uptodate">You have the latest version (%1$s)</string>
     <string name="update_failed">Could not check right now</string>
-    <string name="pack_calendar">Keep calendar icons current</string>
-    <string name="pack_calendar_sub">Shows today\'s date on pack calendar icons, refreshed each day</string>
     <string name="cat_games">Games</string>
     <string name="cat_social">Social</string>
     <string name="cat_productivity">Productivity &amp; tools</string>

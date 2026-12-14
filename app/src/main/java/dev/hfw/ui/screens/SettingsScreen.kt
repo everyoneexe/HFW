@@ -347,7 +347,7 @@ fun SettingsScreen(
                 var choosing by remember { mutableStateOf(false) }
                 var styling by remember { mutableStateOf(false) }
                 var applying by remember { mutableStateOf(false) }
-                Group(R.string.group_packs, 5) {
+                Group(R.string.group_packs, 4) {
                     InfoRow(
                         icon = Icons.Rounded.Apps,
                         title = stringResource(R.string.pack_settings),
@@ -380,13 +380,6 @@ fun SettingsScreen(
                         ok = vm.defaultPack != null || vm.fallbackPacks.isNotEmpty(),
                         onClick = { applying = true },
                         chevron = true,
-                    )
-                    SwitchRow(
-                        icon = Icons.Rounded.Refresh,
-                        title = stringResource(R.string.pack_calendar),
-                        subtitle = stringResource(R.string.pack_calendar_sub),
-                        checked = vm.keepCalendarIcons,
-                        onChange = { vm.chooseKeepCalendarIcons(it) },
                     )
                     DangerRow(
                         icon = Icons.Rounded.Warning,
@@ -584,19 +577,6 @@ fun SettingsScreen(
                 }
             }
 
-            // ---- remove module ----
-            if (system) item(key = "remove") {
-                Group(R.string.group_remove, 1) {
-                    DangerRow(
-                        icon = Icons.Rounded.Warning,
-                        title = stringResource(R.string.remove_title),
-                        subtitle = stringResource(if (vm.hookRemoved) R.string.remove_sub_done else R.string.remove_sub),
-                        enabled = vm.link == dev.hfw.app.Syncer.Link.ONLINE && !vm.hookRemoved,
-                        onClick = { removeStep = 1 },
-                    )
-                }
-            }
-
             // ---- updates ----
             if (system) item(key = "updates") {
                 val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
@@ -640,9 +620,22 @@ fun SettingsScreen(
                 }
             }
 
+            // ---- remove module ----
+            if (system) item(key = "remove") {
+                Group(R.string.group_remove, 1) {
+                    DangerRow(
+                        icon = Icons.Rounded.Warning,
+                        title = stringResource(R.string.remove_title),
+                        subtitle = stringResource(if (vm.hookRemoved) R.string.remove_sub_done else R.string.remove_sub),
+                        enabled = vm.link == dev.hfw.app.Syncer.Link.ONLINE && !vm.hookRemoved,
+                        onClick = { removeStep = 1 },
+                    )
+                }
+            }
+
             // ---- about ----
             if (system) item(key = "about") {
-                // Plain centred footer: app version and source link.
+                // Plain centred footer: source link, then the app version.
                 val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                 val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                 Column(
@@ -650,19 +643,19 @@ fun SettingsScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        "${stringResource(R.string.about_app)} ${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = muted,
-                    )
-                    Text(
                         stringResource(R.string.about_source),
                         style = MaterialTheme.typography.bodyMedium,
                         color = muted,
                         modifier = Modifier
-                            .padding(top = 4.dp)
                             .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
                             .clickable { runCatching { uriHandler.openUri("https://github.com/everyoneexe/HFW") } }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                    Text(
+                        "${stringResource(R.string.about_app)} ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = muted,
+                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }
@@ -693,6 +686,27 @@ fun SettingsScreen(
                 Text(stringResource(R.string.set_auto_categories), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 Text(stringResource(R.string.set_auto_categories_sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                vm.categoryScan?.let { (done, total) ->
+                    Spacer(Modifier.height(12.dp))
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { if (total > 0) done.toFloat() / total else 0f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(R.string.cat_scanning, done, total),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (vm.categoryScanFailed) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        stringResource(R.string.cat_scan_failed),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Spacer(Modifier.height(14.dp))
                 Group(null, catItems.size) {
                     for ((flag, labelRes) in catItems) {

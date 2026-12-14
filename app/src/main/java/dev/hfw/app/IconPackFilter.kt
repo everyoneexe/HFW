@@ -14,8 +14,6 @@ class IconPackIndex(
     val byComponent: Map<String, String>,
     /** package -> first drawable declared for any of its components. */
     val byPackage: Map<String, String>,
-    /** "pkg/cls" -> drawable prefix of a calendar icon; the day number is appended (prefix + 1 .. prefix + 31). */
-    val calendars: Map<String, String>,
     /** drawable name -> clock layout, for clock icons (drawn still; see [IconPackFilter]). */
     val clocks: Map<String, ClockSpec>,
     /** Backgrounds, mask and overlay a launcher puts around apps the pack has no icon for. */
@@ -47,7 +45,6 @@ object IconPackFilter {
         val names = HashSet<String>(listedDrawables)
         val byComponent = LinkedHashMap<String, String>()
         val byPackage = LinkedHashMap<String, String>()
-        val calendars = LinkedHashMap<String, String>()
         val clocks = LinkedHashMap<String, ClockSpec>()
         val back = ArrayList<String>()
         var mask: String? = null
@@ -61,12 +58,6 @@ object IconPackFilter {
                 byComponent.putIfAbsent(comp, dr)
                 byPackage.putIfAbsent(comp.substringBefore('/'), dr)
             }
-            "calendar" -> {
-                val prefix = clean(t.attrs["prefix"]) ?: continue
-                val comp = component(t.attrs["component"]) ?: continue
-                calendars.putIfAbsent(comp, prefix)
-                byPackage.putIfAbsent(comp.substringBefore('/'), prefix + "1")
-            }
             "dynamic-clock" -> {
                 val dr = clean(t.attrs["drawable"]) ?: continue
                 names.add(dr)
@@ -77,11 +68,7 @@ object IconPackFilter {
             "iconupon" -> upon = clean(t.attrs["img1"]) ?: upon
             "scale" -> scale = t.attrs["factor"]?.toFloatOrNull()?.takeIf { it in 0.2f..2f } ?: scale
         }
-        if (names.isEmpty() && calendars.isEmpty()) return null
-        return IconPackIndex(names.sorted(), byComponent, byPackage, calendars, clocks, back, mask, upon, scale)
+        if (names.isEmpty()) return null
+        return IconPackIndex(names.sorted(), byComponent, byPackage, clocks, back, mask, upon, scale)
     }
-
-    /** Today's drawable of a calendar icon, or null when the pack does not list the component as a calendar. */
-    fun calendarDrawable(index: IconPackIndex, component: String, dayOfMonth: Int): String? =
-        index.calendars[component]?.let { it + dayOfMonth }
 }

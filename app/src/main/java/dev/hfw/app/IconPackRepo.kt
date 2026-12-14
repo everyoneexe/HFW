@@ -117,23 +117,11 @@ class IconPackRepo(private val ctx: Context) {
             .mapNotNull { it.activityInfo?.let { a -> "${a.packageName}/${a.name}" } }
     } catch (_: Throwable) { emptyList() }
 
-    /** The icon this pack has for [pkg]: a calendar's drawable for [dayOfMonth] first, then component, then package. */
-    fun suggestion(pack: String, pkg: String, dayOfMonth: Int): String? {
+    /** The icon this pack has for [pkg]: its component first, then the package. */
+    fun suggestion(pack: String, pkg: String): String? {
         val idx = index(pack) ?: return null
-        val comps = componentsOf(pkg)
-        for (c in comps) IconPackFilter.calendarDrawable(idx, c, dayOfMonth)?.let { if (drawable(pack, it) != null) return it }
-        for (c in comps) idx.byComponent[c]?.let { return it }
+        for (c in componentsOf(pkg)) idx.byComponent[c]?.let { return it }
         return idx.byPackage[pkg]
-    }
-
-    /** The day-by-day calendar series this pack draws (see [CalendarFamilies]), found by the names of its icons. */
-    fun calendarFamilies(pack: String): List<String> = index(pack)?.let { CalendarFamilies.detect(it.drawables) } ?: emptyList()
-
-    /** Today's drawable when this pack lists [pkg] as a calendar, otherwise null. */
-    fun calendarDrawable(pack: String, pkg: String, dayOfMonth: Int): String? {
-        val idx = index(pack) ?: return null
-        for (c in componentsOf(pkg)) IconPackFilter.calendarDrawable(idx, c, dayOfMonth)?.let { if (drawable(pack, it) != null) return it }
-        return null
     }
 
     fun drawable(pack: String, name: String): Drawable? = try {

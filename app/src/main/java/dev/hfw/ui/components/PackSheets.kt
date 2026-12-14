@@ -309,7 +309,6 @@ private fun PackApplyPages(vm: HfwViewModel, onDismiss: () -> Unit) {
                         onDismiss = { backToList() },
                         needsModuleBanner = false,
                         onSetupModule = {},
-                        calendarPage = rememberCalendarPage(vm) { pack, format -> vm.setCalendarIcon(app, pack, format, false) },
                     )
                 }
             }

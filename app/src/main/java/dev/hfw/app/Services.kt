@@ -13,7 +13,7 @@ class Services private constructor(val ctx: Context) {
     val playCategories by lazy {
         PlayCategoryBackend(
             cacheFile = File(ctx.filesDir, "play_categories.json"),
-            enabled = { prefs.networkAccess && prefs.onlineCategories },
+            enabled = { prefs.networkAccess },
         )
     }
 

@@ -32,6 +32,8 @@ class PlayCategoryBackend(
 
     private val mutex = Mutex()
     private val entries = LinkedHashMap<String, CacheEntry>()
+    /** Packages Google had no usable category for (sideloaded apps and the like), so they are not asked again for a while. Kept in memory only. */
+    private val misses = HashMap<String, Long>()
     private var loaded = false
 
     /** Returns only valid Play mappings. Unknown, omitted and disabled results stay absent rather than becoming mask zero. */
@@ -45,7 +47,8 @@ class PlayCategoryBackend(
         if (requested.isEmpty()) return@withLock emptyMap()
 
         if (enabled()) {
-            val missing = requested.filter { it !in entries }
+            val asked = now()
+            val missing = requested.filter { it !in entries && (misses[it]?.let { t -> asked - t >= MISS_TTL_MS } ?: true) }
             if (missing.isNotEmpty()) {
                 // A failed request throws before mutating the cache, so callers never receive a mixed old/new fetch.
                 val apps = details(missing)
@@ -53,11 +56,12 @@ class PlayCategoryBackend(
                 if (enabled()) {
                     val fetchedAt = now()
                     val fresh = LinkedHashMap<String, CacheEntry>()
+                    for (pkg in missing) misses[pkg] = fetchedAt
                     for (app in apps) {
                         val pkg = app.packageName
                         if (pkg !in missing) continue
                         val mask = PlayCategoryMapping.maskFor(app.categoryName)
-                        if (mask != 0) fresh[pkg] = CacheEntry(mask, app.categoryName.trim(), fetchedAt)
+                        if (mask != 0) { fresh[pkg] = CacheEntry(mask, app.categoryName.trim(), fetchedAt); misses.remove(pkg) }
                     }
                     if (fresh.isNotEmpty()) {
                         val updated = LinkedHashMap(entries).apply { putAll(fresh) }
@@ -125,6 +129,7 @@ class PlayCategoryBackend(
         private const val SCHEMA = 1
         private const val MAX_CACHE_BYTES = 1_048_576L
         private const val MAX_CACHE_ENTRIES = 10_000
+        private const val MISS_TTL_MS = 24L * 3_600_000L
         private val EMPTY_CACHE_BYTES = JSONObject()
             .put("schema", SCHEMA)
             .put("entries", JSONObject())

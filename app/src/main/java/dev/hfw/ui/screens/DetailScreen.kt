@@ -479,7 +479,6 @@ fun DetailScreen(
             onDismiss = { showIcons = false },
             needsModuleBanner = vm.iconHealth == IconHealth.MODULE_MISSING || vm.iconHealth == IconHealth.INSTALLED_INEFFECTIVE,
             onSetupModule = onShowModule,
-            calendarPage = dev.hfw.ui.components.rememberCalendarPage(vm) { pack, format -> vm.setCalendarIcon(app, pack, format, applyAll) },
         )
     }
 }
