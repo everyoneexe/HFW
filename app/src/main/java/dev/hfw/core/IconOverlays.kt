@@ -191,6 +191,20 @@ internal class IconOverlays {
         }
     }
 
+    /** Enables or disables an overlay for one profile without unregistering it for the others. */
+    fun setEnabled(ctx: Context, pkg: String, user: UserHandle, scopedUserId: Int?, enabled: Boolean): Boolean {
+        if (!supported) return false
+        val a = api ?: return false
+        val om = overlayManager(ctx) ?: return false
+        return runCatching {
+            val id = a.idCtor.newInstance("android", overlayName(pkg, scopedUserId))
+            val tx = a.txBuilderCtor.newInstance()
+            a.txSetEnabled.invoke(tx, id, enabled, userIdOf(user, Runtime.be()))
+            a.commit.invoke(om, a.txBuild.invoke(tx))
+            true
+        }.onFailure { HealthLog.event("overlay enabled=$enabled failed for $pkg: ${root(it)}") }.getOrDefault(false)
+    }
+
     private fun enableEverywhere(ctx: Context, a: Api, om: Any, pkg: String, users: List<UserHandle>, scopedUserId: Int?, id: Any?, rev: Long, desc: String, recordVerification: Boolean = true): Outcome {
         if (recordVerification) lastResult = 1
         // the overlay is registered once for everybody; enabling is per user (personal profile, work profile, clones)
@@ -243,6 +257,7 @@ internal class IconOverlays {
     }
 
     fun remove(ctx: Context, pkg: String, scopedUserId: Int? = null) {
+        if (!supported) return
         val a = api ?: return
         val om = overlayManager(ctx) ?: return
         val identity = Binder.clearCallingIdentity()
@@ -454,6 +469,7 @@ internal class IconOverlays {
      * ones the ledger lost track of. Best effort through the OverlayManager API; never throws.
      */
     fun sweepLeftovers(ctx: Context, targets: Collection<String>): Sweep {
+        if (!supported) return Sweep(0, 0, false)
         val a = api ?: return Sweep(0, 0, false)
         val om = overlayManager(ctx) ?: return Sweep(0, 0, false)
         val identity = Binder.clearCallingIdentity()

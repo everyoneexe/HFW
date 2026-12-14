@@ -21,14 +21,22 @@ internal object ModernHotReload102 {
             }
     }.getOrDefault(false)
 
-    fun onHotReloading(module: XposedModule): Boolean {
-        if (!isSupported(module)) return false
+    fun onHotReloading(module: ModernModule): Boolean {
+        // Package lifecycle callbacks are not replayed after a reload. Keep the old process hooks alive until restart.
+        if (!module.isSystemServerProcess || !isSupported(module)) return false
         module.log(android.util.Log.INFO, dev.hfw.Identity.TAG, "[API 102] onHotReloading triggered; preparing hooks for hot reload")
         return LauncherHook.prepareForHotReload()
     }
 
     fun onHotReloaded(module: ModernModule, param: XposedModuleInterface.HotReloadedParam) {
         if (module.apiVersion < XposedInterface.API_102) return
+        // onModuleLoaded is not replayed for the new generation; restore the process identity for the next reload.
+        module.isSystemServerProcess = param.isSystemServer
+        Runtime.apiVersion = module.apiVersion
+        if (!param.isSystemServer) {
+            module.log(android.util.Log.WARN, dev.hfw.Identity.TAG, "Keeping legacy process hooks; restart ${param.processName} to load the new module code")
+            return
+        }
         val handles = param.oldHookHandles.associateBy { it.executable }.toMutableMap()
         val newHandles = mutableListOf<HookHandle>()
         val classLoader = param.oldHookHandles.firstOrNull()?.executable?.declaringClass?.classLoader
@@ -36,8 +44,8 @@ internal object ModernHotReload102 {
         var reloadSucceeded = false
         try {
             module.log(android.util.Log.INFO, dev.hfw.Identity.TAG, "[API 102] onHotReloaded triggered in process: ${param.processName} (isSystemServer=${param.isSystemServer})")
-            if (!param.isSystemServer || !isSupported(module)) {
-                if (param.isSystemServer) LauncherHook.markReloadFailed()
+            if (!isSupported(module)) {
+                LauncherHook.markReloadFailed()
                 param.oldHookHandles.forEach { it.unhook() }
                 return
             }

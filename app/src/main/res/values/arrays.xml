@@ -2,5 +2,11 @@
 <resources>
     <string-array name="xposed_scope">
         <item>system</item>
+        <!-- Recommended only on Android 13 and below; these are not added to the default modern scope. -->
+        <item>com.android.launcher3</item>
+        <item>com.google.android.apps.nexuslauncher</item>
+        <item>com.miui.home</item>
+        <item>com.teslacoilsw.launcher</item>
+        <item>app.lawnchair</item>
     </string-array>
 </resources>

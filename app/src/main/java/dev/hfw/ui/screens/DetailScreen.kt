@@ -350,7 +350,9 @@ fun DetailScreen(
                     title = stringResource(R.string.action_icon),
                     subtitle = when {
                         app.lookProtected -> stringResource(R.string.action_protected)
-                        app.iconChanged && (app.iconStatus == Overlay.FAILED || app.iconStatus == Overlay.BLOCKED) -> stringResource(R.string.action_icon_failed)
+                        Caps.legacyIconHooks && app.iconChanged && vm.legacyIconsActive -> stringResource(R.string.icon_status_legacy_active)
+                        Caps.legacyIconHooks && app.iconChanged -> stringResource(R.string.icon_status_legacy_scope)
+                        app.iconStatus == Overlay.FAILED || app.iconStatus == Overlay.BLOCKED -> stringResource(R.string.action_icon_failed)
                         app.iconChanged && (vm.iconHealth == IconHealth.UNKNOWN || vm.iconHealth == IconHealth.REBOOT_NEEDED) -> stringResource(R.string.icon_status_waiting)
                         app.iconChanged && app.iconStatus == Overlay.OK -> stringResource(R.string.icon_status_verified)
                         app.iconChanged -> stringResource(R.string.action_icon_pending)
@@ -359,7 +361,7 @@ fun DetailScreen(
                     onClick = {
                         when {
                             app.lookProtected -> Unit
-                            vm.iconHealth == IconHealth.UNKNOWN -> onShowModule()
+                            vm.iconHealth == IconHealth.UNKNOWN && Caps.iconOverlay -> onShowModule()
                             !warnSuppressed -> pendingRisky = 2
                             else -> showIcons = true
                         }
@@ -489,6 +491,8 @@ fun DetailScreen(
             onReset = { vm.resetIcon(app, applyAll) },
             onDismiss = { showIcons = false },
             needsModuleBanner = vm.iconHealth == IconHealth.MODULE_MISSING || vm.iconHealth == IconHealth.INSTALLED_INEFFECTIVE,
+            legacyScopeBanner = Caps.legacyIconHooks,
+            legacyHookActive = vm.legacyIconsActive,
             onSetupModule = onShowModule,
         )
     }

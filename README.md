@@ -22,13 +22,13 @@
 
 ## Features
 
-HFW hooks `system_server` rather than modifying target APKs, so app data, signatures, and updates stay intact.
+HFW hooks `system_server` and, for legacy icons, explicitly scoped launcher processes rather than modifying target APKs, so app data, signatures, and updates stay intact.
 
 | Feature | Android | Scope |
 |---|---|---|
 | Rename apps | 8+ (8-10 untested) | Global and per-profile |
 | Hide apps and Xposed modules | 11+ | Per-profile (8 configurable scopes) |
-| Change app icons | 14+ (requires SELinux module) | Global and per-profile (including system apps) |
+| Change app icons | 8+ | 8-13: scoped launcher hooks; 14+: global and per-profile overlays (SELinux module required) |
 | Backup and restore | 8+ | Full `.zip` export and import of rules, labels, and icons |
 
 - Supports Main, Work, Clone, and Private Space profiles.
@@ -60,20 +60,22 @@ Each app can use the global defaults from Settings or its own custom hide mask:
 Names and icons work like hiding: set them globally or per profile, and reset them at any time.
 
 - [x] **Rename** — give any app a new name; the original name is always shown inside HFW.
-- [x] **Icons** — pick any image (it is cropped to a square) as an app's icon; system apps are supported too. On Android 14+ this needs the bundled SELinux module.
+- [x] **Icons** — pick any image (it is cropped to a square) as an app's icon; system apps are supported too. On Android 8-13, add your launcher to HFW's module scope and restart it. On Android 14+, install the bundled SELinux module instead.
 - [x] **Profiles** — change one profile only, or apply the name and icon to all profiles at once.
-- [x] **HFW's own icon** — choose a preset or build your own with the color picker.
+- [x] **HFW's own icon** — choose a preset; the custom color picker uses Android 14+ overlays.
 
 ## Requirements
 
 - Root with **LSPosed** or **Vector** (libxposed API 101 or newer).
+- For custom icons on Android 8-13: the launcher must be selected in HFW's module scope. Target apps do not need to be scoped.
 - For custom icons on Android 14+: the bundled SELinux module (`hfw_sepolicy.zip`), exportable directly from the app.
 
 ## Installation
 
 1. Install the HFW APK.
 2. Enable **HFW** in LSPosed/Vector with scope set to **System Framework**, then reboot (or hot-reload on API 102).
-3. *(Optional, for icon changes on Android 14+)* Open HFW, save the SELinux module zip, install it in your root manager (KernelSU / Magisk / APatch), and reboot.
+3. *(Optional, for icon changes on Android 8-13)* Add your launcher to HFW's module scope and restart the launcher. Do not scope the apps whose icons you want to change. Launcher-process hooks are not hot-reloaded; restart the launcher after an HFW update.
+4. *(Optional, for icon changes on Android 14+)* Open HFW, save the SELinux module zip, install it in your root manager (KernelSU / Magisk / APatch), and reboot.
 
 ## Notes
 
@@ -93,7 +95,7 @@ If needed, remove `/data/system/hfw/` to clear hook state.
 
 ## Removing HFW
 
-Do not just uninstall: custom icons are system overlays and stay on the phone until they are unregistered.
+Do not just uninstall: on Android 14+, custom icons are system overlays and stay on the phone until they are unregistered.
 
 1. Optional: **Settings → Back up**, to keep your rules.
 2. **Settings → Remove module**. Icons, names and hidden apps go back to normal and the module's data in `/data/system/hfw/` is deleted. The module stays loaded but inert until the next boot.

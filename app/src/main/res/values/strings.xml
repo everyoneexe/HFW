@@ -11,10 +11,11 @@
     <string name="original_name_fmt">Original: %1$s</string>
     <string name="hero_active">Everything is active</string>
     <string name="hero_active_sub">Names, icons and hiding are ready</string>
-    <string name="hero_active_sub_hide">Names and hiding are ready</string>
-    <string name="hero_active_sub_name">Renaming is ready</string>
+    <string name="hero_active_sub_icons">Names and icons are ready</string>
     <string name="hero_partial">Some hooks are inactive</string>
     <string name="hero_partial_sub">Check the hook status in LSPosed/Vector logs</string>
+    <string name="hero_legacy_scope_sub">Add your launcher to HFW\'s scope and restart it</string>
+    <string name="home_legacy_icons_inactive">Custom icons are waiting for the launcher hook</string>
     <string name="status_selinux">SELinux rule module</string>
     <string name="tile_hidden">Hidden apps</string>
     <string name="tile_renamed">Renamed</string>
@@ -63,6 +64,7 @@
     <string name="rename_field">New name</string>
     <string name="icon_picker_title">Choose an icon</string>
     <string name="icon_picker_hint">Pick an image. It is cropped to a square and applied system-wide.</string>
+    <string name="icon_picker_hint_legacy">Pick an image. It is cropped to a square for your launcher.</string>
     <string name="icon_from_gallery">Choose from gallery</string>
     <string name="icon_reset">Restore original icon</string>
     <string name="module_required_title">SELinux module required</string>
@@ -327,6 +329,9 @@
     <string name="home_icons_inactive">Custom icons are not active</string>
     <string name="icon_status_verified">Applied</string>
     <string name="icon_status_waiting">Waiting for the module</string>
+    <string name="icon_status_legacy_scope">Launcher scope required</string>
+    <string name="icon_status_legacy_active">Launcher hook active</string>
+    <string name="icon_banner_legacy_scope">Android 13 and below: add your launcher to the module scope and restart it. Apps you customize do not need to be scoped.</string>
     <string name="icon_banner_need_module">Custom icons need the SELinux module</string>
     <string name="icon_banner_setup">Set up</string>
     <string name="icon_details_copy">Copy details</string>

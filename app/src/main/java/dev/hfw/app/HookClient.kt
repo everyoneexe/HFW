@@ -57,6 +57,9 @@ class HookClient(private val ctx: Context) : HookTransport {
 
     override fun status(): JSONObject? = json("status")
 
+    fun defaultLauncher(userId: Int): String? =
+        json("home.get:$userId")?.optString("pkg")?.takeIf { it.isNotEmpty() }
+
     /** The hook's removal report; null = unreachable (or an older hook), [RemoveReply.Refused] = nothing was changed. */
     override fun uninstall(): RemoveReply? {
         val o = json("uninstall") ?: return null

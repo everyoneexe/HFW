@@ -41,8 +41,13 @@ object PendingQueue {
                 put("f:${op.pkg}", op)
             }
             is Op.Refresh -> {
-                val prev = m["r"] as? Op.Refresh
-                put("r", Op.Refresh(((prev?.pkgs ?: emptyList()) + op.pkgs).distinct(), (prev?.force ?: false) || op.force))
+                val previous = m.entries.filter { it.key == "r" || it.key.startsWith("r:") }
+                val force = previous.any { (it.value as Op.Refresh).force } || op.force
+                val packages = (previous.flatMap { (it.value as Op.Refresh).pkgs } + op.pkgs).distinct()
+                m.keys.removeAll { it == "r" || it.startsWith("r:") }
+                packages.chunked(Limits.MAX_OPS).forEachIndexed { index, chunk ->
+                    put(if (index == 0) "r" else "r:$index", Op.Refresh(chunk, force))
+                }
             }
             is Op.Replace -> { m.clear(); put("x", op) }
         }

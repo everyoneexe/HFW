@@ -27,6 +27,10 @@ object Identity {
     const val PROVIDER_EXTRA_PNG = "png"
     const val PROVIDER_EXTRA_REV = "rev"
 
+    /** Read-only icon endpoint for launcher-process hooks on Android 13 and below. */
+    const val LEGACY_PROVIDER_AUTHORITY = "$PACKAGE.icons"
+    const val LEGACY_PROVIDER_PING = "legacy_ping"
+
     /** Wire protocol between manager and hook. Changes are additive only; see docs. */
     const val PROTOCOL = 1
 

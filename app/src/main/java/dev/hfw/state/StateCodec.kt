@@ -7,7 +7,7 @@ import java.security.MessageDigest
 
 /** The `state` file, the `state.get` reply and the `Replace` payload all use this one JSON shape. */
 object StateCodec {
-    /** [includeRuntime] adds the hook-side fields (rev, changedAt, overlay ledger); the manager never sends them. */
+    /** [includeRuntime] adds the hook revision and overlay ledger. Reset tombstone timestamps are kept in both modes. */
     fun toJson(d: StateData, includeRuntime: Boolean = true): JSONObject {
         val hide = JSONObject()
         for (user in d.hide.keys.sorted()) {
@@ -20,12 +20,13 @@ object StateCodec {
         val apps = JSONObject()
         for (pkg in d.apps.keys.sorted()) {
             val r = d.apps.getValue(pkg)
-            if (!includeRuntime && !r.isActive) continue
+            val resetMarker = !r.isActive && r.changedAt > 0
+            if (!includeRuntime && !r.isActive && !resetMarker) continue
             val o = JSONObject()
             r.label?.let { o.put("l", it) }
             if (r.iconRev > 0) o.put("i", r.iconRev)
+            if (r.changedAt > 0 && (includeRuntime || resetMarker)) o.put("t", r.changedAt)
             if (includeRuntime) {
-                if (r.changedAt > 0) o.put("t", r.changedAt)
                 if (r.overlayRev > 0) o.put("o", r.overlayRev)
                 if (r.overlayStatus != Overlay.NONE) o.put("s", r.overlayStatus)
             }
@@ -45,11 +46,12 @@ object StateCodec {
             val uo = JSONObject()
             for (pkg in m.keys.sorted()) {
                 val r = m.getValue(pkg)
-                if (!includeRuntime && !r.isActive) continue
+                val resetMarker = !r.isActive && r.changedAt > 0
+                if (!includeRuntime && !r.isActive && !resetMarker) continue
                 val ro = JSONObject()
                 if (r.iconRev > 0) ro.put("i", r.iconRev)
+                if (r.changedAt > 0 && (includeRuntime || resetMarker)) ro.put("t", r.changedAt)
                 if (includeRuntime) {
-                    if (r.changedAt > 0) ro.put("t", r.changedAt)
                     if (r.overlayRev > 0) ro.put("o", r.overlayRev)
                     if (r.overlayStatus != Overlay.NONE) ro.put("s", r.overlayStatus)
                 }
@@ -259,7 +261,11 @@ object Canonical {
             val m = d.icons.getValue(user)
             for (pkg in m.keys.sorted()) {
                 val r = m.getValue(pkg)
-                if (r.iconRev > 0) sb.append("I|").append(user).append('|').append(pkg).append('|').append(r.iconRev).append('\n')
+                if (r.iconRev > 0) {
+                    sb.append("I|").append(user).append('|').append(pkg).append('|').append(r.iconRev).append('\n')
+                } else if (r.changedAt > 0L && (d.apps[pkg]?.iconRev ?: 0L) > 0L) {
+                    sb.append("R|").append(user).append('|').append(pkg).append('\n')
+                }
             }
         }
         val md = MessageDigest.getInstance("SHA-256").digest(sb.toString().toByteArray(Charsets.UTF_8))

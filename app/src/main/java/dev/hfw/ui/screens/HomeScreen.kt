@@ -127,7 +127,8 @@ fun HomeScreen(
 private fun StatusCard(vm: HfwViewModel, active: Boolean, onShowModule: () -> Unit, onOpenSettings: () -> Unit, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val online = vm.link == Syncer.Link.ONLINE
-    val good = online && vm.hooksProblems == 0 && !vm.restartNeeded && !vm.hookRemoved
+    val legacyIconsInactive = Caps.legacyIconHooks && vm.iconCount > 0 && online && !vm.legacyIconsActive
+    val good = online && vm.hooksProblems == 0 && !vm.restartNeeded && !vm.hookRemoved && !legacyIconsInactive
     // true = working, false = needs attention, null = still checking
     val state: Boolean? = if (vm.link == Syncer.Link.UNKNOWN) null else good
 
@@ -151,6 +152,7 @@ private fun StatusCard(vm: HfwViewModel, active: Boolean, onShowModule: () -> Un
         vm.updateState == UpdateState.FAILED -> R.string.hero_restart
         vm.updateState == UpdateState.RESTART_NEEDED -> R.string.hero_restart_no_reload
         vm.hooksProblems > 0 -> R.string.hero_partial
+        legacyIconsInactive -> R.string.hero_partial
         else -> R.string.hero_active
     }
     val sub = when {
@@ -161,14 +163,14 @@ private fun StatusCard(vm: HfwViewModel, active: Boolean, onShowModule: () -> Un
         vm.updateState == UpdateState.FAILED -> R.string.hero_restart_sub
         vm.updateState == UpdateState.RESTART_NEEDED -> R.string.hero_restart_no_reload_sub
         vm.hooksProblems > 0 -> R.string.hero_partial_sub
-        !Caps.icon && !Caps.hide -> R.string.hero_active_sub_name
-        !Caps.icon -> R.string.hero_active_sub_hide
+        legacyIconsInactive -> R.string.hero_legacy_scope_sub
+        !Caps.hide -> R.string.hero_active_sub_icons
         else -> R.string.hero_active_sub
     }
 
     // Only a measured failure with the module installed is an alarm. UNKNOWN (no result yet, hook offline) is not one,
     // and neither is a missing module: the app details screen warns about that when someone changes an icon.
-    val iconsInactive = Caps.icon && vm.iconCount > 0 && online &&
+    val iconsInactive = Caps.iconOverlay && vm.iconCount > 0 && online &&
         vm.iconHealth != IconHealth.WORKING && vm.iconHealth != IconHealth.UNKNOWN && vm.iconHealth != IconHealth.MODULE_MISSING
     val cardClick: (() -> Unit)? = when {
         vm.moduleUpdateAvailable -> onShowModule
@@ -221,6 +223,15 @@ private fun StatusCard(vm: HfwViewModel, active: Boolean, onShowModule: () -> Un
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = stringResource(R.string.home_icons_inactive),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (legacyIconsInactive) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.home_legacy_icons_inactive),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.error,

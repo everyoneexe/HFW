@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 14+ uses fabricated overlays; launcher-process hooks must not be recommended. -->
+    <string-array name="xposed_scope">
+        <item>system</item>
+    </string-array>
+</resources>

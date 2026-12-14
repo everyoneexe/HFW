@@ -191,6 +191,8 @@ fun IconPickerSheet(
     onReset: () -> Unit,
     onDismiss: () -> Unit,
     needsModuleBanner: Boolean = false,
+    legacyScopeBanner: Boolean = false,
+    legacyHookActive: Boolean = false,
     onSetupModule: () -> Unit = {},
 ) {
     ModalBottomSheet(
@@ -226,13 +228,27 @@ fun IconPickerSheet(
                     }
                 }
             }
+            if (legacyScopeBanner && !legacyHookActive) {
+                androidx.compose.material3.Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.icon_banner_legacy_scope),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    )
+                }
+            }
             Text(
                 text = stringResource(R.string.icon_picker_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = stringResource(R.string.icon_picker_hint),
+                text = stringResource(if (legacyScopeBanner) R.string.icon_picker_hint_legacy else R.string.icon_picker_hint),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

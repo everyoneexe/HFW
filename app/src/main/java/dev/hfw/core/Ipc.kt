@@ -1,5 +1,6 @@
 package dev.hfw.core
 
+import android.content.Intent
 import android.os.Binder
 import android.os.Build
 import android.os.UserHandle
@@ -49,6 +50,25 @@ internal object Ipc {
             cmd == "ping" -> reply(param, ping())
             cmd == "status" -> reply(param, status())
             cmd == "log" -> reply(param, JSONObject().put("lines", HealthLog.logJson(120)).toString())
+            cmd.startsWith("home.get:") -> {
+                val uid = cmd.removePrefix("home.get:").toIntOrNull()
+                if (uid == null || uid < 0 || uid > Limits.MAX_USER_ID) {
+                    reject(param)
+                } else {
+                    val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                    val pm = Runtime.contextOf(param.thisObject)?.packageManager ?: run {
+                        reply(param, "{}")
+                        return
+                    }
+                    val infos = runCatching {
+                        Runtime.be().callMethod(pm, "queryIntentActivitiesAsUser", home, 0, uid) as? List<*>
+                    }.getOrNull()
+                    val pkg = infos?.firstOrNull()?.let {
+                        (it as? android.content.pm.ResolveInfo)?.activityInfo?.packageName
+                    }
+                    reply(param, JSONObject().put("pkg", pkg ?: "").toString())
+                }
+            }
             cmd == "reload" -> {
                 StateStore.load()
                 reply(param, ping())

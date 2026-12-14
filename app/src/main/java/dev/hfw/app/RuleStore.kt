@@ -84,9 +84,12 @@ class RuleStore(private val dir: File) {
 
     private fun local(d: StateData) = d.copy(
         rev = 0L,
-        apps = d.apps.filterValues { it.isActive }.mapValues { AppRule(label = it.value.label, iconRev = it.value.iconRev) },
+        // Reset tombstones are local semantics too: an explicit per-profile reset must suppress the global fallback.
+        apps = d.apps.mapValues {
+            AppRule(label = it.value.label, iconRev = it.value.iconRev, changedAt = it.value.changedAt)
+        },
         icons = d.icons.mapValues { (_, m) ->
-            m.filterValues { it.iconRev > 0L }.mapValues { AppRule(iconRev = it.value.iconRev) }
+            m.mapValues { AppRule(iconRev = it.value.iconRev, changedAt = it.value.changedAt) }
         }.filterValues { it.isNotEmpty() },
     )
 
@@ -119,7 +122,10 @@ class RuleStore(private val dir: File) {
         }
         val next = local(reduced.data)
         var q = PendingQueue.coalesce(queue + ops)
-        if (q.size > PendingQueue.MAX) q = listOf(Op.Replace(next))
+        if (q.size > PendingQueue.MAX) {
+            // Replace carries the state, but not the forced launcher work. Keep the bounded refresh chunks behind it.
+            q = listOf(Op.Replace(next)) + q.filterIsInstance<Op.Refresh>()
+        }
         if (!persist(next, q, allowOversizedShrink = true)) { rollback(); return false }
         state = next
         queue = q
@@ -130,11 +136,26 @@ class RuleStore(private val dir: File) {
 
     /** What the provider hands to system_server: the PNG and the revision it belongs to. */
     fun iconBytes(pkg: String, userId: Int? = null): Pair<ByteArray, Long>? = synchronized(lock) {
+        iconBytesLocked(pkg, userId)
+    }
+
+    /** Atomically resolves a profile icon and its optional global fallback for legacy process hooks. */
+    fun iconForProfile(pkg: String, userId: Int?): Pair<ByteArray, Long>? = synchronized(lock) {
+        val profileRule = if (userId != null) state.icons[userId]?.get(pkg) else null
+        iconBytesLocked(pkg, userId)
+            ?: if (userId != null && (profileRule == null || (profileRule.iconRev <= 0L && profileRule.changedAt <= 0L))) {
+                iconBytesLocked(pkg)
+            } else {
+                null
+            }
+    }
+
+    private fun iconBytesLocked(pkg: String, userId: Int? = null): Pair<ByteArray, Long>? {
         val rev = if (userId != null) (state.icons[userId]?.get(pkg)?.iconRev ?: 0L) else (state.apps[pkg]?.iconRev ?: 0L)
         if (rev <= 0L) return null
         val f = if (userId != null) iconFile(userId, pkg) else iconFile(pkg)
         if (!f.isFile || f.length() > 2_000_000) return null
-        try { f.readBytes() to rev } catch (_: Throwable) { null }
+        return try { f.readBytes() to rev } catch (_: Throwable) { null }
     }
 
     /** Next ops to send, bounded by count and encoded size. */
@@ -171,6 +192,7 @@ class RuleStore(private val dir: File) {
 
     /** Adopts the hook's state only after it is durable; memory and icons stay unchanged on failure. */
     fun adopt(remote: StateData): Boolean = synchronized(lock) {
+        // Remote is authoritative, especially after a rejected edit. Never reinsert a rejected local reset here.
         val next = local(remote)
         if (!persist(next, emptyList())) return false
         state = next
@@ -202,7 +224,7 @@ class RuleStore(private val dir: File) {
 
     fun hash(): String = Canonical.hash(state)
 
-    fun isPristine(): Boolean = queue.isEmpty() && state == StateData()
+    fun isPristine(): Boolean = queue.isEmpty() && Canonical.hash(state) == Canonical.hash(StateData())
 
     fun recoverOversizedQueue(): Boolean = synchronized(lock) {
         if (!StateTransfer.rulesWithinLimit(state)) return false
@@ -256,9 +278,17 @@ class RuleStore(private val dir: File) {
             if (rule.iconRev > 0L && "$pkg.png" !in icons) rule.copy(iconRev = 0L) else rule
         }.filterValues { it.label != null || it.iconRev > 0L }
         val cleanIcons = base.icons.mapValues { (uid, byPkg) ->
-            byPkg.mapValues { (pkg, rule) ->
-                if (rule.iconRev > 0L && "${uid}_$pkg.png" !in icons) rule.copy(iconRev = 0L) else rule
-            }.filterValues { it.iconRev > 0L }
+            byPkg.mapNotNull { (pkg, rule) ->
+                val key = "${uid}_$pkg.png"
+                when {
+                    // An active per-profile icon without its PNG is dropped, not converted into a reset.
+                    rule.iconRev > 0L && key !in icons -> null
+                    rule.iconRev > 0L -> pkg to rule
+                    // Keep a durable reset only when the global icon it suppresses is restored too.
+                    rule.changedAt > 0L && (cleanApps[pkg]?.iconRev ?: 0L) > 0L -> pkg to rule
+                    else -> null
+                }
+            }.toMap()
         }.filterValues { it.isNotEmpty() }
         val next = base.copy(apps = cleanApps, icons = cleanIcons)
         iconsDir().mkdirs()

@@ -128,8 +128,8 @@ internal object Notifier {
 
     private val lastPulseNanos = ConcurrentHashMap<Int, Long>()
 
-    /** name/icon changes a launcher has not asked about yet: package -> uptime ms of the announcement. */
-    private val unconfirmed = ConcurrentHashMap<String, Long>()
+    /** name/icon changes a launcher has not asked about yet: (user, package) -> uptime ms of the announcement. */
+    private val unconfirmed = ConcurrentHashMap<Pair<Int, String>, Long>()
 
     fun reset() {
         lastPulseNanos.clear()
@@ -213,14 +213,15 @@ internal object Notifier {
     fun changed(impl: Any, profile: UserHandle, pkgs: List<String>, intentBroadcast: Boolean = true) {
         if (pkgs.isEmpty()) return
         val now = android.os.SystemClock.uptimeMillis()
-        pkgs.forEach { unconfirmed[it] = now }
+        val userId = userIdOf(profile, Runtime.be())
+        pkgs.forEach { unconfirmed[userId to it] = now }
         post(impl, 0) { deliverChanged(impl, profile, pkgs) }
         if (intentBroadcast) Work.execute { packageChangedIntent(pkgs, profile) }
     }
 
     /** A launcher asked about [pkg] itself: it has seen the change. */
-    fun confirm(pkg: String) {
-        unconfirmed.remove(pkg)
+    fun confirm(userId: Int, pkg: String) {
+        unconfirmed.remove(userId to pkg)
     }
 
     /**
@@ -251,10 +252,11 @@ internal object Notifier {
             }
             val cutoff = android.os.SystemClock.uptimeMillis() - UNCONFIRMED_TTL_MS
             unconfirmed.entries.removeIf { it.value < cutoff }
-            val pending = unconfirmed.keys.filter { pkg ->
-                (snap.apps[pkg] != null || snap.labelOf(pkg, userId) != null || snap.icons[userId]?.get(pkg) != null) &&
+            // Resets may intentionally leave no current rule at all. Retry those too, while the package is still installed.
+            val pending = unconfirmed.keys.filter { (id, pkg) ->
+                id == userId && installedIn(ctx, pkg, userId) &&
                     (!hideSupported || !snap.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be)))
-            }
+            }.map { it.second }
             if (pending.isNotEmpty()) {
                 HealthLog.event("re-announcing ${pending.size} unconfirmed name/icon change(s) for user $userId")
                 deliverChanged(impl, profile, pending)

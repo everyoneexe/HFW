@@ -29,6 +29,7 @@ internal object Coordinator {
      * that job produces the proof itself (see [syncProbeFromRealOverlay]), so the probe never waits behind a long batch.
      */
     private val overlayLock = ReentrantLock()
+    private val resetRetryCounts = java.util.concurrent.ConcurrentHashMap<Pair<Int, String>, Int>()
 
     private const val PROBE_TIMEOUT_MS = 3000L
     private const val PROBE_ATTEMPTS = 6
@@ -142,6 +143,12 @@ internal object Coordinator {
         val byId = LinkedHashMap<Int, UserHandle>()
         for (h in handles) byId[userIdOf(h, be)] = h
         val requesterId = userIdOf(user, be)
+        for (uid in u.before.icons.keys + u.after.icons.keys) {
+            if (uid !in byId) {
+                runCatching { be.callStaticMethod(UserHandle::class.java, "of", uid) as? UserHandle }
+                    .getOrNull()?.let { byId[uid] = it }
+            }
+        }
         val d = u.diff
         val before = u.before
         val after = u.after
@@ -193,12 +200,12 @@ internal object Coordinator {
         val iconWork = LinkedHashSet<String>()
         for (pkg in d.icons) if ((after.apps[pkg]?.iconRev ?: 0L) > 0L) iconWork.add(pkg)
         if (u.force) for (pkg in u.refresh) if ((after.apps[pkg]?.iconRev ?: 0L) > 0L) iconWork.add(pkg)
-        val removals = u.overlayRemove
+        val removals = u.overlayRemove + LegacyIconTransitions.globalResets(before, after, d.icons)
 
         val userIconWork = LinkedHashSet<Pair<Int, String>>()
         for ((uid, pkg) in d.iconUsers) if ((after.icons[uid]?.get(pkg)?.iconRev ?: 0L) > 0L) userIconWork.add(uid to pkg)
         if (u.force) for (pkg in u.refresh) for ((uid, m) in after.icons) if ((m[pkg]?.iconRev ?: 0L) > 0L) userIconWork.add(uid to pkg)
-        val userRemovals = u.overlayRemoveUsers
+        val userRemovals = u.overlayRemoveUsers + LegacyIconTransitions.profileResets(before, after, d.iconUsers)
 
         // 4) name signals for visible packages that need no overlay work (hide/show transitions win)
         val nameCandidates = LinkedHashSet<String>()
@@ -275,7 +282,7 @@ internal object Coordinator {
         }
         if (iconWork.isNotEmpty() || removals.isNotEmpty() || userIconWork.isNotEmpty() || userRemovals.isNotEmpty()) {
             Work.execute {
-                runOverlayJob(impl, user, byId, requesterId, iconWork.toList(), removals, userIconWork.toList(), userRemovals, u.force, transitioned, deferredWidgetSignals)
+                runOverlayJob(u, impl, user, byId, requesterId, iconWork.toList(), removals, userIconWork.toList(), userRemovals, u.force, transitioned, deferredWidgetSignals)
             }
         }
     }
@@ -380,10 +387,30 @@ internal object Coordinator {
                         Notifier.changed(impl, profile, listOf(pkg))
                     }
                 } else if ((globalRule?.iconRev ?: 0L) > 0L) {
-                    val targets = byId.filter { (id, _) -> Notifier.installedIn(ctx, pkg, id) }.values.toList().ifEmpty { listOf(profile) }
+                    val resetTargets = byId.filter { (id, _) ->
+                        Notifier.installedIn(ctx, pkg, id) && LegacyIconTransitions.isExplicitReset(snap.icons[id]?.get(pkg))
+                    }
+                    val targets = byId.filter { (id, _) ->
+                        Notifier.installedIn(ctx, pkg, id) && resetTargets[id] == null
+                    }.values.toList().ifEmpty { if (resetTargets.isEmpty()) listOf(profile) else emptyList() }
+                    if (targets.isEmpty()) {
+                        overlays.remove(ctx, pkg)
+                        StateStore.recordOverlay(pkg, 0L, Overlay.NONE)
+                        return@withLock
+                    }
                     val out = overlays.apply(ctx, pkg, targets)
-                    val ok = out.status == Overlay.OK
-                    StateStore.recordOverlay(pkg, if (ok) out.rev else globalRule!!.overlayRev, out.status)
+                    var resetDisabled = true
+                    for ((uid, prof) in resetTargets) {
+                        if (!overlays.setEnabled(ctx, pkg, prof, scopedUserId = null, enabled = false)) resetDisabled = false
+                        overlays.remove(ctx, pkg, uid)
+                    }
+                    val ok = out.status == Overlay.OK && resetDisabled
+                    if (!resetDisabled) {
+                        for (uid in resetTargets.keys) retryReset(uid, pkg) { reapplyOverlay(pkg, userId) }
+                    } else {
+                        for (uid in resetTargets.keys) resetRetryCounts.remove(uid to pkg)
+                    }
+                    StateStore.recordOverlay(pkg, if (ok) out.rev else globalRule!!.overlayRev, if (ok) Overlay.OK else Overlay.FAILED)
                     if (ok && impl != null) {
                         val latest = StateStore.snapshot
                         for ((id, prof) in byId) {
@@ -398,7 +425,16 @@ internal object Coordinator {
         }
     }
 
+    private fun retryReset(uid: Int, pkg: String, retry: () -> Unit) {
+        val key = uid to pkg
+        val attempt = resetRetryCounts[key] ?: 0
+        if (attempt >= 3) return
+        resetRetryCounts[key] = attempt + 1
+        Work.schedule(1_500L * (attempt + 1)) { retry() }
+    }
+
     private fun runOverlayJob(
+        update: StateStore.Update,
         impl: Any?,
         user: UserHandle,
         byId: Map<Int, UserHandle>,
@@ -426,6 +462,24 @@ internal object Coordinator {
                 announce.add(pkg)
             }
             for ((uid, pkg) in userRemovals) {
+                val profile = byId[uid] ?: if (uid == requesterId) user else null
+                val disabled = if (Build.VERSION.SDK_INT >= 34) {
+                    if (profile == null) {
+                        false
+                    } else {
+                        !overlays.isEnabled(ctx, pkg, profile) ||
+                            overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)
+                    }
+                } else {
+                    true
+                }
+                if (!disabled) {
+                    val old = StateStore.snapshot.icons[uid]?.get(pkg)
+                    StateStore.recordOverlay(pkg, old?.overlayRev ?: 0L, Overlay.FAILED, uid)
+                    retryReset(uid, pkg) { afterUpdate(update, impl, user) }
+                    continue
+                }
+                resetRetryCounts.remove(uid to pkg)
                 overlays.remove(ctx, pkg, uid)
                 StateStore.recordOverlay(pkg, 0L, Overlay.NONE, uid)
                 announceUsers.add(uid to pkg)
@@ -433,17 +487,50 @@ internal object Coordinator {
             for (pkg in apply) {
                 val rule = StateStore.snapshot.apps[pkg] ?: continue
                 if (rule.iconRev == 0L) continue
-                // every profile that has the app (personal, work, clones); the requester's own user is the fallback
-                val targets = byId.filter { (id, _) -> Notifier.installedIn(ctx, pkg, id) }.values.toList().ifEmpty { listOf(user) }
-                if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK && targets.all { overlays.isEnabled(ctx, pkg, it) }) continue
+                if (Build.VERSION.SDK_INT < 34) {
+                    // Launcher-process hooks read the manager PNG directly; there is no overlay to verify or build.
+                    announce.add(pkg)
+                    continue
+                }
+                val snapshot = StateStore.snapshot
+                val resetTargets = byId.filter { (id, _) ->
+                    Notifier.installedIn(ctx, pkg, id) && LegacyIconTransitions.isExplicitReset(snapshot.icons[id]?.get(pkg))
+                }
+                val targets = byId.filter { (id, _) ->
+                    Notifier.installedIn(ctx, pkg, id) && resetTargets[id] == null
+                }.values.toList().ifEmpty { if (resetTargets.isEmpty()) listOf(user) else emptyList() }
+                if (targets.isEmpty()) {
+                    // Every installed profile explicitly reset this package: no global overlay may remain enabled.
+                    overlays.remove(ctx, pkg)
+                    StateStore.recordOverlay(pkg, 0L, Overlay.NONE)
+                    announce.add(pkg)
+                    continue
+                }
+                if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK &&
+                    targets.all { overlays.isEnabled(ctx, pkg, it) } && resetTargets.values.all { !overlays.isEnabled(ctx, pkg, it) }
+                ) continue
                 val out = overlays.apply(ctx, pkg, targets)
-                val ok = out.status == Overlay.OK
-                StateStore.recordOverlay(pkg, if (ok) out.rev else rule.overlayRev, out.status)
+                var resetDisabled = true
+                for ((uid, profile) in resetTargets) {
+                    if (!overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)) resetDisabled = false
+                    overlays.remove(ctx, pkg, uid)
+                }
+                val ok = out.status == Overlay.OK && resetDisabled
+                if (!resetDisabled) {
+                    for (uid in resetTargets.keys) retryReset(uid, pkg) { afterUpdate(update, impl, user) }
+                } else {
+                    for (uid in resetTargets.keys) resetRetryCounts.remove(uid to pkg)
+                }
+                StateStore.recordOverlay(pkg, if (ok) out.rev else rule.overlayRev, if (ok) Overlay.OK else Overlay.FAILED)
                 if (ok) announce.add(pkg)
             }
             for ((uid, pkg) in userApply) {
                 val rule = StateStore.snapshot.icons[uid]?.get(pkg) ?: continue
                 if (rule.iconRev == 0L) continue
+                if (Build.VERSION.SDK_INT < 34) {
+                    announceUsers.add(uid to pkg)
+                    continue
+                }
                 val targetHandle = byId[uid] ?: if (uid == requesterId) user else continue
                 if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK && overlays.isEnabled(ctx, pkg, targetHandle, uid)) continue
                 val out = overlays.apply(ctx, pkg, listOf(targetHandle), uid)

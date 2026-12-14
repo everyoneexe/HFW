@@ -1,0 +1,38 @@
+package dev.hfw.state
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PendingQueueRefreshTest {
+    @Test fun refreshChunksCoverEveryPackageAndRoundTripThroughCodec() {
+        val pkgs = (0 until 205).map { "com.app$it" }
+        val ops = PendingQueue.coalesce(listOf(Op.Refresh(pkgs, true)))
+        assertEquals(listOf(100, 100, 5), ops.map { (it as Op.Refresh).pkgs.size })
+        assertEquals(pkgs.toSet(), ops.flatMap { (it as Op.Refresh).pkgs }.toSet())
+        assertTrue(ops.all { (it as Op.Refresh).force })
+
+        val decoded = OpCodec.decodeOps(OpCodec.encodeOps(ops))!!
+        assertEquals(ops.size, decoded.size)
+        assertTrue(decoded.all { (it as Op.Refresh).pkgs.size <= Limits.MAX_OPS })
+        assertEquals(pkgs.toSet(), decoded.flatMap { (it as Op.Refresh).pkgs }.toSet())
+    }
+
+    @Test fun refreshCoalescingPreservesForceAndDoesNotDuplicateEntries() {
+        val first = (0 until 100).map { "com.first$it" }
+        val second = (0 until 100).map { "com.second$it" }
+        val merged = PendingQueue.coalesce(listOf(Op.Refresh(first, false), Op.Refresh(second, true)))
+        assertEquals(2, merged.size)
+        assertTrue(merged.all { (it as Op.Refresh).force })
+
+        val again = PendingQueue.coalesce(merged)
+        assertEquals(2, again.size)
+        assertEquals((first + second).toSet(), again.flatMap { (it as Op.Refresh).pkgs }.toSet())
+    }
+
+    @Test fun falseForceFlagIsNotLost() {
+        val ops = PendingQueue.coalesce(listOf(Op.Refresh(listOf("com.app"), false)))
+        assertFalse((ops.single() as Op.Refresh).force)
+    }
+}

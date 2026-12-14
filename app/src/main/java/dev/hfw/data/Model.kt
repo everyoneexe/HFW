@@ -55,11 +55,15 @@ data class ActivityEntry(
     val key: String = "",
 )
 
-/** What the running Android version can do: name 8+, hiding 11+, icons 14+. Unsupported features are hidden from the UI. */
+/** What the running Android version can do. Legacy icons require the launcher in the module scope. */
 object Caps {
     val name: Boolean get() = true
     val hide: Boolean get() = Build.VERSION.SDK_INT >= 30
-    val icon: Boolean get() = Build.VERSION.SDK_INT >= 34
+    /** Custom PNGs: process hooks on 8-13, system-wide fabricated overlays on 14+. */
+    val icon: Boolean get() = true
+    /** Fabricated overlays and HFW's colour-resource overlays are available on Android 14+. */
+    val iconOverlay: Boolean get() = Build.VERSION.SDK_INT >= 34
+    val legacyIconHooks: Boolean get() = !iconOverlay
 }
 
 fun AppFilter.supported(): Boolean = when (this) {
