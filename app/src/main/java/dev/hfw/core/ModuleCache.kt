@@ -13,6 +13,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Universal O(1) Xposed Module Detector.
@@ -40,6 +41,8 @@ object ModuleCache {
     private val globalCategoryGen = java.util.concurrent.atomic.AtomicLong(0L)
     private val asyncWarmups = ConcurrentHashMap.newKeySet<String>()
     private val asyncCategoryWarmups = ConcurrentHashMap.newKeySet<String>()
+    private val asyncWarmupRejections = AtomicLong()
+    private val asyncRejectionLogged = AtomicBoolean(false)
 
     // Verdicts are persisted to disk so each boot does not re-open every APK on Binder threads.
     // Writes are debounced so the burst of first-boot detections lands in a single file write.
@@ -68,6 +71,17 @@ object ModuleCache {
             if (persistExecutor.isShutdown) persistExecutor = newPersistExecutor()
         }
         persistScheduled.set(false)
+        // shutdownNow() drops queued tasks without running their finally blocks; let every package warm up again.
+        asyncWarmups.clear()
+        asyncCategoryWarmups.clear()
+        asyncRejectionLogged.set(false)
+    }
+
+    private fun asyncWarmupRejected(error: Throwable) {
+        asyncWarmupRejections.incrementAndGet()
+        if (asyncRejectionLogged.compareAndSet(false, true)) {
+            HealthLog.event("async module/category warm-up rejected; a later query will retry", error)
+        }
     }
 
     fun prepareForHotReload(): Boolean {
@@ -237,8 +251,9 @@ object ModuleCache {
                         asyncWarmups.remove(packageName)
                     }
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
                 asyncWarmups.remove(packageName)
+                asyncWarmupRejected(t)
             }
         }
         return false
@@ -304,8 +319,9 @@ object ModuleCache {
                         asyncCategoryWarmups.remove(packageName)
                     }
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
                 asyncCategoryWarmups.remove(packageName)
+                asyncWarmupRejected(t)
             }
         }
         return 0
@@ -507,6 +523,8 @@ object ModuleCache {
         if (!metadataChecked) return null
         return false
     }
+
+    fun asyncWarmupRejectionCount(): Long = asyncWarmupRejections.get()
 
     fun getDetectedModulePackages(): Set<String> {
         val result = mutableSetOf<String>()

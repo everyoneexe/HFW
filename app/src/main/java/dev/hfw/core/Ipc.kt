@@ -7,11 +7,15 @@ import android.os.UserHandle
 import dev.hfw.BuildConfig
 import dev.hfw.Identity
 import dev.hfw.state.Canonical
+import dev.hfw.state.Diff
+import dev.hfw.state.HideCategory
+import dev.hfw.state.HideScope as Scope
 import dev.hfw.state.Limits
 import dev.hfw.state.Op
 import dev.hfw.state.OpCodec
 import dev.hfw.state.StateCodec
 import dev.hfw.state.StateTransfer
+import dev.hfw.state.neutralState
 import org.json.JSONObject
 
 /**
@@ -80,8 +84,10 @@ internal object Ipc {
                 }
             }
             cmd == "reload" -> {
-                StateStore.load()
-                reply(param, ping())
+                synchronized(Coordinator.stateMutationLock) {
+                    StateStore.load()
+                    reply(param, ping())
+                }
             }
             cmd == "uninstall" -> {
                 try {
@@ -168,28 +174,97 @@ internal object Ipc {
         }
     }
 
+    internal fun replaySideEffectsIfUnchanged(u: StateStore.Update, ops: List<Op>): StateStore.Update {
+        if (!u.diff.isEmpty || u.refresh.isNotEmpty()) return u
+        val after = u.after
+        val globalRemovals = u.overlayRemove + after.apps.filterValues { it.iconRev == 0L && it.overlayRev > 0L }.keys
+        val userRemovals = u.overlayRemoveUsers + after.icons.flatMap { (uid, rules) ->
+            rules.mapNotNull { (pkg, rule) -> if (rule.iconRev == 0L && rule.overlayRev > 0L) uid to pkg else null }
+        }
+        fun replay(before: dev.hfw.state.StateData, refresh: Set<String> = emptySet(), force: Boolean = false): StateStore.Update =
+            StateStore.Update(before, after, Diff.between(before, after), refresh, force, globalRemovals, userRemovals)
+
+        if (ops.any { it is Op.Replace }) return replay(neutralState(), force = true)
+        val hasAuto = ops.any { it is Op.Auto }
+        var before = if (hasAuto) {
+            after.copy(
+                autoHide = !after.autoHide,
+                autoHideClone = !after.autoHideClone,
+                autoHideCategories = if (after.autoHideCategories == 0) HideCategory.ALL else 0,
+            )
+        } else {
+            u.before
+        }
+        for (op in ops) {
+            val (userId, pkg) = when (op) {
+                is Op.Hide -> op.user to op.pkg
+                is Op.HideScope -> op.user to op.pkg
+                else -> continue
+            }
+            if (!after.shouldHideScope(pkg, userId, false, Scope.LAUNCHER, 0)) {
+                // Recreate the hidden baseline as well: onPackageChanged cannot re-add an unavailable launcher entry.
+                val scopes = LinkedHashMap(before.hideScopes[userId].orEmpty())
+                scopes[pkg] = Scope.ALL
+                before = before.copy(hideScopes = before.hideScopes + (userId to scopes))
+            }
+        }
+        val pkgs = ops.mapNotNull { op ->
+            when (op) {
+                is Op.Hide -> op.pkg
+                is Op.HideScope -> op.pkg
+                is Op.Name -> op.pkg
+                is Op.Icon -> op.pkg
+                is Op.Forget -> op.pkg
+                else -> null
+            }
+        }.toSet()
+        return when {
+            pkgs.isNotEmpty() -> replay(before, pkgs, force = true)
+            hasAuto -> replay(before)
+            else -> u
+        }
+    }
+
     private fun update(param: HookParam, payload: String, user: UserHandle?, maxChars: Int = Limits.MAX_PAYLOAD_CHARS) {
-        if (StateStore.wiped) {
-            HealthLog.event("update rejected: the module was removed, reboot to finish")
-            reject(param)
-            return
+        synchronized(Coordinator.stateMutationLock) {
+            if (!Runtime.canAcceptStateUpdate(StateStore.wiped)) {
+                HealthLog.event("update rejected: reload pending or module removed")
+                HealthLog.event("update rejected: the module was removed, reboot to finish")
+                reject(param)
+                return
+            }
+            val req = OpCodec.decode(payload, maxChars)
+            val validChunk = maxChars == Limits.MAX_PAYLOAD_CHARS || req?.ops?.singleOrNull() is Op.Replace
+            val validRules = req?.ops?.all { it !is Op.Replace || StateTransfer.rulesWithinLimit(it.data) } == true
+            if (req == null || !validChunk || !validRules) {
+                HealthLog.event("update rejected: invalid or oversized payload")
+                reject(param)
+                return
+            }
+            val u = StateStore.update(req.ops)?.let { replaySideEffectsIfUnchanged(it, req.ops) }
+            if (u == null) {
+                HealthLog.event("update rejected: limits exceeded or state could not be persisted")
+                reject(param)
+                return
+            }
+            val dispatched = Coordinator.afterUpdateAsync(u, param.thisObject, user)
+            if (!dispatched) {
+                HealthLog.event("update state persisted but side effects could not be queued (rev ${u.after.rev})")
+                reply(
+                    param,
+                    JSONObject()
+                        .put("ok", false)
+                        .put("error", "side_effects")
+                        .put("stateApplied", true)
+                        .put("id", req.id)
+                        .put("rev", u.after.rev)
+                        .put("hash", StateStore.hash())
+                        .toString(),
+                )
+            } else {
+                reply(param, JSONObject().put("ok", true).put("id", req.id).put("rev", u.after.rev).put("hash", StateStore.hash()).toString())
+            }
         }
-        val req = OpCodec.decode(payload, maxChars)
-        val validChunk = maxChars == Limits.MAX_PAYLOAD_CHARS || req?.ops?.singleOrNull() is Op.Replace
-        val validRules = req?.ops?.all { it !is Op.Replace || StateTransfer.rulesWithinLimit(it.data) } == true
-        if (req == null || !validChunk || !validRules) {
-            HealthLog.event("update rejected: invalid or oversized payload")
-            reject(param)
-            return
-        }
-        val u = StateStore.update(req.ops)
-        if (u == null) {
-            HealthLog.event("update rejected: limits exceeded or state could not be persisted")
-            reject(param)
-            return
-        }
-        Coordinator.afterUpdateAsync(u, param.thisObject, user)
-        reply(param, JSONObject().put("ok", true).put("id", req.id).put("rev", u.after.rev).put("hash", StateStore.hash()).toString())
     }
 
     private fun reply(param: HookParam, json: String) {
@@ -246,5 +321,6 @@ internal object Ipc {
         put("events", HealthLog.eventCount)
         put("explicitHides", StateStore.snapshot.explicitHideCount)
         put("modules", ModuleCache.getDetectedModulePackages().size)
+        put("moduleWarmupRejections", ModuleCache.asyncWarmupRejectionCount())
     }.toString()
 }

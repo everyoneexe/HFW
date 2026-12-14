@@ -50,15 +50,22 @@ internal object Runtime {
     @Volatile
     var acceptingReload = false
 
+    /** Old classloader generation after a successful replacement: never resume its workers or IPC. */
+    @Volatile
+    var retired = false
+
     @Volatile
     var reloadStartNanos = 0L
 
     const val RELOAD_TIMEOUT_NANOS = 5_000_000_000L
 
+    fun canAcceptStateUpdate(wiped: Boolean): Boolean = !retired && !acceptingReload && !wiped
+
     @Volatile
     var onReloadTimeout: (() -> Unit)? = null
 
     fun isReloadPending(): Boolean {
+        if (retired) return true
         if (!acceptingReload) return false
         if (System.nanoTime() - reloadStartNanos > RELOAD_TIMEOUT_NANOS) {
             onReloadTimeout?.invoke()

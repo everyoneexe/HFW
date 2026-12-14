@@ -50,6 +50,10 @@ internal object ModernHotReload102 {
                 return
             }
 
+            // Retire the old generation before the new install loads StateStore. A timeout may have resumed it,
+            // but the retirer is deliberately retained until this point; recovery can still use RESUMER_KEY.
+            (System.getProperties().remove(LauncherHook.RETIRER_KEY) as? Runnable)?.run()
+
             // Phase 1: Planning & verification.
             // Collect required method hooks and verify against old handles before mutating any existing hook.
             val plannedHooks = mutableListOf<PlannedHook>()

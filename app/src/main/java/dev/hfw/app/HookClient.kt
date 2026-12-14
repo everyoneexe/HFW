@@ -123,7 +123,7 @@ class HookClient(private val ctx: Context) : HookTransport {
             return if (replacement != null) updateChunked(payload, req.id) else UpdateResult.TooLarge
         }
         val text = reply("state.update:$payload")
-        if (text == null) return if (ping() != null) UpdateResult.Rejected else UpdateResult.Unreachable
+        if (text == null) return if (ping() != null) UpdateResult.Retry else UpdateResult.Unreachable
         return parseFinalResponse(text, req.id)
     }
 
@@ -134,7 +134,7 @@ class HookClient(private val ctx: Context) : HookTransport {
             val current = reply("state.update.part:$session:$index:${parts.size}:$part")
             if (current == null) {
                 if (index + 1 < parts.size) return UpdateResult.Retry
-                return if (ping() != null) UpdateResult.Rejected else UpdateResult.Unreachable
+                return if (ping() != null) UpdateResult.Retry else UpdateResult.Unreachable
             }
             if (index + 1 == parts.size) return parseFinalResponse(current, requestId)
             val o = try { JSONObject(current) } catch (_: Throwable) { return UpdateResult.Retry }
@@ -145,17 +145,21 @@ class HookClient(private val ctx: Context) : HookTransport {
         return UpdateResult.Retry
     }
 
-    private fun parseFinalResponse(text: String, requestId: String): UpdateResult = try {
-        val o = JSONObject(text)
-        if (o.optBoolean("ok") && o.optString("id") == requestId.take(64)) {
-            UpdateResult.Ok(o.optLong("rev"), o.optString("hash"))
-        } else {
-            UpdateResult.Rejected
-        }
-    } catch (_: Throwable) {
-        UpdateResult.Retry
-    }
+    private fun parseFinalResponse(text: String, requestId: String): UpdateResult = parseHookUpdateResponse(text, requestId)
 
 
     fun allUsers(): List<LauncherActivityInfo> = query("all_users").orEmpty()
+}
+
+/** A lost reply is ambiguous, never proof of rejection. Applied state with failed side effects must also stay queued. */
+internal fun parseHookUpdateResponse(text: String, requestId: String): HookClient.UpdateResult = try {
+    val o = JSONObject(text)
+    when {
+        o.optBoolean("ok") && o.optString("id") == requestId.take(64) ->
+            HookClient.UpdateResult.Ok(o.optLong("rev"), o.optString("hash"))
+        o.optBoolean("stateApplied") && o.optString("error") == "side_effects" -> HookClient.UpdateResult.Retry
+        else -> HookClient.UpdateResult.Rejected
+    }
+} catch (_: Throwable) {
+    HookClient.UpdateResult.Retry
 }

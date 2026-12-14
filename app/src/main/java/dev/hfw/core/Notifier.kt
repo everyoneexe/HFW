@@ -15,6 +15,8 @@ import dev.hfw.state.HideScope
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /** One small daemon thread for overlay builds and delayed notifications. Stopped and restarted around hot reloads. */
 internal object Work {
@@ -23,6 +25,8 @@ internal object Work {
     private var pending = 0
     private var running = 0
     private var generation = 0L
+    private var accepting = true
+    private val workerGeneration = ThreadLocal<Long>()
 
     @Synchronized
     private fun get(): ScheduledThreadPoolExecutor {
@@ -32,34 +36,68 @@ internal object Work {
             .also { it.executeExistingDelayedTasksAfterShutdownPolicy = false; exec = it }
     }
 
-    fun execute(task: () -> Unit) {
-        val gen = synchronized(idleLock) { pending++; generation }
+    @Synchronized
+    fun execute(task: () -> Unit): Boolean {
+        val gen = synchronized(idleLock) {
+            if (!accepting && workerGeneration.get() != generation) return false
+            pending++
+            generation
+        }
         try {
             get().execute {
                 if (begin(gen)) {
+                    workerGeneration.set(gen)
                     try {
                         guard(task)
                     } finally {
                         complete()
+                        workerGeneration.remove()
                     }
                 }
             }
+            return true
         } catch (t: Throwable) {
             discard(gen)
             HealthLog.event("work rejected", t)
+            return false
         }
     }
 
-    fun schedule(delayMs: Long, task: () -> Unit) {
+    @Synchronized
+    fun schedule(delayMs: Long, task: () -> Unit): Boolean {
+        val gen = synchronized(idleLock) {
+            if (!accepting && workerGeneration.get() != generation) return false
+            generation
+        }
+        val runnable = Runnable {
+            if (beginScheduled(gen)) {
+                workerGeneration.set(gen)
+                try {
+                    guard(task)
+                } finally {
+                    complete()
+                    workerGeneration.remove()
+                }
+            }
+        }
         try {
-            get().schedule({ guard(task) }, delayMs, TimeUnit.MILLISECONDS)
+            get().schedule(runnable, delayMs, TimeUnit.MILLISECONDS)
+            return true
         } catch (t: Throwable) {
             HealthLog.event("scheduled work rejected", t)
+            return false
         }
     }
 
     private fun begin(gen: Long): Boolean = synchronized(idleLock) {
         if (gen != generation) return false
+        running++
+        true
+    }
+
+    private fun beginScheduled(gen: Long): Boolean = synchronized(idleLock) {
+        if (gen != generation) return false
+        pending++
         running++
         true
     }
@@ -77,7 +115,7 @@ internal object Work {
         if (pending == 0) idleLock.notifyAll()
     }
 
-    /** Waits for immediate work, including nested jobs queued by those jobs. Delayed maintenance is excluded. */
+    /** Waits for immediate work, including nested jobs. Delayed maintenance is counted once it starts. */
     fun awaitIdle(timeoutMs: Long): Boolean {
         val gen = synchronized(idleLock) { generation }
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
@@ -101,8 +139,20 @@ internal object Work {
     }
 
     @Synchronized
+    fun start() {
+        synchronized(idleLock) { accepting = true }
+    }
+
+    /** Stops external submissions but lets accepted workers finish and enqueue their nested work. */
+    @Synchronized
+    fun quiesce() {
+        synchronized(idleLock) { accepting = false }
+    }
+
+    @Synchronized
     fun stop() {
         synchronized(idleLock) {
+            accepting = false
             generation++
             // Queued work is discarded; running work remains accounted until complete().
             pending = running
@@ -126,23 +176,35 @@ internal object Notifier {
     private const val RECONCILIATION_COOLDOWN_NANOS = 15_000_000_000L
     private const val UNCONFIRMED_TTL_MS = 10 * 60 * 1000L
 
+    private val generation = AtomicLong()
     private val lastPulseNanos = ConcurrentHashMap<Int, Long>()
 
     /** name/icon changes a launcher has not asked about yet: (user, package) -> uptime ms of the announcement. */
     private val unconfirmed = ConcurrentHashMap<Pair<Int, String>, Long>()
+    private val profileCheckErrorLogged = AtomicBoolean(false)
 
     fun reset() {
+        generation.incrementAndGet()
         lastPulseNanos.clear()
         unconfirmed.clear()
+        profileCheckErrorLogged.set(false)
     }
 
     // ---- dispatch helpers --------------------------------------------------------------------------------------
 
+    internal fun shouldDeliverNotification(
+        taskGeneration: Long,
+        currentGeneration: Long,
+        reloadPending: Boolean,
+        retired: Boolean = false,
+    ): Boolean = taskGeneration == currentGeneration && !reloadPending && !retired
+
     /** Runs [task] on LauncherAppsImpl's own callback handler (serialized with the framework's broadcasts). */
     private fun post(impl: Any, delayMs: Long, task: () -> Unit) {
+        val taskGeneration = generation.get()
         val handler = runCatching { Runtime.be().getObjectField(impl, "mCallbackHandler") as? Handler }.getOrNull()
         val run = Runnable {
-            if (Runtime.acceptingReload) return@Runnable
+            if (!shouldDeliverNotification(taskGeneration, generation.get(), Runtime.acceptingReload, Runtime.retired)) return@Runnable
             try {
                 task()
             } catch (t: Throwable) {
@@ -269,11 +331,42 @@ internal object Notifier {
     private fun listenersOf(impl: Any): RemoteCallbackList<*>? =
         runCatching { Runtime.be().getObjectField(impl, "mListeners") as? RemoteCallbackList<*> }.getOrNull()
 
+    /** Android 15 changed isEnabledProfileOf from (listeningUser, target, debug) to (cookie, target, debug). */
+    internal fun profileCheckArguments(
+        sdk: Int,
+        cookie: Any,
+        listeningUser: Any?,
+        target: Any,
+        callbackName: String,
+    ): Array<Any?>? = when {
+        sdk >= 35 -> arrayOf(cookie, target, callbackName)
+        listeningUser != null -> arrayOf(listeningUser, target, callbackName)
+        else -> null
+    }
+
+    private fun isEnabledProfile(be: HookBackend, impl: Any, cookie: Any, profile: UserHandle, callbackName: String): Boolean? {
+        val listeningUser = if (android.os.Build.VERSION.SDK_INT < 35) {
+            runCatching { be.getObjectField(cookie, "user") }.getOrNull()
+        } else {
+            null
+        }
+        val args = profileCheckArguments(android.os.Build.VERSION.SDK_INT, cookie, listeningUser, profile, callbackName)
+            ?: return null
+        return runCatching { be.callMethod(impl, "isEnabledProfileOf", *args) as? Boolean }.getOrNull()
+    }
+
+    private fun profileCheckFailed() {
+        if (profileCheckErrorLogged.compareAndSet(false, true)) {
+            HealthLog.event("launcher listener profile check unavailable; affected notifications are skipped")
+        }
+    }
+
     private inline fun forEachListener(impl: Any, profile: UserHandle, callbackName: String, action: (IInterface) -> Unit) {
         val listeners = listenersOf(impl) ?: run {
             HealthLog.event("LauncherAppsImpl.mListeners not found")
             return
         }
+        val be = Runtime.be()
         // The framework iterates mListeners under synchronized(mListeners); beginBroadcast() twice at once throws.
         synchronized(listeners) {
             val count = listeners.beginBroadcast()
@@ -281,9 +374,14 @@ internal object Notifier {
                 for (i in 0 until count) {
                     val listener = listeners.getBroadcastItem(i) as? IInterface ?: continue
                     val cookie = runCatching { listeners.getBroadcastCookie(i) }.getOrNull()
-                    if (cookie != null) {
-                        val ok = runCatching { Runtime.be().callMethod(impl, "isEnabledProfileOf", profile, cookie, callbackName) as? Boolean }.getOrNull()
-                        if (ok == false) continue
+                    if (cookie == null) {
+                        profileCheckFailed()
+                        continue
+                    }
+                    val allowed = isEnabledProfile(be, impl, cookie, profile, callbackName)
+                    if (allowed != true) {
+                        if (allowed == null) profileCheckFailed()
+                        continue
                     }
                     action(listener)
                 }
