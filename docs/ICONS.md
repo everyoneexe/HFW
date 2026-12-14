@@ -58,7 +58,7 @@ Some apps (BitChord, for example) ship several icons and switch between them in 
 ### Not supported yet
 
 - Apps whose icon changes by itself (a calendar that shows the date, a clock).
-- XML or vector layers. HFW reads PNG and WebP images, not icon packs or APKs.
+- Standalone XML or vector files and APKs. HFW reads PNG and WebP images and installed icon packs.
 - On Android 14 and newer, custom icons need the bundled SELinux module (see the main README).
 
 ## HFW's own icon
@@ -84,7 +84,7 @@ The icon is changed by switching which launcher entry of HFW is on, so it works 
 
 ## Default and fallback icon packs
 
-Open the **Personalize** tab, then **Icon packs** and **Apply pack icons**. The default pack and the fallback packs are chosen in the fixed bar at the bottom of that sheet.
+Open the **Personalize** tab, then **Icon packs**, and choose the default pack and the fallback packs there. Go back to **Personalize** and open **Apply pack icons**.
 
 - **Default icon pack:** every app this pack has an icon for gets it.
 - **Fallback packs:** up to five more packs, asked in order for apps the default pack does not cover.
