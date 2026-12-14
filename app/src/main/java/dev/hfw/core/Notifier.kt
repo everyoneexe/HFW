@@ -214,8 +214,12 @@ internal object Notifier {
     fun changed(impl: Any, profile: UserHandle, pkgs: List<String>, intentBroadcast: Boolean = true) {
         if (pkgs.isEmpty()) return
         val now = android.os.SystemClock.uptimeMillis()
-        pkgs.forEach { unconfirmed[it] = now }
         val userId = userIdOf(profile, Runtime.be())
+        // Only a custom name needs the launcher's answer: the launcher asks the framework for it and the hook gives it. An icon
+        // changed through an overlay (Android 14+) reaches the launcher by itself, so waiting for an answer that never comes
+        // only slowed the groups down and made every pulse announce the same packages again.
+        val snap = StateStore.snapshot
+        pkgs.forEach { if (android.os.Build.VERSION.SDK_INT < 34 || snap.labelOf(it, userId) != null) unconfirmed[it] = now }
         val schedule: Boolean
         synchronized(pendingChanged) {
             val p = pendingChanged.getOrPut(userId) { Pending() }
@@ -253,7 +257,8 @@ internal object Notifier {
         fun waitThenContinue() {
             val answered = group.count { !unconfirmed.containsKey(it) }
             val timedOut = android.os.SystemClock.uptimeMillis() - started >= GROUP_TIMEOUT_MS
-            if (answered >= need || timedOut) sendNextGroup(impl, profile, userId)
+            val settled = android.os.SystemClock.uptimeMillis() - started >= MIN_GROUP_GAP_MS
+            if ((answered >= need && settled) || timedOut) sendNextGroup(impl, profile, userId)
             else post(impl, POLL_MS) { waitThenContinue() }
         }
         post(impl, POLL_MS) { waitThenContinue() }
@@ -404,6 +409,8 @@ internal object Notifier {
     private const val SETTLE_MS = 1_200L
     private const val GROUP_SIZE = 10
     private const val GROUP_TIMEOUT_MS = 3_000L
+    /** The least time between two groups, so a launcher that never answers (icon-only changes) is still not flooded. */
+    private const val MIN_GROUP_GAP_MS = 750L
     private const val STALE_CHAIN_MS = 30_000L
     private const val POLL_MS = 250L
 }
