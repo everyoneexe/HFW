@@ -332,7 +332,7 @@ object ModuleCache {
         context: Context?,
         userIds: Collection<Int> = emptyList(),
     ): Set<String> {
-        if (categoryMask == 0 || context == null) return emptySet()
+        if (!dev.hfw.state.HideCategory.active(categoryMask) || context == null) return emptySet()
         val globalGenBefore = globalCategoryGen.get()
         val token = Binder.clearCallingIdentity()
         return try {
@@ -373,7 +373,7 @@ object ModuleCache {
                         pkgCategoryCache.remove(ai.packageName, m)
                     }
                 }
-                if ((m and categoryMask) != 0) out.add(ai.packageName)
+                if (dev.hfw.state.HideCategory.matches(m, categoryMask)) out.add(ai.packageName)
             }
             out
         } catch (_: Throwable) {
@@ -395,13 +395,13 @@ object ModuleCache {
     ): Boolean {
         if (packageName == "android" || packageName == dev.hfw.Identity.PACKAGE) return false
         if (userId != 0 && !snap.autoHideClone) return false
-        if (snap.autoHideCategories != 0) {
+        if (dev.hfw.state.HideCategory.active(snap.autoHideCategories)) {
             val catMask = if (asyncOnly && appInfo == null) {
                 cachedCategoryMaskOrWarmAsync(packageName, context, userHandle, backend)
             } else {
                 categoryMaskOf(packageName, appInfo, context, userHandle, backend)
             }
-            if ((snap.autoHideCategories and catMask) != 0) return true
+            if (dev.hfw.state.HideCategory.matches(catMask, snap.autoHideCategories)) return true
         }
         if (!snap.autoHide) return false
         return if (asyncOnly) {

@@ -370,6 +370,21 @@ class StateTests {
     }
 
     @Test
+    fun categoryHidingSkipsSystemAppsUnlessIncluded() {
+        val sys = HideCategory.of(4, 1) // FLAG_SYSTEM, a social app
+        val updated = HideCategory.of(4, 1 or (1 shl 7)) // updated system app counts as a user app
+        assertTrue((sys and HideCategory.SYSTEM_APP) != 0)
+        assertEquals(HideCategory.SOCIAL, updated)
+        val off = StateData(autoHide = false, autoHideClone = false, autoHideCategories = HideCategory.SOCIAL)
+        val on = off.copy(autoHideCategories = HideCategory.SOCIAL or HideCategory.INCLUDE_SYSTEM)
+        assertFalse(off.shouldHide("com.example.sys", 0, false, sys))
+        assertTrue(on.shouldHide("com.example.sys", 0, false, sys))
+        assertTrue(off.shouldHide("com.example.upd", 0, false, updated))
+        assertFalse(HideCategory.active(HideCategory.INCLUDE_SYSTEM))
+        assertTrue(HideCategory.matches(HideCategory.SOCIAL, off.autoHideCategories))
+    }
+
+    @Test
     fun autoHideCategoriesMatchesAndRoundTrips() {
         assertEquals(HideCategory.GAME, HideCategory.of(0, 0))
         assertEquals(HideCategory.GAME, HideCategory.of(-1, 0x02000000))

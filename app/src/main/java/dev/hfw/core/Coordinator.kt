@@ -324,7 +324,7 @@ internal object Coordinator {
         }
         // Category-derived transitions also run after icon work, so a shown launcher never reads the default icon early.
         val catUnion = before.autoHideCategories or after.autoHideCategories
-        if (impl != null && hideSupported && d.autoChanged && catUnion != 0) {
+        if (impl != null && hideSupported && d.autoChanged && dev.hfw.state.HideCategory.active(catUnion)) {
             val handledTransitioned = transitioned.toSet()
             val handledWidgets = widgetRefresh.toSet()
             val needModule = before.autoHide || after.autoHide

@@ -68,6 +68,7 @@ internal object PackageEvents {
         }
         val ht = HandlerThread("hfw-events").also { it.isDaemon = true; it.start() }
         val handler = Handler(ht.looper)
+        this.handler = handler
         val rcv = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 try {
@@ -144,8 +145,46 @@ internal object PackageEvents {
             if ((snap.icons[userId]?.get(pkg)?.iconRev ?: 0L) > 0L || (snap.apps[pkg]?.iconRev ?: 0L) > 0L) {
                 if (!Coordinator.reapplyOverlay(pkg, userId)) HealthLog.event("overlay reapply deferred for $pkg (user $userId)")
             }
+        } else if (pkg != Identity.PACKAGE && intent.action == Intent.ACTION_PACKAGE_CHANGED) {
+            // An app that enables another launcher alias (a different icon resource) loses the overlay bound to the old one.
+            // The whole-package case lists the package itself and is not an alias switch.
+            val components = intent.getStringArrayExtra(Intent.EXTRA_CHANGED_COMPONENT_NAME_LIST)
+            if (components != null && components.any { it != pkg }) {
+                val uid = intent.getIntExtra(Intent.EXTRA_UID, -1)
+                val userId = if (uid >= 0) uid / 100_000 else 0
+                val snap = StateStore.snapshot
+                if ((snap.icons[userId]?.get(pkg)?.iconRev ?: 0L) > 0L || (snap.apps[pkg]?.iconRev ?: 0L) > 0L) {
+                    scheduleRebind(pkg, userId)
+                }
+            }
         }
     }
+
+    private val rebindPending: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val lastRebind = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    @Volatile
+    private var handler: Handler? = null
+
+    /** Several component changes in a row (an app flips a few aliases) become one re-bind; our own re-bind does not trigger another. */
+    private fun scheduleRebind(pkg: String, userId: Int) {
+        val key = "$userId:$pkg"
+        val h = handler ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - (lastRebind[key] ?: -REBIND_QUIET_MS) < REBIND_QUIET_MS) return
+        if (!rebindPending.add(key)) return
+        h.postDelayed({
+            rebindPending.remove(key)
+            try {
+                lastRebind[key] = android.os.SystemClock.uptimeMillis()
+                Coordinator.reapplyOverlay(pkg, userId)
+            } catch (t: Throwable) {
+                HealthLog.event("icon re-bind failed for $pkg", t)
+            }
+        }, REBIND_DELAY_MS)
+    }
+
+    private const val REBIND_DELAY_MS = 1_500L
+    private const val REBIND_QUIET_MS = 5_000L
 
     /** Data was removed with the package: forget its rule, its icon file and its overlay. */
     private fun cleanup(pkg: String, intent: Intent) {
@@ -186,5 +225,7 @@ internal object PackageEvents {
         // Binder/looper calls stay outside the lock so an in-flight registration cannot deadlock hot reload.
         if (ctx != null && rcv != null) runCatching { ctx.unregisterReceiver(rcv) }
         ht?.quitSafely()
+        handler = null
+        rebindPending.clear()
     }
 }

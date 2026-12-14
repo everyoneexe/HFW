@@ -35,8 +35,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -142,11 +140,7 @@ fun RenameSheet(app: AppItem, onSave: (String?) -> Unit, onDismiss: () -> Unit) 
         ),
     ) {
         Column(
-            modifier = Modifier
-                .navigationBarsPadding()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 8.dp),
+            modifier = Modifier.navigationBarsPadding().imePadding().padding(horizontal = 24.dp, vertical = 8.dp),
         ) {
             Text(
                 text = stringResource(R.string.rename_title),
@@ -160,9 +154,8 @@ fun RenameSheet(app: AppItem, onSave: (String?) -> Unit, onDismiss: () -> Unit) 
                 Text(
                     text = text.ifBlank { app.label },
                     style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f).padding(start = 16.dp),
+                    modifier = Modifier.padding(start = 16.dp),
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.height(16.dp))
@@ -185,91 +178,6 @@ fun RenameSheet(app: AppItem, onSave: (String?) -> Unit, onDismiss: () -> Unit) 
                     onClick = { onSave(text.takeIf { it.trim() != app.label }); onDismiss() },
                     modifier = Modifier.weight(1f).height(52.dp),
                 ) { Text(stringResource(R.string.save)) }
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-    }
-}
-
-@Composable
-fun IconPickerSheet(
-    app: AppItem,
-    onGallery: () -> Unit,
-    onReset: () -> Unit,
-    onDismiss: () -> Unit,
-    needsModuleBanner: Boolean = false,
-    legacyScopeBanner: Boolean = false,
-    legacyHookActive: Boolean = false,
-    onSetupModule: () -> Unit = {},
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberBottomSheetState(
-            initialValue = SheetValue.Hidden,
-            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-        ),
-    ) {
-        Column(
-            modifier = Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (needsModuleBanner) {
-                androidx.compose.material3.Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.icon_banner_need_module),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        )
-                        TextButton(onClick = { onDismiss(); onSetupModule() }) {
-                            Text(stringResource(R.string.icon_banner_setup))
-                        }
-                    }
-                }
-            }
-            if (legacyScopeBanner && !legacyHookActive) {
-                androidx.compose.material3.Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.icon_banner_legacy_scope),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    )
-                }
-            }
-            Text(
-                text = stringResource(R.string.icon_picker_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = stringResource(if (legacyScopeBanner) R.string.icon_picker_hint_legacy else R.string.icon_picker_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
-            )
-            AppIcon(app, 96.dp)
-            Spacer(Modifier.height(20.dp))
-            Button(onClick = onGallery, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                Text(stringResource(R.string.icon_from_gallery))
-            }
-            if (app.iconChanged) {
-                TextButton(onClick = { onReset(); onDismiss() }, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.icon_reset))
-                }
             }
             Spacer(Modifier.height(12.dp))
         }

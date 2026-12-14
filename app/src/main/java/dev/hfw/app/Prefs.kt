@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.res.Configuration
 import dev.hfw.data.ActivityEntry
 import dev.hfw.data.ActivityKind
-import dev.hfw.data.AppIconPreset
 import dev.hfw.data.AppSort
 import dev.hfw.data.IconSize
 import dev.hfw.data.ThemeMode
@@ -12,12 +11,50 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-/** Local UI preferences and process-health markers; rule edits do not reach the hook through this class. */
+/** Purely local UI preferences (nothing here reaches the hook). */
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
 
     private inline fun <reified E : Enum<E>> enumOf(key: String, def: E): E =
         enumValues<E>().getOrElse(sp.getInt(key, def.ordinal)) { def }
+
+    /** The icon pack applied to every app it has an icon for (package name), or null. */
+    var defaultPack: String?
+        get() = sp.getString("defaultPack", null)
+        set(v) = sp.edit().apply { if (v == null) remove("defaultPack") else putString("defaultPack", v) }.apply()
+    /** How a flat pack icon gets a background (see [PackStyle]). */
+    var packStyle: PackStyle
+        get() = enumOf("packStyle", PackStyle.LAUNCHER)
+        set(v) = sp.edit().putInt("packStyle", v.ordinal).apply()
+    /** What happens to pack icons that are filled tiles when a style gives icons a background. */
+    var packTilePolicy: TilePolicy
+        get() = enumOf("packTilePolicy", TilePolicy.NEUTRAL)
+        set(v) = sp.edit().putInt("packTilePolicy", v.ordinal).apply()
+    /** The colour of [PackStyle.FIXED]. */
+    /** Icon packs whose icons are drawn on a rounded square tile instead of the launcher's shape. */
+    var packSquare: Set<String>
+        get() = sp.getString("packSquare", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
+        set(v) = sp.edit().putString("packSquare", v.joinToString("\n")).apply()
+
+    var packStyleColor: Int
+        get() = sp.getInt("packStyleColor", 0xFF2B2B2B.toInt())
+        set(v) = sp.edit().putInt("packStyleColor", v).apply()
+    /** Packs asked next, in order, for apps the default pack has no icon for. */
+    var fallbackPacks: List<String>
+        get() = sp.getString("fallbackPacks", "")!!.split('\n').filter { it.isNotBlank() }
+        set(v) = sp.edit().putString("fallbackPacks", v.joinToString("\n")).apply()
+    /** Apps the person added as icon packs by hand because HFW did not find them. */
+    var manualPacks: Set<String>
+        get() = sp.getString("manualPacks", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
+        set(v) = sp.edit().putString("manualPacks", v.joinToString("\n")).apply()
+    /** Apps the person switched off in the pack list ("userId:pkg"): a bulk apply leaves them alone. */
+    var packExcluded: Set<String>
+        get() = sp.getString("packExcluded", "")!!.split('\n').filter { it.isNotBlank() }.toSet()
+        set(v) = sp.edit().putString("packExcluded", v.joinToString("\n")).apply()
+    /** "userId:pkg" -> the pack that supplied that app's icon. Icons chosen by hand are not in here and are never overwritten. */
+    var packIcons: Map<String, String>
+        get() = sp.getString("packIcons", "")!!.lines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to it[1] } }.toMap()
+        set(v) = sp.edit().putString("packIcons", v.entries.joinToString("\n") { "${it.key}\t${it.value}" }).apply()
 
     var themeMode: ThemeMode
         get() = enumOf("theme", ThemeMode.SYSTEM)
@@ -32,21 +69,6 @@ class Prefs(ctx: Context) {
     var customColor: Int
         get() = sp.getInt("customColor", 0xFF4F7CAC.toInt())
         set(v) = sp.edit().putInt("customColor", v).apply()
-    var appIconPreset: AppIconPreset
-        get() = enumOf("appIconPreset", AppIconPreset.DEFAULT)
-        set(v) = sp.edit().putInt("appIconPreset", v.ordinal).apply()
-    var appIconNoBg: Boolean
-        get() = sp.getBoolean("appIconNoBg", false)
-        set(v) = sp.edit().putBoolean("appIconNoBg", v).apply()
-    var customIconBg: Int
-        get() = sp.getInt("customIconBg", AppIconPreset.DEFAULT.bg)
-        set(v) = sp.edit().putInt("customIconBg", v).apply()
-    var customIconOutline: Int
-        get() = sp.getInt("customIconOutline", AppIconPreset.DEFAULT.outline)
-        set(v) = sp.edit().putInt("customIconOutline", v).apply()
-    var customIconFill: Int
-        get() = sp.getInt("customIconFill", AppIconPreset.DEFAULT.fill)
-        set(v) = sp.edit().putInt("customIconFill", v).apply()
     var palette: Int
         get() = sp.getInt("palette", 0)
         set(v) = sp.edit().putInt("palette", v).apply()
@@ -73,10 +95,33 @@ class Prefs(ctx: Context) {
     var advancedMode: Boolean
         get() = sp.getBoolean("advancedMode", false)
         set(v) = sp.edit().putBoolean("advancedMode", v).apply()
+
+    /** Master switch: nothing in this app contacts the internet while it is off (default). */
+    var networkAccess: Boolean
+        get() = sp.getBoolean("networkAccess", false)
+        set(v) = sp.edit().putBoolean("networkAccess", v).apply()
+    /** Ask GitHub once a day whether a newer release exists (see [UpdateChecker]). Off until the person turns it on. */
+    var updateCheck: Boolean
+        get() = sp.getBoolean("updateCheck", false)
+        set(v) = sp.edit().putBoolean("updateCheck", v).apply()
+    var updateCheckedAt: Long
+        get() = sp.getLong("updateCheckedAt", 0L)
+        set(v) = sp.edit().putLong("updateCheckedAt", v).apply()
+    /** The newer release found by the last check ("tag\turl"), or empty. */
+    var updateFound: String
+        get() = sp.getString("updateFound", "")!!
+        set(v) = sp.edit().putString("updateFound", v).apply()
+
+    /** Hides and shows HFW itself set from Google Play categories, "userId:pkg" to hidden. Lets them be taken back when the choice changes. */
+    var playHides: Map<String, Boolean>
+        get() = sp.getString("playHides", "")!!.lines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to (it[1] == "1") } }.toMap()
+        set(v) = sp.edit().putString("playHides", v.entries.joinToString("\n") { "${it.key}\t${if (it.value) "1" else "0"}" }).apply()
+
     /** Backend gate only; no UI is wired yet. Offline unless explicitly enabled by a future settings control. */
     var onlineCategories: Boolean
         get() = sp.getBoolean("onlineCategories", false)
         set(v) = sp.edit().putBoolean("onlineCategories", v).apply()
+
     /** Per-user/per-launcher heartbeats and their boot identity; local health evidence only. */
     val legacyIconBoot: String get() = sp.getString("legacyIconBoot", "").orEmpty()
     val legacyIconHeartbeats: Map<String, Long>

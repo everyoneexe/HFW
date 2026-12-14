@@ -188,6 +188,7 @@ internal object Notifier {
         lastPulseNanos.clear()
         unconfirmed.clear()
         profileCheckErrorLogged.set(false)
+        synchronized(pendingChanged) { pendingChanged.clear() }
     }
 
     // ---- dispatch helpers --------------------------------------------------------------------------------------
@@ -277,8 +278,47 @@ internal object Notifier {
         val now = android.os.SystemClock.uptimeMillis()
         val userId = userIdOf(profile, Runtime.be())
         pkgs.forEach { unconfirmed[userId to it] = now }
-        post(impl, 0) { deliverChanged(impl, profile, pkgs) }
-        if (intentBroadcast) Work.execute { packageChangedIntent(pkgs, profile) }
+        val schedule: Boolean
+        synchronized(pendingChanged) {
+            val p = pendingChanged.getOrPut(userId) { Pending() }
+            p.pkgs.addAll(pkgs)
+            if (intentBroadcast) p.intent = true
+            // a chain that stopped without a word (its task was dropped during a reload) is started again after a while
+            schedule = !p.scheduled || now - p.since > STALE_CHAIN_MS
+            p.scheduled = true
+            p.since = now
+        }
+        // Packages wait here and go out in small groups. A package that changes again before its group is sent is still
+        // one entry: the launcher reads the state when it handles the call, so only the final state matters.
+        if (schedule) post(impl, SETTLE_MS) { sendNextGroup(impl, profile, userId) }
+    }
+
+    private class Pending { val pkgs = LinkedHashSet<String>(); var intent = false; var scheduled = false; var since = 0L }
+    private val pendingChanged = HashMap<Int, Pending>()
+
+    /** Sends one group, then waits until the launcher has asked about most of it (or [GROUP_TIMEOUT_MS] passes) before the next. */
+    private fun sendNextGroup(impl: Any, profile: UserHandle, userId: Int) {
+        val group: List<String>
+        val intent: Boolean
+        synchronized(pendingChanged) {
+            val p = pendingChanged[userId] ?: return
+            group = p.pkgs.take(GROUP_SIZE)
+            if (group.isEmpty()) { p.scheduled = false; p.intent = false; return }
+            p.pkgs.removeAll(group.toSet())
+            intent = p.intent
+            p.since = android.os.SystemClock.uptimeMillis()
+        }
+        deliverChanged(impl, profile, group)
+        if (intent) Work.execute { packageChangedIntent(group, profile) }
+        val started = android.os.SystemClock.uptimeMillis()
+        val need = (group.size * 7 + 9) / 10
+        fun waitThenContinue() {
+            val answered = group.count { !unconfirmed.containsKey(userId to it) }
+            val timedOut = android.os.SystemClock.uptimeMillis() - started >= GROUP_TIMEOUT_MS
+            if (answered >= need || timedOut) sendNextGroup(impl, profile, userId)
+            else post(impl, POLL_MS) { waitThenContinue() }
+        }
+        post(impl, POLL_MS) { waitThenContinue() }
     }
 
     /** A launcher asked about [pkg] itself: it has seen the change. */
@@ -459,4 +499,10 @@ internal object Notifier {
         }
         HealthLog.event("ACTION_PACKAGE_CHANGED broadcast for $sent package(s)")
     }
+
+    private const val SETTLE_MS = 1_200L
+    private const val GROUP_SIZE = 10
+    private const val GROUP_TIMEOUT_MS = 3_000L
+    private const val STALE_CHAIN_MS = 30_000L
+    private const val POLL_MS = 250L
 }
