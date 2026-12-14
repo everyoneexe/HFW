@@ -4,6 +4,18 @@ package dev.hfw.core
 internal object LegacyAdaptiveIcon {
     data class Layers(val fg: ByteArray?, val bg: ByteArray?, val mono: ByteArray?, val bgColor: Int?)
 
+    internal data class LayerSource(
+        val png: ByteArray? = null,
+        val color: Int? = null,
+        val useOriginal: Boolean = false,
+    )
+
+    internal data class LayerPlan(
+        val foreground: LayerSource,
+        val background: LayerSource,
+        val monochrome: LayerSource?,
+    )
+
     private const val F_FG = 1
     private const val F_BG = 2
     private const val F_MONO = 4
@@ -24,6 +36,28 @@ internal object LegacyAdaptiveIcon {
             pos += 12 + len
         }
         return null
+    }
+
+    /** Selects layer inputs without Android drawables; null selects the flat fallback. */
+    fun select(layers: Layers?, originalIsAdaptive: Boolean, monochromeSupported: Boolean): LayerPlan? {
+        if (layers == null || !originalIsAdaptive) return null
+        // Before API 33 a mono-only payload has no custom layer that can be rendered: keep the flat PNG fallback.
+        if (!monochromeSupported && layers.fg == null && layers.bg == null && layers.bgColor == null) return null
+        return LayerPlan(
+            foreground = layers.fg?.let { LayerSource(png = it) } ?: LayerSource(useOriginal = true),
+            background = when {
+                layers.bg != null -> LayerSource(png = layers.bg)
+                layers.bgColor != null -> LayerSource(color = layers.bgColor)
+                else -> LayerSource(useOriginal = true)
+            },
+            monochrome = if (!monochromeSupported) {
+                null
+            } else when {
+                layers.mono != null -> LayerSource(png = layers.mono)
+                layers.fg != null -> LayerSource(png = layers.fg)
+                else -> LayerSource(useOriginal = true)
+            },
+        )
     }
 
     private fun parse(png: ByteArray, start: Int, len: Int): Layers? {

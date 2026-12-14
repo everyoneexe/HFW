@@ -8,6 +8,7 @@ import android.os.Binder
 import android.os.Bundle
 import android.os.Process
 import dev.hfw.Identity
+import dev.hfw.state.Limits
 
 /** system_server pulls icon PNGs from here (not exported; only uid 1000 or this app may ask). */
 class RulesProvider : ContentProvider() {
@@ -23,6 +24,7 @@ class RulesProvider : ContentProvider() {
         val userId = if (sep > 0) arg.substring(0, sep).toIntOrNull() else null
         val pkg = if (userId != null) arg.substring(sep + 1) else arg
         val (png, rev) = store.iconBytes(pkg, userId) ?: return null
+        if (!isRulesProviderIconUsable(png, rev)) return null
         return Bundle().apply {
             putByteArray(Identity.PROVIDER_EXTRA_PNG, png)
             putLong(Identity.PROVIDER_EXTRA_REV, rev)
@@ -35,3 +37,7 @@ class RulesProvider : ContentProvider() {
     override fun delete(uri: Uri, s: String?, a: Array<out String>?): Int = 0
     override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<out String>?): Int = 0
 }
+
+/** Reject unusable bytes before they can overflow the provider's Binder reply. */
+internal fun isRulesProviderIconUsable(png: ByteArray, rev: Long): Boolean =
+    rev > 0L && png.isNotEmpty() && png.size <= Limits.MAX_ICON_BYTES

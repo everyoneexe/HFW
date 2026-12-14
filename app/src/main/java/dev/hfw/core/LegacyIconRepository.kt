@@ -96,24 +96,38 @@ internal object LegacyIconRepository {
         original: () -> Drawable?,
     ): Drawable? {
         bitmap ?: return null
-        val fgBytes = layers?.fg
-        if (fgBytes != null) {
-            val originalDrawable = original()
-            if (originalDrawable is AdaptiveIconDrawable) {
-                val foreground = decodeBounded(fgBytes)?.let { drawable(app, it, density) } ?: return null
-                val background = when {
-                    layers.bg != null -> decodeBounded(layers.bg)?.let { drawable(app, it, density) } ?: return null
-                    layers.bgColor != null -> ColorDrawable(layers.bgColor)
-                    else -> originalDrawable.background ?: ColorDrawable(Color.TRANSPARENT)
+        val originalDrawable = if (layers != null) original() else null
+        val adaptive = originalDrawable as? AdaptiveIconDrawable
+        val plan = LegacyAdaptiveIcon.select(
+            layers = layers,
+            originalIsAdaptive = adaptive != null,
+            monochromeSupported = Build.VERSION.SDK_INT >= 33,
+        )
+        if (plan != null && adaptive != null) {
+            val foreground = when (val bytes = plan.foreground.png) {
+                null -> adaptive.foreground ?: ColorDrawable(Color.TRANSPARENT)
+                else -> decodeBounded(bytes)?.let { drawable(app, it, density) } ?: return null
+            }
+            val background = when {
+                plan.background.png != null -> {
+                    decodeBounded(plan.background.png)?.let { drawable(app, it, density) } ?: return null
                 }
-                val adaptive = if (Build.VERSION.SDK_INT >= 33 && layers.mono != null) {
-                    val mono = decodeBounded(layers.mono)?.let { drawable(app, it, density) } ?: return null
-                    AdaptiveIconDrawable(background, foreground, mono)
-                } else {
+                plan.background.color != null -> ColorDrawable(plan.background.color)
+                else -> adaptive.background ?: ColorDrawable(Color.TRANSPARENT)
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                val source = plan.monochrome
+                val mono = when {
+                    source == null -> null
+                    source.png != null -> decodeBounded(source.png)?.let { drawable(app, it, density) } ?: return null
+                    source.useOriginal -> adaptive.monochrome
+                    else -> null
+                }
+                return if (mono != null) AdaptiveIconDrawable(background, foreground, mono) else {
                     AdaptiveIconDrawable(background, foreground)
                 }
-                return adaptive
             }
+            return AdaptiveIconDrawable(background, foreground)
         }
         // Ordinary PNGs and non-adaptive icon slots use the flat fallback carried by the same file.
         return drawable(app, bitmap, density)

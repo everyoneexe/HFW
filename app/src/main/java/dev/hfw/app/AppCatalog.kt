@@ -175,8 +175,9 @@ class AppCatalog(private val ctx: Context, private val client: HookClient) {
     }
 
     fun original(key: String, px: Int): Bitmap? {
+        val fallbackPkg = ownProfileIconFallbackPackage(key, ownUser)
         val d: Drawable = try {
-            infos[key]?.getIcon(0) ?: ctx.packageManager.getApplicationIcon(key.substringAfter(':'))
+            infos[key]?.getIcon(0) ?: fallbackPkg?.let { ctx.packageManager.getApplicationIcon(it) } ?: return null
         } catch (_: Throwable) {
             return null
         }
@@ -255,4 +256,12 @@ class AppCatalog(private val ctx: Context, private val client: HookClient) {
         }
         return result
     }
+}
+
+/** PackageManager sees only the manager's own profile, so never use it as another profile's icon fallback. */
+internal fun ownProfileIconFallbackPackage(key: String, ownUser: Int): String? {
+    val separator = key.indexOf(':')
+    if (separator < 0) return key
+    val userId = key.substring(0, separator).toIntOrNull() ?: return null
+    return if (userId == ownUser) key.substring(separator + 1) else null
 }
