@@ -10,6 +10,12 @@ import dev.hfw.ui.screens.AppsToolbar
 import dev.hfw.ui.components.SystemAppsWarning
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.activity.compose.BackHandler
+import androidx.compose.material3.Surface
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
@@ -362,6 +368,8 @@ private fun MainShell(
 ) {
     val density = LocalDensity.current
     val reduce = vm.reduceMotion
+    // the System screen behind the gear: theme, scope, diagnostics, backup, remove
+    var showSystem by rememberSaveable { mutableStateOf(false) }
     val pagerState = rememberPagerState(initialPage = tab.ordinal) { MainTab.entries.size }
     // Compose every tab right after the first frame so switching never has to build a page.
     var preloadPages by remember { mutableIntStateOf(0) }
@@ -405,6 +413,21 @@ private fun MainShell(
             }
         } finally {
             backActive = false
+        }
+    }
+    // Predictive back for the System screen: it shrinks and slides back to the right with the finger, like the detail screen.
+    val systemBack = remember { Animatable(0f) }
+    var systemBackDir by remember { mutableFloatStateOf(1f) }
+    PredictiveBackHandler(enabled = showSystem) { progress ->
+        try {
+            progress.collect { event ->
+                systemBackDir = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                systemBack.snapTo(event.progress)
+            }
+            showSystem = false
+            systemBack.snapTo(0f)
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { systemBack.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
         }
     }
     // Safety net: never stay half-way between pages after an interrupted gesture.
@@ -545,7 +568,7 @@ private fun MainShell(
                 when (MainTab.entries[page]) {
                     MainTab.HOME -> HomeScreen(
                         vm, homeState, onShowModule,
-                        onOpenSettings = { onTab(MainTab.SETTINGS) },
+                        onOpenSettings = { showSystem = true },
                         onOpenAppsFilter = { f ->
                             vm.query = ""
                             vm.clearFilters()
@@ -580,6 +603,15 @@ private fun MainShell(
                     }
                 },
                 actions = {
+                if (!vm.selecting) {
+                    IconButton(onClick = { showSystem = true }) {
+                        Icon(
+                            Icons.Rounded.Settings,
+                            contentDescription = stringResource(R.string.system_open_cd),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
                 if (vm.selecting) {
                     IconButton(onClick = { vm.selectAll(vm.selectableKeys) }) {
                         Icon(
@@ -624,6 +656,44 @@ private fun MainShell(
                 SelectionBar(onAction = { action ->
                     if (action == BulkAction.RESET_ALL) confirmReset = true else vm.bulk(action)
                 })
+            }
+            AnimatedVisibility(
+                visible = showSystem,
+                enter = if (reduce) fadeIn() else slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(200)),
+                exit = if (reduce) fadeOut() else slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(200)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // swallow touches so nothing reaches the tabs underneath
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .graphicsLayer {
+                            val p = systemBack.value
+                            val scale = 1f - 0.10f * p
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = systemBackDir * p * 28.dp.toPx()
+                            shape = RoundedCornerShape((28f * p).dp)
+                            clip = p > 0f
+                        },
+                ) {
+                    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
+                        Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { showSystem = false }) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.system_back_cd))
+                            }
+                            Text(stringResource(R.string.system_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        }
+                        CompositionLocalProvider(
+                            LocalListTopPadding provides 4.dp,
+                            LocalListBottomPadding provides (navInset + 16.dp),
+                        ) {
+                            SettingsScreen(vm, rememberLazyListState(), onShowModule, onExportModule, Modifier.weight(1f), system = true)
+                        }
+                    }
+                }
             }
         }
     }

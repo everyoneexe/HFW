@@ -19,7 +19,10 @@ object Limits {
     const val MAX_STATE_PAGES = (MAX_STATE_FILE_BYTES + STATE_PAGE_CHARS - 1) / STATE_PAGE_CHARS
     const val MAX_CHUNKED_PAYLOAD_CHARS = MAX_RULES_BYTES + 64 * 1024
     const val MAX_REQUEST_CHUNKS = (MAX_CHUNKED_PAYLOAD_CHARS + IPC_CHUNK_CHARS - 1) / IPC_CHUNK_CHARS
-    const val MAX_ICON_BYTES = 600_000
+    /** One icon file: a plain PNG, or a PNG that also carries adaptive layers ([LayeredIcon]). Stays below the ~1 MB Binder limit of the provider reply. */
+    const val MAX_ICON_BYTES = 700_000
+    /** Size the manager aims for when it builds a layered icon, leaving room for the Bundle around it. */
+    const val LAYERED_TARGET_BYTES = 640_000
     const val MAX_ICON_PX = 512
     const val MAX_USER_ID = 99_999
     const val TOMBSTONE_TTL_MS = 3L * 24 * 60 * 60 * 1000

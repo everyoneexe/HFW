@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.foundation.lazy.items
@@ -19,6 +21,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -35,6 +39,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected as semanticsSelected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -58,6 +63,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Image
@@ -103,7 +109,9 @@ import androidx.compose.ui.unit.dp
 import dev.hfw.R
 import dev.hfw.HfwViewModel
 import dev.hfw.BuildConfig
-import dev.hfw.data.AppIconPreset
+import dev.hfw.data.AppIcon
+import dev.hfw.data.AppIcons
+import dev.hfw.data.IconMark
 import dev.hfw.data.Caps
 import dev.hfw.data.IconHealth
 import dev.hfw.data.IconSize
@@ -119,6 +127,8 @@ fun SettingsScreen(
     onShowModule: () -> Unit,
     onExportModule: () -> Unit,
     modifier: Modifier = Modifier,
+    /** false: the Personalize tab (icons, hiding); true: the System screen behind the gear (theme, scope, diagnostics, backup, remove). */
+    system: Boolean = false,
 ) {
     val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip"),
@@ -257,7 +267,7 @@ fun SettingsScreen(
             ),
         ) {
             // ---- appearance ----
-            item(key = "appearance") {
+            if (system) item(key = "appearance") {
                 Group(R.string.group_appearance, if (android.os.Build.VERSION.SDK_INT >= 31) 9 else 8) {
                     ChoiceRow(
                         title = stringResource(R.string.set_theme),
@@ -312,7 +322,7 @@ fun SettingsScreen(
             }
 
             // ---- icons ----
-            item(key = "icons") {
+            if (!system) item(key = "icons") {
                 Group(if (Caps.icon) R.string.group_icons else R.string.group_launcher, if (Caps.icon) 2 else 1) {
                     if (Caps.icon) {
                         ChoiceRow(
@@ -332,8 +342,60 @@ fun SettingsScreen(
                 }
             }
 
+            // ---- icon packs ----
+            if (!system && Caps.icon) item(key = "packs") {
+                var choosing by remember { mutableStateOf(false) }
+                var styling by remember { mutableStateOf(false) }
+                var applying by remember { mutableStateOf(false) }
+                Group(R.string.group_packs, 4) {
+                    InfoRow(
+                        icon = Icons.Rounded.Apps,
+                        title = stringResource(R.string.pack_settings),
+                        subtitle = vm.packLabel(vm.defaultPack)?.let {
+                            if (vm.fallbackPacks.isEmpty()) it else stringResource(R.string.pack_summary_fallbacks, it, vm.fallbackPacks.size)
+                        } ?: stringResource(R.string.pack_settings_sub),
+                        ok = true,
+                        onClick = { choosing = true },
+                        chevron = true,
+                    )
+                    InfoRow(
+                        icon = Icons.Rounded.Palette,
+                        title = stringResource(R.string.pack_style),
+                        subtitle = stringResource(
+                            when (vm.packStyle) {
+                                dev.hfw.app.PackStyle.LAUNCHER -> R.string.pack_style_launcher
+                                dev.hfw.app.PackStyle.SYSTEM -> R.string.pack_style_system
+                                dev.hfw.app.PackStyle.FIXED -> R.string.pack_style_fixed
+                                dev.hfw.app.PackStyle.AUTO -> R.string.pack_style_auto
+                            },
+                        ),
+                        ok = true,
+                        onClick = { styling = true },
+                        chevron = true,
+                    )
+                    InfoRow(
+                        icon = Icons.Rounded.Refresh,
+                        title = stringResource(R.string.pack_apply),
+                        subtitle = stringResource(R.string.pack_apply_sub),
+                        ok = vm.defaultPack != null || vm.fallbackPacks.isNotEmpty(),
+                        onClick = { applying = true },
+                        chevron = true,
+                    )
+                    DangerRow(
+                        icon = Icons.Rounded.Warning,
+                        title = stringResource(R.string.pack_remove_all),
+                        subtitle = stringResource(R.string.pack_remove_all_sub, vm.packIconCount),
+                        enabled = vm.packIconCount > 0 && vm.packProgress == null,
+                        onClick = { vm.removePackIcons() },
+                    )
+                }
+                if (choosing) dev.hfw.ui.components.PackSettingsSheet(vm, onDismiss = { choosing = false })
+                if (styling) dev.hfw.ui.components.PackStyleSheet(vm, onDismiss = { styling = false })
+                if (applying) dev.hfw.ui.components.PackApplySheet(vm, onDismiss = { applying = false })
+            }
+
             // ---- hiding ----
-            if (Caps.hide) item(key = "hiding") {
+            if (!system && Caps.hide) item(key = "hiding") {
                 val catMask = vm.autoHideCategories
                 val activeCatNames = buildList {
                     if ((catMask and dev.hfw.state.HideCategory.GAME) != 0) add(stringResource(R.string.cat_games))
@@ -372,37 +434,29 @@ fun SettingsScreen(
                 }
             }
 
-            // ---- advanced (hide scope) ----
-            if (Caps.hide) item(key = "advanced") {
-                Group(R.string.group_advanced, if (vm.advancedMode) 9 else 1) {
-                    SwitchRow(
-                        icon = Icons.Rounded.Tune,
-                        title = stringResource(R.string.set_advanced),
-                        subtitle = stringResource(R.string.set_advanced_sub),
-                        checked = vm.advancedMode,
-                        onChange = { vm.advancedMode = it },
+            // ---- where hidden apps are hidden by default (each app can override it on its detail screen) ----
+            if (!system && Caps.hide) item(key = "hide_defaults") {
+                // the description text is not a row: only the 8 switches get a segment
+                Group(R.string.group_hide_defaults, 8) {
+                    Text(
+                        stringResource(R.string.scope_global_sub),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
-                    if (vm.advancedMode) {
-                        Text(
-                            stringResource(R.string.scope_global_sub),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        )
-                        SwitchRow(Icons.Rounded.Home, stringResource(R.string.scope_launcher), stringResource(R.string.scope_launcher_sub), vm.hideLauncher, { vm.hideLauncher = it })
-                        SwitchRow(Icons.Rounded.Search, stringResource(R.string.scope_suggestions), stringResource(R.string.scope_suggestions_sub), vm.hideSuggestions, { vm.hideSuggestions = it })
-                        SwitchRow(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.scope_chooser), stringResource(R.string.scope_chooser_sub), vm.hideIntentChooser, { vm.hideIntentChooser = it })
-                        SwitchRow(Icons.Rounded.Bolt, stringResource(R.string.scope_shortcuts), stringResource(R.string.scope_shortcuts_sub), vm.hideShortcuts, { vm.hideShortcuts = it })
-                        SwitchRow(Icons.Rounded.Tune, stringResource(R.string.scope_shortcut_configs), stringResource(R.string.scope_shortcut_configs_sub), vm.hideShortcutConfigs, { vm.hideShortcutConfigs = it })
-                        SwitchRow(Icons.Rounded.Share, stringResource(R.string.scope_share_targets), stringResource(R.string.scope_share_targets_sub), vm.hideShareTargets, { vm.hideShareTargets = it })
-                        SwitchRow(Icons.Rounded.Widgets, stringResource(R.string.scope_widgets), stringResource(R.string.scope_widgets_sub), vm.hideWidgets, { vm.hideWidgets = it })
-                        SwitchRow(Icons.Rounded.NotificationsOff, stringResource(R.string.scope_notifications), stringResource(R.string.scope_notifications_sub), vm.hideNotifications, { vm.hideNotifications = it })
-                    }
+                    SwitchRow(Icons.Rounded.Home, stringResource(R.string.scope_launcher), stringResource(R.string.scope_launcher_sub), vm.hideLauncher, { vm.hideLauncher = it })
+                    SwitchRow(Icons.Rounded.Search, stringResource(R.string.scope_suggestions), stringResource(R.string.scope_suggestions_sub), vm.hideSuggestions, { vm.hideSuggestions = it })
+                    SwitchRow(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.scope_chooser), stringResource(R.string.scope_chooser_sub), vm.hideIntentChooser, { vm.hideIntentChooser = it })
+                    SwitchRow(Icons.Rounded.Bolt, stringResource(R.string.scope_shortcuts), stringResource(R.string.scope_shortcuts_sub), vm.hideShortcuts, { vm.hideShortcuts = it })
+                    SwitchRow(Icons.Rounded.Tune, stringResource(R.string.scope_shortcut_configs), stringResource(R.string.scope_shortcut_configs_sub), vm.hideShortcutConfigs, { vm.hideShortcutConfigs = it })
+                    SwitchRow(Icons.Rounded.Share, stringResource(R.string.scope_share_targets), stringResource(R.string.scope_share_targets_sub), vm.hideShareTargets, { vm.hideShareTargets = it })
+                    SwitchRow(Icons.Rounded.Widgets, stringResource(R.string.scope_widgets), stringResource(R.string.scope_widgets_sub), vm.hideWidgets, { vm.hideWidgets = it })
+                    SwitchRow(Icons.Rounded.NotificationsOff, stringResource(R.string.scope_notifications), stringResource(R.string.scope_notifications_sub), vm.hideNotifications, { vm.hideNotifications = it })
                 }
             }
 
             // ---- scope ----
-            item(key = "scope") {
+            if (system) item(key = "scope") {
                 val showUpdate = vm.updateState != UpdateState.UNKNOWN
                 Group(R.string.group_scope, (if (Caps.icon) 4 else 2) + (if (showUpdate) 1 else 0)) {
                     if (showUpdate) UpdateStatusRow(vm.updateState)
@@ -463,7 +517,7 @@ fun SettingsScreen(
             }
 
             // ---- diagnostics ----
-            item(key = "diagnostics") {
+            if (system) item(key = "diagnostics") {
                 Group(R.string.group_diag, 3) {
                     val loaded = vm.hookLoadedAt
                     val hookSub = when {
@@ -502,7 +556,7 @@ fun SettingsScreen(
             }
 
             // ---- backup ----
-            item(key = "backup") {
+            if (system) item(key = "backup") {
                 Group(R.string.group_backup, 2) {
                     InfoRow(
                         icon = Icons.Rounded.Upload,
@@ -523,8 +577,51 @@ fun SettingsScreen(
                 }
             }
 
+            // ---- updates ----
+            if (system) item(key = "updates") {
+                val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                Group(R.string.group_updates, 3) {
+                    SwitchRow(
+                        icon = Icons.Rounded.Public,
+                        title = stringResource(R.string.network_access),
+                        subtitle = stringResource(R.string.network_access_sub),
+                        checked = vm.networkAccess,
+                        onChange = { vm.chooseNetworkAccess(it) },
+                    )
+                    SwitchRow(
+                        icon = Icons.Rounded.Download,
+                        title = stringResource(R.string.update_auto),
+                        subtitle = stringResource(R.string.update_auto_sub),
+                        checked = vm.updateCheck && vm.networkAccess,
+                        onChange = { vm.chooseUpdateCheck(it) },
+                        enabled = vm.networkAccess,
+                    )
+                    val u = vm.appUpdate
+                    InfoRow(
+                        icon = Icons.Rounded.Refresh,
+                        title = when (u) {
+                            is HfwViewModel.AppUpdate.Available -> stringResource(R.string.update_available, u.tag)
+                            else -> stringResource(R.string.update_check_now)
+                        },
+                        subtitle = when (u) {
+                            HfwViewModel.AppUpdate.Idle -> if (vm.networkAccess) stringResource(R.string.update_idle, BuildConfig.VERSION_NAME) else stringResource(R.string.update_network_off)
+                            is HfwViewModel.AppUpdate.Downloading -> stringResource(R.string.update_downloading, u.percent)
+                            HfwViewModel.AppUpdate.Checking -> stringResource(R.string.update_checking)
+                            HfwViewModel.AppUpdate.UpToDate -> stringResource(R.string.update_uptodate, BuildConfig.VERSION_NAME)
+                            HfwViewModel.AppUpdate.Failed -> stringResource(R.string.update_failed)
+                            is HfwViewModel.AppUpdate.Available -> stringResource(R.string.update_open)
+                        },
+                        ok = u is HfwViewModel.AppUpdate.UpToDate,
+                        onClick = {
+                            if (u is HfwViewModel.AppUpdate.Available) vm.installUpdate() else vm.checkForUpdate()
+                        },
+                        failIcon = Icons.Rounded.Refresh,
+                    )
+                }
+            }
+
             // ---- remove module ----
-            item(key = "remove") {
+            if (system) item(key = "remove") {
                 Group(R.string.group_remove, 1) {
                     DangerRow(
                         icon = Icons.Rounded.Warning,
@@ -537,8 +634,8 @@ fun SettingsScreen(
             }
 
             // ---- about ----
-            item(key = "about") {
-                // Plain centred footer: app version and source link.
+            if (system) item(key = "about") {
+                // Plain centred footer: source link, then the app version.
                 val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                 val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                 Column(
@@ -546,19 +643,19 @@ fun SettingsScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        "${stringResource(R.string.about_app)} ${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = muted,
-                    )
-                    Text(
                         stringResource(R.string.about_source),
                         style = MaterialTheme.typography.bodyMedium,
                         color = muted,
                         modifier = Modifier
-                            .padding(top = 4.dp)
                             .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
                             .clickable { runCatching { uriHandler.openUri("https://github.com/everyoneexe/HFW") } }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                    Text(
+                        "${stringResource(R.string.about_app)} ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = muted,
+                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }
@@ -589,14 +686,35 @@ fun SettingsScreen(
                 Text(stringResource(R.string.set_auto_categories), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 Text(stringResource(R.string.set_auto_categories_sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                vm.categoryScan?.let { (done, total) ->
+                    Spacer(Modifier.height(12.dp))
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { if (total > 0) done.toFloat() / total else 0f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(R.string.cat_scanning, done, total),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (vm.categoryScanFailed) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        stringResource(R.string.cat_scan_failed),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Spacer(Modifier.height(14.dp))
-                Group(R.string.set_auto_categories, catItems.size) {
+                Group(null, catItems.size) {
                     for ((flag, labelRes) in catItems) {
                         val checked = (vm.autoHideCategories and flag) != 0
                         SwitchRow(
                             icon = Icons.Rounded.Widgets,
                             title = stringResource(labelRes),
-                            subtitle = "",
+                            subtitle = null,
                             checked = checked,
                             onChange = { vm.toggleAutoHideCategory(flag) },
                         )
@@ -677,10 +795,10 @@ fun SettingsScreen(
 
 /** A titled stack of small boxes, one per setting, cut from one block (see [segmentShape]). [count] = number of rows. */
 @Composable
-private fun Group(titleRes: Int, count: Int, content: @Composable ColumnScope.() -> Unit) {
+private fun Group(titleRes: Int?, count: Int, content: @Composable ColumnScope.() -> Unit) {
     val segments = remember(count) { SegmentCounter(count) }
     Column(Modifier.fillMaxWidth()) {
-        SectionTitle(stringResource(titleRes))
+        if (titleRes != null) SectionTitle(stringResource(titleRes))
         CompositionLocalProvider(LocalSegments provides segments) {
             Column(
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(3.dp),
@@ -692,7 +810,7 @@ private fun Group(titleRes: Int, count: Int, content: @Composable ColumnScope.()
 
 /** One setting: a box whose corners come from its position in the group. */
 @Composable
-private fun RowCard(onClick: (() -> Unit)? = null, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun RowCard(onClick: (() -> Unit)? = null, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val segments = LocalSegments.current
     val shape = remember(segments) { segments?.let { segmentShape(it.take(), it.count) } ?: RoundedCornerShape(24.dp) }
     val color = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -705,7 +823,7 @@ private fun RowCard(onClick: (() -> Unit)? = null, modifier: Modifier = Modifier
 
 /** Row with leading/trailing content centered against the whole text block (ListItem pins them to the top). */
 @Composable
-private fun SettingItem(
+internal fun SettingItem(
     leadingContent: @Composable () -> Unit,
     headlineContent: @Composable () -> Unit,
     supportingContent: (@Composable () -> Unit)? = null,
@@ -729,7 +847,7 @@ private fun SettingItem(
 }
 
 @Composable
-private fun RowIcon(icon: ImageVector) {
+internal fun RowIcon(icon: ImageVector) {
     Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
 }
 
@@ -1133,215 +1251,162 @@ private fun ThemeColorSheet(initial: Int, onDismiss: () -> Unit, onApply: (Int) 
     }
 }
 
-@Composable
-private fun AppIconPreset.label(): String = stringResource(
-    when (this) {
-        AppIconPreset.DEFAULT -> R.string.icon_preset_default
-        AppIconPreset.DARK -> R.string.icon_preset_dark
-        AppIconPreset.PINK -> R.string.icon_preset_pink
-        AppIconPreset.BLUE -> R.string.icon_preset_blue
-        AppIconPreset.GREEN -> R.string.icon_preset_green
-        AppIconPreset.AMBER -> R.string.icon_preset_amber
-        AppIconPreset.CUSTOM -> R.string.icon_preset_custom
-    },
-)
+private fun IconMark.stops(): List<Int> = when (this) {
+    IconMark.BLACK -> listOf(0xFF000000.toInt())
+    IconMark.WHITE -> listOf(0xFFFFFFFF.toInt())
+    IconMark.OPAL -> AppIcons.OPAL
+}
 
+/** The launcher icon drawn like a launcher shows it: the middle 72 dp of the 108 dp layers, cut to a circle. */
 @Composable
-private fun HfwIconPreview(bg: Int, outline: Int, fill: Int, sizeDp: Int) {
+private fun HfwIconPreview(bg: Int, mark: IconMark, sizeDp: Int, modifier: Modifier = Modifier) {
     val glyph = remember { androidx.compose.ui.graphics.vector.PathParser().parsePathString(dev.hfw.ui.components.HfwGlyph.PATH).toPath() }
-    val mod = Modifier
+    val mod = modifier
         .size(sizeDp.dp)
-        .clip(RoundedCornerShape((sizeDp * 0.28f).dp))
-        .background(if ((bg ushr 24) == 0) MaterialTheme.colorScheme.surfaceVariant else Color(bg))
+        .clip(androidx.compose.foundation.shape.CircleShape)
+        .background(Color(bg))
     androidx.compose.foundation.Canvas(mod) {
         val k = size.minDimension / 72f
         withTransform({
             scale(k, k, androidx.compose.ui.geometry.Offset.Zero)
             translate(-18f, -18f)
         }) {
-            drawPath(glyph, Color(outline), style = androidx.compose.ui.graphics.drawscope.Fill)
-            drawPath(
-                glyph, Color(outline),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(
-                    width = 6f,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                    join = androidx.compose.ui.graphics.StrokeJoin.Round,
-                ),
-            )
-            drawPath(glyph, Color(fill), style = androidx.compose.ui.graphics.drawscope.Fill)
+            val stops = mark.stops().map { Color(it) }
+            if (stops.size == 1) {
+                drawPath(glyph, stops[0], style = androidx.compose.ui.graphics.drawscope.Fill)
+            } else {
+                // same direction as the opal mark of the launcher icon: bottom left to top right
+                val brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                    colors = stops,
+                    start = androidx.compose.ui.geometry.Offset(24f, 64f),
+                    end = androidx.compose.ui.geometry.Offset(84f, 43f),
+                )
+                drawPath(glyph, brush, style = androidx.compose.ui.graphics.drawscope.Fill)
+            }
         }
     }
 }
 
+/**
+ * Settings row with the icon in use. It opens a picker where the icon is built from a background (a strip to swipe through)
+ * and a text style (three cards): a text style that does not read on the background is off. Applying asks first because the
+ * app restarts to switch.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun AppIconRow(vm: HfwViewModel) {
     var showPicker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    var showCustom by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    var customNoBg by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    val cur = vm.appIconPreset
-    val noBg = vm.appIconNoBg
-    val (pBg, pOut, pFill) = if (cur == AppIconPreset.CUSTOM) {
-        Triple(vm.customIconBg, vm.customIconOutline, vm.customIconFill)
-    } else {
-        Triple(if (noBg) 0x00000000 else cur.bg, cur.outline, cur.fill)
-    }
+    var confirm by remember { mutableStateOf<AppIcon?>(null) }
+    val cur = vm.appIcon
     RowCard(onClick = { showPicker = true }) {
         SettingItem(
-            leadingContent = { HfwIconPreview(pBg, pOut, pFill, 32) },
+            leadingContent = { HfwIconPreview(cur.bg, cur.mark, 32) },
             headlineContent = { Text(stringResource(R.string.set_app_icon), fontWeight = FontWeight.Medium) },
-            supportingContent = { Text(cur.label()) },
+            supportingContent = { Text(cur.name) },
             trailingContent = {
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             },
         )
     }
     if (showPicker) {
-        val presets = if (Caps.icon) AppIconPreset.entries else AppIconPreset.entries.filter { it != AppIconPreset.CUSTOM }
-        var selectedPreset by remember { mutableStateOf(cur) }
-        var selectedNoBg by remember {
-            mutableStateOf(if (cur == AppIconPreset.CUSTOM) (vm.customIconBg ushr 24) == 0 else noBg)
-        }
+        var bg by remember { mutableStateOf(cur.background) }
+        var mark by remember { mutableStateOf(cur.mark) }
+        val pending = AppIcons.of(bg, mark)
         PickerSheet(
             title = stringResource(R.string.set_app_icon),
             onDismiss = { showPicker = false },
-            onApply = {
-                showPicker = false
-                if (selectedPreset == AppIconPreset.CUSTOM) {
-                    customNoBg = selectedNoBg
-                    showCustom = true
-                } else {
-                    vm.setAppIconPreset(selectedPreset, selectedNoBg)
-                }
-            },
+            applyEnabled = pending.id != cur.id,
+            onApply = { confirm = pending },
         ) {
-            presets.forEach { preset ->
-                if (preset == AppIconPreset.CUSTOM) {
-                    val customBg = when {
-                        selectedNoBg -> 0x00000000
-                        (vm.customIconBg ushr 24) == 0 -> AppIconPreset.DEFAULT.bg
-                        else -> vm.customIconBg
-                    }
-                    IconChoiceRow(
-                        selected = selectedPreset == AppIconPreset.CUSTOM,
-                        label = preset.label(),
-                        onClick = {
-                            customNoBg = selectedNoBg
-                            showPicker = false
-                            showCustom = true
-                        },
-                        trailing = {
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        },
-                        preview = { HfwIconPreview(customBg, vm.customIconOutline, vm.customIconFill, 40) },
-                    )
-                } else {
-                    IconChoiceRow(
-                        selected = selectedPreset == preset,
-                        label = preset.label(),
-                        onClick = { selectedPreset = preset },
-                        trailing = {
-                            if (selectedPreset == preset) Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
-                        },
-                        preview = { HfwIconPreview(if (selectedNoBg) 0x00000000 else preset.bg, preset.outline, preset.fill, 40) },
-                    )
-                }
+            val backgrounds = AppIcons.backgrounds
+            val pagerState = androidx.compose.foundation.pager.rememberPagerState(initialPage = backgrounds.indexOf(bg)) { backgrounds.size }
+            // The strip is the source of the background; the text style is a separate choice that any background takes.
+            androidx.compose.runtime.LaunchedEffect(pagerState) {
+                androidx.compose.runtime.snapshotFlow { pagerState.currentPage }.collect { page -> bg = backgrounds[page] }
             }
-            SwitchRow(
-                icon = Icons.Rounded.Layers,
-                title = stringResource(R.string.icon_transparent_bg),
-                subtitle = null,
-                checked = selectedNoBg,
-                onChange = { selectedNoBg = it },
-            )
-        }
-    }
-    if (showCustom) {
-        CustomAppIconSheet(vm = vm, transparentBg = customNoBg, onDismiss = { showCustom = false })
-    }
-}
-
-@Composable
-private fun IconChoiceRow(
-    selected: Boolean,
-    label: String,
-    onClick: () -> Unit,
-    trailing: @Composable () -> Unit,
-    preview: @Composable () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(24.dp),
-        // selected: the normal row color with a light wash of the primary color (never a heavy dark fill)
-        color = if (selected) androidx.compose.ui.graphics.lerp(cs.surfaceContainerHigh, cs.primary, 0.14f) else cs.surfaceContainerHigh,
-        contentColor = cs.onSurface,
-        modifier = Modifier.fillMaxWidth().semantics { semanticsSelected = selected },
-    ) {
-        androidx.compose.foundation.layout.Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            preview()
-            Text(label, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f).padding(horizontal = 16.dp))
-            trailing()
-        }
-    }
-}
-
-@Composable
-private fun CustomAppIconSheet(vm: HfwViewModel, transparentBg: Boolean, onDismiss: () -> Unit) {
-    var slot by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) } // 0=bg, 1=outline, 2=text
-    var bg by androidx.compose.runtime.saveable.rememberSaveable {
-        mutableStateOf(if ((vm.customIconBg ushr 24) == 0) AppIconPreset.DEFAULT.bg else vm.customIconBg)
-    }
-    var outline by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(vm.customIconOutline) }
-    var fill by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(vm.customIconFill) }
-    val effectiveBg = if (transparentBg) 0x00000000 else bg
-    var hexValid by remember { mutableStateOf(true) }
-
-    PickerSheet(
-        title = stringResource(R.string.icon_preset_custom),
-        applyEnabled = hexValid,
-        onDismiss = onDismiss,
-        onApply = {
-            vm.applyCustomAppIcon(effectiveBg, outline, fill)
-            onDismiss()
-        },
-    ) {
-        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            HfwIconPreview(effectiveBg, outline, fill, 72)
-        }
-        val slotLabels = listOf(R.string.icon_custom_bg, R.string.icon_custom_outline, R.string.icon_custom_text)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            slotLabels.forEachIndexed { idx, res ->
-                SegmentedButton(
-                    selected = slot == idx,
-                    onClick = { slot = idx },
-                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = slotLabels.size),
-                    icon = {}, // no check mark: keeps the label exactly centered
-                ) { Text(stringResource(res), maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                HfwIconPreview(bg.color, mark, 132)
             }
-        }
-        if (slot == 0 && transparentBg) {
             Text(
-                stringResource(R.string.icon_bg_transparent_note),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                pending.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
-        } else {
-            androidx.compose.runtime.key(slot) {
-                dev.hfw.ui.components.HfwColorPicker(
-                    onValidChange = { hexValid = it },
-                    color = when (slot) { 0 -> bg; 1 -> outline; else -> fill },
-                    onColor = { c ->
-                        when (slot) {
-                            0 -> bg = c
-                            1 -> outline = c
-                            else -> fill = c
-                        }
-                    },
-                )
+            Text(stringResource(R.string.icon_background), style = MaterialTheme.typography.titleSmall)
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val swatch = 56.dp
+                androidx.compose.foundation.pager.HorizontalPager(
+                    state = pagerState,
+                    pageSize = androidx.compose.foundation.pager.PageSize.Fixed(swatch + 16.dp),
+                    contentPadding = PaddingValues(horizontal = (maxWidth - swatch - 16.dp) / 2),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { page ->
+                    val b = backgrounds[page]
+                    val distance = kotlin.math.abs(pagerState.getOffsetDistanceInPages(page)).coerceAtMost(2f)
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                val scale = 1f - 0.18f * distance
+                                scaleX = scale
+                                scaleY = scale
+                                alpha = 1f - 0.25f * distance
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        HfwIconPreview(
+                            b.color, mark, 56,
+                            Modifier
+                                .clickable { scope.launch { pagerState.animateScrollToPage(page) } }
+                                .semantics { contentDescription = b.name },
+                        )
+                    }
+                }
+            }
+            Text(stringResource(R.string.icon_mark), style = MaterialTheme.typography.titleSmall)
+            androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                IconMark.entries.forEach { m ->
+                    val on = mark == m
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(
+                                width = if (on) 2.dp else 1.dp,
+                                color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                shape = RoundedCornerShape(16.dp),
+                            )
+                            .clickable { mark = m }
+                            .padding(vertical = 12.dp)
+                            .semantics { semanticsSelected = on },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        HfwIconPreview(bg.color, m, 48)
+                        Text(m.label, style = MaterialTheme.typography.bodySmall, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                    }
+                }
             }
         }
+    }
+    confirm?.let { icon ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text(stringResource(R.string.icon_change_title)) },
+            text = { Text(stringResource(R.string.icon_change_restarts, icon.name)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirm = null
+                    showPicker = false
+                    vm.setAppIcon(icon)
+                }) { Text(stringResource(R.string.icon_change_confirm)) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.protected_cancel)) }
+            },
+        )
     }
 }
