@@ -372,6 +372,7 @@ internal object Notifier {
     private fun deliverChanged(impl: Any, profile: UserHandle, pkgs: List<String>) {
         val be = Runtime.be()
         var delivered = 0
+        val began = android.os.SystemClock.uptimeMillis()
         forEachListener(impl, profile, "onPackageChanged") { listener ->
             for (pkg in pkgs) {
                 runCatching { be.callMethod(listener, "onPackageChanged", profile, pkg) }
@@ -379,7 +380,7 @@ internal object Notifier {
                     .onFailure { HealthLog.event("onPackageChanged($pkg) failed: ${it.message}") }
             }
         }
-        HealthLog.event("onPackageChanged: ${pkgs.size} package(s), $delivered call(s)")
+        HealthLog.event("onPackageChanged: ${pkgs.size} package(s), $delivered call(s), ${android.os.SystemClock.uptimeMillis() - began} ms")
     }
 
     /** What PackageManagerService sends after a component/app change; Settings and many apps reload their lists on it. */
@@ -407,10 +408,10 @@ internal object Notifier {
     }
 
     private const val SETTLE_MS = 1_200L
-    private const val GROUP_SIZE = 10
+    private const val GROUP_SIZE = 20
     private const val GROUP_TIMEOUT_MS = 3_000L
     /** The least time between two groups, so a launcher that never answers (icon-only changes) is still not flooded. */
-    private const val MIN_GROUP_GAP_MS = 750L
+    private const val MIN_GROUP_GAP_MS = 400L
     private const val STALE_CHAIN_MS = 30_000L
     private const val POLL_MS = 250L
 }
