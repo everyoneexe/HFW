@@ -238,7 +238,7 @@ internal object Notifier {
     private class Pending { val pkgs = LinkedHashSet<String>(); var intent = false; var scheduled = false; var since = 0L }
     private val pendingChanged = HashMap<Int, Pending>()
 
-    /** Sends one group, then waits until the launcher has asked about most of it (or [GROUP_TIMEOUT_MS] passes) before the next. */
+    /** Sends one group, then the next one after [GROUP_GAP_MS], until nothing is left. */
     private fun sendNextGroup(impl: Any, profile: UserHandle, userId: Int) {
         val group: List<String>
         val intent: Boolean
@@ -252,16 +252,9 @@ internal object Notifier {
         }
         deliverChanged(impl, profile, group)
         if (intent) Work.execute { packageChangedIntent(group, profile) }
-        val started = android.os.SystemClock.uptimeMillis()
-        val need = (group.size * 7 + 9) / 10
-        fun waitThenContinue() {
-            val answered = group.count { !unconfirmed.containsKey(it) }
-            val timedOut = android.os.SystemClock.uptimeMillis() - started >= GROUP_TIMEOUT_MS
-            val settled = android.os.SystemClock.uptimeMillis() - started >= MIN_GROUP_GAP_MS
-            if ((answered >= need && settled) || timedOut) sendNextGroup(impl, profile, userId)
-            else post(impl, POLL_MS) { waitThenContinue() }
-        }
-        post(impl, POLL_MS) { waitThenContinue() }
+        // The next group follows after a fixed short gap. Waiting for the launcher to ask about the packages made a big batch
+        // (an icon pack applied or removed in bulk) take several seconds per group, because a launcher often never asks.
+        post(impl, GROUP_GAP_MS) { sendNextGroup(impl, profile, userId) }
     }
 
     /** A launcher asked about [pkg] itself: it has seen the change. */
@@ -409,9 +402,6 @@ internal object Notifier {
 
     private const val SETTLE_MS = 1_200L
     private const val GROUP_SIZE = 20
-    private const val GROUP_TIMEOUT_MS = 3_000L
-    /** The least time between two groups, so a launcher that never answers (icon-only changes) is still not flooded. */
-    private const val MIN_GROUP_GAP_MS = 400L
+    private const val GROUP_GAP_MS = 300L
     private const val STALE_CHAIN_MS = 30_000L
-    private const val POLL_MS = 250L
 }
