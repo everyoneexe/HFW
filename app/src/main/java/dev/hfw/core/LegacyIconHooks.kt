@@ -27,6 +27,7 @@ internal object LegacyIconHooks {
                                 pkg = app.packageName,
                                 userId = userId(app),
                                 density = density,
+                                original = { param.proceed() as? android.graphics.drawable.Drawable },
                             )?.let { param.result = it }
                         } catch (_: Throwable) {
                             // A legacy consumer must always retain its original icon on a failed lookup.
@@ -53,7 +54,9 @@ internal object LegacyIconHooks {
                                     ?: (item as? ActivityInfo)?.applicationInfo
                                     ?: return
                                 val pkg = item.packageName ?: return
-                                LegacyIconRepository.icon(pkg, userId(app), density = 0)?.let { param.result = it }
+                                LegacyIconRepository.icon(pkg, userId(app), density = 0) {
+                                    param.proceed() as? android.graphics.drawable.Drawable
+                                }?.let { param.result = it }
                             } catch (_: Throwable) {
                                 // Hidden API differences or a provider failure must not break package-manager callers.
                             }

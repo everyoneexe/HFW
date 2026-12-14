@@ -60,7 +60,7 @@ Each app can use the global defaults from Settings or its own custom hide mask:
 Names and icons work like hiding: set them globally or per profile, and reset them at any time.
 
 - [x] **Rename** — give any app a new name; the original name is always shown inside HFW.
-- [x] **Icons** — pick any image (it is cropped to a square) as an app's icon; system apps are supported too. On Android 8-13, add your launcher to HFW's module scope and restart it. On Android 14+, install the bundled SELinux module instead.
+- [x] **Icons** — pick any image (it is cropped to a square) as an app's icon; system apps are supported too. On Android 8-13, add your launcher to HFW's module scope and restart it. On Android 14+, install the bundled SELinux module instead. Layered adaptive icons (`hfLy`) keep their adaptive foreground, background and themed layers; non-adaptive icon slots use the flat fallback.
 - [x] **Profiles** — change one profile only, or apply the name and icon to all profiles at once.
 - [x] **HFW's own icon** — choose a preset; the custom color picker uses Android 14+ overlays.
 
