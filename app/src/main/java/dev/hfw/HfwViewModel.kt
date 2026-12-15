@@ -393,6 +393,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
         legacyLauncherActiveByUser = activeByUser
 
+        // Existing custom icons need evidence only for their profiles; the picker checks its own targets.
+        // An incomplete profile inventory is degraded evidence and must not look fully active.
         val state = store.state
         val customizedUsers = entries.mapNotNull { item ->
             if ((state.iconRuleOf(item.pkg, item.userId)?.iconRev ?: 0L) > 0L) item.userId else null
