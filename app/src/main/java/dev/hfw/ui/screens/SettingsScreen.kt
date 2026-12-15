@@ -423,13 +423,12 @@ fun SettingsScreen(
                         checked = vm.autoHideModules,
                         onChange = { vm.autoHideModules = it },
                     )
-                    InfoRow(
-                        icon = Icons.Rounded.Widgets,
-                        title = stringResource(R.string.set_auto_categories),
-                        subtitle = catSub,
-                        ok = catMask != 0,
-                        chevron = true,
-                        onClick = { showCategories = true },
+                    SwitchRow(
+                        icon = Icons.Rounded.Layers,
+                        title = stringResource(R.string.set_auto_clones),
+                        subtitle = stringResource(R.string.set_auto_clones_sub),
+                        checked = vm.autoHideClones,
+                        onChange = { vm.autoHideClones = it },
                     )
                     InfoRow(
                         icon = Icons.Rounded.Tune,
@@ -439,12 +438,13 @@ fun SettingsScreen(
                         chevron = true,
                         onClick = { showHideDefaults = true },
                     )
-                    SwitchRow(
-                        icon = Icons.Rounded.Layers,
-                        title = stringResource(R.string.set_auto_clones),
-                        subtitle = stringResource(R.string.set_auto_clones_sub),
-                        checked = vm.autoHideClones,
-                        onChange = { vm.autoHideClones = it },
+                    InfoRow(
+                        icon = Icons.Rounded.Widgets,
+                        title = stringResource(R.string.set_auto_categories),
+                        subtitle = catSub,
+                        ok = catMask != 0,
+                        chevron = true,
+                        onClick = { showCategories = true },
                     )
                 }
             }
