@@ -127,7 +127,8 @@ fun HomeScreen(
 private fun StatusCard(vm: HfwViewModel, active: Boolean, onShowModule: () -> Unit, onOpenSettings: () -> Unit, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val online = vm.link == Syncer.Link.ONLINE
-    val legacyIconsInactive = Caps.legacyIconHooks && vm.iconCount > 0 && online && !vm.legacyIconsActive
+    // Check launcher scope even when no icons are customized yet: without scope, icons WILL fail when the user adds one.
+    val legacyIconsInactive = Caps.legacyIconHooks && online && (!vm.legacyIconsActive || !vm.legacyLauncherScoped)
     val good = online && vm.hooksProblems == 0 && !vm.restartNeeded && !vm.hookRemoved && !legacyIconsInactive
     // true = working, false = needs attention, null = still checking
     val state: Boolean? = if (vm.link == Syncer.Link.UNKNOWN) null else good

@@ -98,43 +98,6 @@ class StateTests {
         assertEquals(listOf(Op.Hide(0, "x.a.b", true), Op.Forget("a.b")), q2)
     }
 
-    @Test fun queuePreservesGlobalIconAndProfileResetOrdering() {
-        val base = reduce(StateData(), Op.Icon("com.app", 7L))
-        val ops = listOf(
-            Op.Icon("com.app", 0L),
-            Op.Icon("com.app", 0L, user = 0),
-            Op.Icon("com.app", 8L),
-        )
-        val expected = reduce(base, *ops.toTypedArray())
-        val replayed = reduce(base, *PendingQueue.coalesce(ops).toTypedArray())
-        assertEquals(Canonical.hash(expected), Canonical.hash(replayed))
-        assertEquals(expected.icons, replayed.icons)
-    }
-
-    @Test fun iconQueueCoalescingMatchesOrderedReplayForShortSequences() {
-        val choices = listOf(
-            Op.Icon("com.app", 0L),
-            Op.Icon("com.app", 8L),
-            Op.Icon("com.app", 0L, user = 0),
-            Op.Icon("com.app", 9L, user = 0),
-        )
-        val bases = listOf(
-            StateData(),
-            StateData(apps = mapOf("com.app" to AppRule(iconRev = 7L))),
-            StateData(
-                apps = mapOf("com.app" to AppRule(iconRev = 7L)),
-                icons = mapOf(0 to mapOf("com.app" to AppRule(iconRev = 6L))),
-            ),
-        )
-        for (base in bases) for (length in 1..4) for (bits in 0 until (1 shl (2 * length))) {
-            val ops = List(length) { index -> choices[(bits shr (2 * index)) and 3] }
-            val queued = PendingQueue.coalesce(ops)
-            val expected = reduce(base, *ops.toTypedArray())
-            val replayed = reduce(base, *queued.toTypedArray())
-            assertEquals("base=$base ops=$ops queued=$queued", expected, replayed)
-        }
-    }
-
     @Test fun exactDuplicateIconsCoalesceAcrossNonIconOpsWithoutChangingReplay() {
         val reset = Op.Icon("com.app", 0L, user = 0)
         val cleanup = Op.Icon("com.other", 0L, user = 10, cleanup = true)

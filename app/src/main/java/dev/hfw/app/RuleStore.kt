@@ -88,8 +88,11 @@ class RuleStore(private val dir: File) {
         apps = d.apps.mapValues {
             AppRule(label = it.value.label, iconRev = it.value.iconRev, changedAt = it.value.changedAt)
         },
+        // A profile entry with no positive revision and no reset timestamp is only overlay bookkeeping: it must not
+        // shadow the global icon, so the manager row and the launcher lookup agree on inheritance.
         icons = d.icons.mapValues { (_, m) ->
             m.mapValues { AppRule(iconRev = it.value.iconRev, changedAt = it.value.changedAt) }
+                .filterValues { it.iconRev > 0L || it.changedAt > 0L }
         }.filterValues { it.isNotEmpty() },
     )
 

@@ -64,6 +64,10 @@
     <string name="info_profile">Profile</string>
     <string name="rename_title">Customize name</string>
     <string name="rename_field">New name</string>
+    <string name="icon_picker_title">Choose an icon</string>
+    <string name="icon_picker_hint">Pick an image. It is cropped to a square and applied system-wide.</string>
+    <string name="icon_picker_hint_legacy">Pick an image. It is cropped to a square for your launcher.</string>
+    <string name="icon_from_gallery">Choose from gallery</string>
     <string name="icon_reset">Restore original icon</string>
     <string name="action_icon_own_choices">The app has its own icon choices. HFW changes the one shown now</string>
     <string name="layered_title">Change icon</string>

@@ -11,7 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-/** Purely local UI preferences (nothing here reaches the hook). */
+/** Local UI preferences and process-health markers; rule edits do not reach the hook through this class. */
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
 
@@ -95,6 +95,26 @@ class Prefs(ctx: Context) {
     var advancedMode: Boolean
         get() = sp.getBoolean("advancedMode", false)
         set(v) = sp.edit().putBoolean("advancedMode", v).apply()
+    /** Per-user/per-launcher heartbeats and their boot identity; local health evidence only. */
+    val legacyIconBoot: String get() = sp.getString("legacyIconBoot", "").orEmpty()
+    val legacyIconHeartbeats: Map<String, Long>
+        get() = sp.all.filterKeys { it.startsWith("legacyIconHeartbeat_") }.mapValues { it.value as Long }
+
+    fun setLegacyIconHeartbeat(userId: Int, launcher: String, at: Long, bootId: String) {
+        sp.edit()
+            .putLong("legacyIconHeartbeat_${userId}_$launcher", at)
+            .putString("legacyIconBoot", bootId)
+            .apply()
+    }
+
+    fun clearLegacyIconHeartbeats() {
+        val editor = sp.edit()
+        legacyIconHeartbeats.keys.forEach { editor.remove(it) }
+        editor.remove("legacyIconBoot")
+        editor.remove("legacyIconHeartbeat")
+        editor.remove("legacyIconLauncher")
+        editor.apply()
+    }
 
     /** Master switch: nothing in this app contacts the internet while it is off (default). */
     var networkAccess: Boolean
@@ -121,27 +141,6 @@ class Prefs(ctx: Context) {
     var onlineCategories: Boolean
         get() = sp.getBoolean("onlineCategories", false)
         set(v) = sp.edit().putBoolean("onlineCategories", v).apply()
-
-    /** Per-user/per-launcher heartbeats and their boot identity; local health evidence only. */
-    val legacyIconBoot: String get() = sp.getString("legacyIconBoot", "").orEmpty()
-    val legacyIconHeartbeats: Map<String, Long>
-        get() = sp.all.filterKeys { it.startsWith("legacyIconHeartbeat_") }.mapValues { it.value as Long }
-
-    fun setLegacyIconHeartbeat(userId: Int, launcher: String, at: Long, bootId: String) {
-        sp.edit()
-            .putLong("legacyIconHeartbeat_${userId}_$launcher", at)
-            .putString("legacyIconBoot", bootId)
-            .apply()
-    }
-
-    fun clearLegacyIconHeartbeats() {
-        val editor = sp.edit()
-        legacyIconHeartbeats.keys.forEach { editor.remove(it) }
-        editor.remove("legacyIconBoot")
-        editor.remove("legacyIconHeartbeat")
-        editor.remove("legacyIconLauncher")
-        editor.apply()
-    }
 
     var showSystemApps: Boolean
         get() = sp.getBoolean("showSystemApps", false)

@@ -32,6 +32,10 @@ internal object Ipc {
     const val EXTRA_ALL_USERS = "hfw_all_users"
 
     private const val CMD_UPDATE = "state.update:"
+
+    // Cached launcher resolution — avoids PM queries on the synchronous hook path.
+    private val launcherCache = java.util.concurrent.ConcurrentHashMap<Int, Pair<Long, String?>>()
+    private const val LAUNCHER_CACHE_TTL_MS = 30_000L
     private const val CMD_UPDATE_PART = "state.update.part:"
     private const val CMD_STATE_GET = "state.get:"
     private val requestAssembler = RequestAssembler()
@@ -59,26 +63,15 @@ internal object Ipc {
                 if (uid == null || uid < 0 || uid > Limits.MAX_USER_ID) {
                     reject(param)
                 } else {
-                    val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                    val pm = Runtime.contextOf(param.thisObject)?.packageManager ?: run {
-                        reply(param, "{}")
-                        return
-                    }
-                    // Resolve the actual HOME selection, including ForwardIntentToParent for a managed profile.
-                    // The IPC arrives with the manager's Binder identity; only system_server may inspect other users.
-                    val identity = Binder.clearCallingIdentity()
-                    val pkg = try {
-                        val resolved = runCatching {
-                            Runtime.be().callMethod(pm, "resolveActivityAsUser", home, 0, uid) as? android.content.pm.ResolveInfo
-                        }.getOrNull()
-                        resolved?.activityInfo?.packageName ?: runCatching {
-                            val infos = Runtime.be().callMethod(pm, "queryIntentActivitiesAsUser", home, 0, uid) as? List<*>
-                            infos?.firstOrNull()?.let {
-                                (it as? android.content.pm.ResolveInfo)?.activityInfo?.packageName
-                            }
-                        }.getOrNull()
-                    } finally {
-                        Binder.restoreCallingIdentity(identity)
+                    // Return cached result to avoid PM queries on the synchronous hook path.
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val cached = launcherCache[uid]
+                    val pkg = if (cached != null && now - cached.first < LAUNCHER_CACHE_TTL_MS) {
+                        cached.second
+                    } else {
+                        val resolved = resolveLauncher(param.thisObject, uid)
+                        launcherCache[uid] = now to resolved
+                        resolved
                     }
                     reply(param, JSONObject().put("pkg", pkg ?: "").toString())
                 }
@@ -275,6 +268,26 @@ internal object Ipc {
     /** A package name that cannot exist: the client gets an empty list, reports failure and reverts. */
     private fun reject(param: HookParam) {
         param.args[1] = Identity.IPC_REJECTED_PACKAGE
+    }
+
+    /** Resolves the default launcher for [uid]. Runs PM queries under system identity — call off hot paths. */
+    private fun resolveLauncher(impl: Any?, uid: Int): String? {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val pm = Runtime.contextOf(impl)?.packageManager ?: return null
+        val identity = Binder.clearCallingIdentity()
+        return try {
+            val resolved = runCatching {
+                Runtime.be().callMethod(pm, "resolveActivityAsUser", home, 0, uid) as? android.content.pm.ResolveInfo
+            }.getOrNull()
+            resolved?.activityInfo?.packageName ?: runCatching {
+                val infos = Runtime.be().callMethod(pm, "queryIntentActivitiesAsUser", home, 0, uid) as? List<*>
+                infos?.firstOrNull()?.let {
+                    (it as? android.content.pm.ResolveInfo)?.activityInfo?.packageName
+                }
+            }.getOrNull()
+        } finally {
+            Binder.restoreCallingIdentity(identity)
+        }
     }
 
     fun ping(): String = JSONObject().apply {

@@ -100,6 +100,17 @@ fun DetailScreen(
     var confirmReset by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
     var showIcons by remember { mutableStateOf(false) }
+    // Legacy gallery picker state (Android 8-13 uses a simple image picker instead of the layered icon sheet).
+    var pendingIconKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingIconAll by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        val key = pendingIconKey
+        val all = pendingIconAll
+        pendingIconKey = null
+        if (uri != null && key != null) {
+            vm.find(key)?.let { vm.setIconFromUri(it, uri, all) }
+        }
+    }
     val scheme = MaterialTheme.colorScheme
     // warnings: system apps and HFW itself. 0 = none, 1 = name pending, 2 = icon pending, 3 = hide (HFW only) pending
     val isSelf = app.pkg == dev.hfw.Identity.PACKAGE
@@ -343,8 +354,7 @@ fun DetailScreen(
                     title = stringResource(R.string.action_icon),
                     subtitle = when {
                         app.lookProtected -> stringResource(R.string.action_protected)
-                        Caps.legacyIconHooks && app.iconChanged && vm.legacyHookActiveFor(setOf(app.userId)) ->
-                            stringResource(R.string.icon_status_legacy_active)
+                        Caps.legacyIconHooks && app.iconChanged && vm.legacyLauncherActive(app.userId) -> stringResource(R.string.icon_status_legacy_active)
                         Caps.legacyIconHooks && app.iconChanged -> stringResource(R.string.icon_status_legacy_scope)
                         app.iconStatus == Overlay.FAILED || app.iconStatus == Overlay.BLOCKED -> stringResource(R.string.action_icon_failed)
                         Caps.iconOverlay && app.iconChanged && vm.iconHealth.hasMeasuredModuleFailure() ->
@@ -476,23 +486,39 @@ fun DetailScreen(
         RenameSheet(app = app, onSave = { vm.setCustomLabel(app, it, applyAll) }, onDismiss = { showRename = false })
     }
     if (showIcons) {
-        val currentIcon by androidx.compose.runtime.produceState<dev.hfw.HfwViewModel.CurrentIcon?>(null, app.key, app.iconRev) {
-            value = if (app.iconChanged) vm.currentIcon(app) else null
+        if (Caps.legacyIconHooks) {
+            dev.hfw.ui.components.IconPickerSheet(
+                app = app,
+                onGallery = {
+                    pendingIconKey = app.key
+                    pendingIconAll = applyAll
+                    picker.launch("image/*")
+                    showIcons = false
+                },
+                onReset = { vm.resetIcon(app, applyAll) },
+                onDismiss = { showIcons = false },
+                legacyScopeBanner = true,
+                legacyHookActive = vm.legacyLauncherActive(app.userId),
+            )
+        } else {
+            val currentIcon by androidx.compose.runtime.produceState<dev.hfw.HfwViewModel.CurrentIcon?>(null, app.key, app.iconRev) {
+                value = if (app.iconChanged) vm.currentIcon(app) else null
+            }
+            dev.hfw.ui.components.ChangeIconSheet(
+                app = app,
+                packs = vm.iconPackRepo,
+                current = currentIcon,
+                onApply = { fg, bg, bgColor, mono, fit -> vm.setIcon(app, fg, bg, bgColor, mono, fit, applyAll) },
+                onReset = { vm.resetIcon(app, applyAll) },
+                onDismiss = { showIcons = false },
+                needsModuleBanner = vm.iconHealth.hasMeasuredModuleFailure(),
+                legacyScopeBanner = Caps.legacyIconHooks,
+                legacyHookActive = vm.legacyHookActiveFor(
+                    (if (applyAll) siblings else listOf(app)).map { it.userId }.toSet(),
+                ),
+                onSetupModule = onShowModule,
+            )
         }
-        dev.hfw.ui.components.ChangeIconSheet(
-            app = app,
-            packs = vm.iconPackRepo,
-            current = currentIcon,
-            onApply = { fg, bg, bgColor, mono, fit -> vm.setIcon(app, fg, bg, bgColor, mono, fit, applyAll) },
-            onReset = { vm.resetIcon(app, applyAll) },
-            onDismiss = { showIcons = false },
-            needsModuleBanner = vm.iconHealth.hasMeasuredModuleFailure(),
-            legacyScopeBanner = Caps.legacyIconHooks,
-            legacyHookActive = vm.legacyHookActiveFor(
-                (if (applyAll) siblings else listOf(app)).map { it.userId }.toSet(),
-            ),
-            onSetupModule = onShowModule,
-        )
     }
 }
 

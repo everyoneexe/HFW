@@ -85,13 +85,11 @@ object Reducer {
                     m.remove(op.pkg)
                     if (m.isEmpty()) icons.remove(op.user) else icons[op.user] = m
                 } else if (op.user != null) {
-                    val existing = icons[op.user]?.get(op.pkg)
-                    val inheritedReset = op.rev == 0L &&
-                        (existing == null || (existing.iconRev <= 0L && existing.changedAt <= 0L)) &&
+                    val inheritedReset = op.rev == 0L && icons[op.user]?.get(op.pkg) == null &&
                         (apps[op.pkg]?.iconRev ?: 0L) > 0L
                     touchUserIcon(op.user, op.pkg) {
                         when {
-                            inheritedReset -> it.copy(iconRev = 0L, changedAt = now)
+                            inheritedReset -> AppRule(iconRev = 0L, changedAt = now)
                             it.iconRev == op.rev -> it
                             else -> it.copy(iconRev = op.rev, changedAt = now)
                         }
@@ -301,15 +299,12 @@ class Diff(
                 for (p in a.keys + b.keys) {
                     val beforeRule = a[p]
                     val afterRule = b[p]
-                    val inheritedReset = (beforeRule == null || (beforeRule.iconRev <= 0L && beforeRule.changedAt <= 0L)) &&
-                        afterRule != null && afterRule.iconRev <= 0L && afterRule.changedAt > 0L &&
+                    val inheritedReset = beforeRule == null && afterRule != null && afterRule.iconRev <= 0L &&
                         (old.apps[p]?.iconRev ?: 0L) > 0L
-                    val resetRemoved = beforeRule != null && beforeRule.iconRev <= 0L && beforeRule.changedAt > 0L &&
-                        afterRule == null && (new.apps[p]?.iconRev ?: 0L) > 0L
+                    val resetRemoved = beforeRule != null && beforeRule.iconRev <= 0L && afterRule == null &&
+                        (new.apps[p]?.iconRev ?: 0L) > 0L
                     val overlayChanged = (afterRule?.iconRev ?: 0L) > 0L && beforeRule?.overlayRev != afterRule?.overlayRev
-                    if ((beforeRule?.iconRev ?: 0L) != (afterRule?.iconRev ?: 0L) || inheritedReset || overlayChanged) {
-                        iconUsers.add(u to p)
-                    }
+                    if ((beforeRule?.iconRev ?: 0L) != (afterRule?.iconRev ?: 0L) || inheritedReset || overlayChanged) iconUsers.add(u to p)
                     if (resetRemoved) {
                         iconUsers.add(u to p)
                         inheritedGlobalChanges += p
@@ -321,10 +316,10 @@ class Diff(
             icons += inheritedGlobalChanges
             for (p in old.apps.keys + new.apps.keys) {
                 if (old.apps[p]?.label != new.apps[p]?.label) names.add(p)
-                val oldRule = old.apps[p]
-                val newRule = new.apps[p]
-                val overlayChanged = (newRule?.iconRev ?: 0L) > 0L && oldRule?.overlayRev != newRule?.overlayRev
-                if ((oldRule?.iconRev ?: 0L) != (newRule?.iconRev ?: 0L) || overlayChanged) icons.add(p)
+                val aIcon = old.apps[p]
+                val bIcon = new.apps[p]
+                val overlayChanged = (bIcon?.iconRev ?: 0L) > 0L && aIcon?.overlayRev != bIcon?.overlayRev
+                if ((aIcon?.iconRev ?: 0L) != (bIcon?.iconRev ?: 0L) || overlayChanged) icons.add(p)
             }
             // Only flags that can flip LAUNCHER or WIDGETS visibility need the "every detected module may flip" pass. The other
             // default scopes (shortcuts, shortcut configs, chooser, share targets, notifications) are applied when they are queried;
