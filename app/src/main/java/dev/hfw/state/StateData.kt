@@ -40,7 +40,9 @@ object HideScope {
     const val SHARE_TARGETS = 1 shl 5
     const val WIDGETS = 1 shl 6
     const val NOTIFICATIONS = 1 shl 7
-    const val ALL = LAUNCHER or SUGGESTIONS or SHORTCUT_CONFIGS or SHORTCUTS or INTENT_CHOOSER or SHARE_TARGETS or WIDGETS or NOTIFICATIONS
+    /** The system settings search and the launcher search apps (not the launcher's own app list). */
+    const val SEARCH = 1 shl 8
+    const val ALL = LAUNCHER or SUGGESTIONS or SHORTCUT_CONFIGS or SHORTCUTS or INTENT_CHOOSER or SHARE_TARGETS or WIDGETS or NOTIFICATIONS or SEARCH
 }
 
 /**
@@ -106,6 +108,7 @@ fun neutralState() = StateData(
     hideNotifications = false,
     hideLauncher = false,
     hideSuggestions = false,
+    hideSearch = false,
     autoHideCategories = 0,
 )
 
@@ -121,6 +124,7 @@ data class StateData(
     val hideNotifications: Boolean = false,
     val hideLauncher: Boolean = true,
     val hideSuggestions: Boolean = true,
+    val hideSearch: Boolean = true,
     val autoHideCategories: Int = 0,
     val hide: Map<Int, Map<String, Boolean>> = emptyMap(),
     val hideScopes: Map<Int, Map<String, Int>> = emptyMap(),
@@ -142,6 +146,7 @@ data class StateData(
         var mask = 0
         if (hideLauncher) mask = mask or HideScope.LAUNCHER
         if (hideSuggestions) mask = mask or HideScope.SUGGESTIONS
+        if (hideSearch) mask = mask or HideScope.SEARCH
         if (hideShortcutConfigs) mask = mask or HideScope.SHORTCUT_CONFIGS
         if (hideShortcuts) mask = mask or HideScope.SHORTCUTS
         if (hideIntentChooser) mask = mask or HideScope.INTENT_CHOOSER
@@ -162,6 +167,7 @@ data class StateData(
         val globalAllowed = when (scope) {
             HideScope.LAUNCHER -> hideLauncher
             HideScope.SUGGESTIONS -> hideSuggestions
+            HideScope.SEARCH -> hideSearch
             HideScope.INTENT_CHOOSER -> hideIntentChooser
             HideScope.SHORTCUTS -> hideShortcuts
             HideScope.SHORTCUT_CONFIGS -> hideShortcutConfigs

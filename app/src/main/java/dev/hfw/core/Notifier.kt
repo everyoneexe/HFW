@@ -277,7 +277,11 @@ internal object Notifier {
         if (pkgs.isEmpty()) return
         val now = android.os.SystemClock.uptimeMillis()
         val userId = userIdOf(profile, Runtime.be())
-        pkgs.forEach { unconfirmed[userId to it] = now }
+        // Only a custom name needs the launcher's answer: the launcher asks the framework for it and the hook gives it. An icon
+        // changed through an overlay (Android 14+) reaches the launcher by itself, so waiting for an answer that never comes
+        // only slowed the groups down and made every pulse announce the same packages again.
+        val snap = StateStore.snapshot
+        pkgs.forEach { if (android.os.Build.VERSION.SDK_INT < 34 || snap.labelOf(it, userId) != null) unconfirmed[userId to it] = now }
         val schedule: Boolean
         synchronized(pendingChanged) {
             val p = pendingChanged.getOrPut(userId) { Pending() }
@@ -296,7 +300,7 @@ internal object Notifier {
     private class Pending { val pkgs = LinkedHashSet<String>(); var intent = false; var scheduled = false; var since = 0L }
     private val pendingChanged = HashMap<Int, Pending>()
 
-    /** Sends one group, then waits until the launcher has asked about most of it (or [GROUP_TIMEOUT_MS] passes) before the next. */
+    /** Sends one group, then the next one after [GROUP_GAP_MS], until nothing is left. */
     private fun sendNextGroup(impl: Any, profile: UserHandle, userId: Int) {
         val group: List<String>
         val intent: Boolean
@@ -310,15 +314,9 @@ internal object Notifier {
         }
         deliverChanged(impl, profile, group)
         if (intent) Work.execute { packageChangedIntent(group, profile) }
-        val started = android.os.SystemClock.uptimeMillis()
-        val need = (group.size * 7 + 9) / 10
-        fun waitThenContinue() {
-            val answered = group.count { !unconfirmed.containsKey(userId to it) }
-            val timedOut = android.os.SystemClock.uptimeMillis() - started >= GROUP_TIMEOUT_MS
-            if (answered >= need || timedOut) sendNextGroup(impl, profile, userId)
-            else post(impl, POLL_MS) { waitThenContinue() }
-        }
-        post(impl, POLL_MS) { waitThenContinue() }
+        // The next group follows after a fixed short gap. Waiting for the launcher to ask about the packages made a big batch
+        // (an icon pack applied or removed in bulk) take several seconds per group, because a launcher often never asks.
+        post(impl, GROUP_GAP_MS) { sendNextGroup(impl, profile, userId) }
     }
 
     /** A launcher asked about [pkg] itself: it has seen the change. */
@@ -466,6 +464,7 @@ internal object Notifier {
     private fun deliverChanged(impl: Any, profile: UserHandle, pkgs: List<String>) {
         val be = Runtime.be()
         var delivered = 0
+        val began = android.os.SystemClock.uptimeMillis()
         forEachListener(impl, profile, "onPackageChanged") { listener ->
             for (pkg in pkgs) {
                 runCatching { be.callMethod(listener, "onPackageChanged", profile, pkg) }
@@ -473,7 +472,7 @@ internal object Notifier {
                     .onFailure { HealthLog.event("onPackageChanged($pkg) failed: ${it.message}") }
             }
         }
-        HealthLog.event("onPackageChanged: ${pkgs.size} package(s), $delivered call(s)")
+        HealthLog.event("onPackageChanged: ${pkgs.size} package(s), $delivered call(s), ${android.os.SystemClock.uptimeMillis() - began} ms")
     }
 
     /** What PackageManagerService sends after a component/app change; Settings and many apps reload their lists on it. */
@@ -501,8 +500,7 @@ internal object Notifier {
     }
 
     private const val SETTLE_MS = 1_200L
-    private const val GROUP_SIZE = 10
-    private const val GROUP_TIMEOUT_MS = 3_000L
+    private const val GROUP_SIZE = 20
+    private const val GROUP_GAP_MS = 300L
     private const val STALE_CHAIN_MS = 30_000L
-    private const val POLL_MS = 250L
 }

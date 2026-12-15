@@ -34,6 +34,7 @@ object Reducer {
         var hideNotifications = base.hideNotifications
         var hideLauncher = base.hideLauncher
         var hideSuggestions = base.hideSuggestions
+        var hideSearch = base.hideSearch
         var autoHideCategories = base.autoHideCategories
         val refresh = LinkedHashSet<String>()
         var force = false
@@ -110,6 +111,7 @@ object Reducer {
                 op.hideNotifications?.let { hideNotifications = it }
                 op.hideLauncher?.let { hideLauncher = it }
                 op.hideSuggestions?.let { hideSuggestions = it }
+                op.hideSearch?.let { hideSearch = it }
                 op.autoHideCategories?.let { autoHideCategories = it }
             }
             is Op.Forget -> {
@@ -147,6 +149,7 @@ object Reducer {
                 hideNotifications = op.data.hideNotifications
                 hideLauncher = op.data.hideLauncher
                 hideSuggestions = op.data.hideSuggestions
+                hideSearch = op.data.hideSearch
                 autoHideCategories = op.data.autoHideCategories
                 val next = LinkedHashMap<String, AppRule>()
                 for ((pkg, want) in op.data.apps) {
@@ -224,6 +227,7 @@ object Reducer {
             hideNotifications,
             hideLauncher,
             hideSuggestions,
+            hideSearch,
             autoHideCategories,
             hide.mapValues { it.value.toMap() },
             hideScopes.mapValues { it.value.toMap() },

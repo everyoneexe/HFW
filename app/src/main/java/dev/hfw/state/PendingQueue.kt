@@ -45,6 +45,7 @@ object PendingQueue {
                     op.hideNotifications ?: prev?.hideNotifications,
                     op.hideLauncher ?: prev?.hideLauncher,
                     op.hideSuggestions ?: prev?.hideSuggestions,
+                    op.hideSearch ?: prev?.hideSearch,
                     op.autoHideCategories ?: prev?.autoHideCategories,
                 ))
             }

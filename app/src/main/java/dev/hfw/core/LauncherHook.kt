@@ -77,6 +77,7 @@ object LauncherHook {
             h.group("shortcuts") { hookGetShortcuts(h, clazz); hookShortcutService(h, classLoader); hookAppWidgets(h, classLoader) }
             h.group("resolve") { hookResolveAndEnabledChecks(h, clazz); hookQueryIntentActivities(h, classLoader) }
             h.group("notifications") { hookNotifications(h, classLoader) }
+            h.group("lists") { ListHooks.install(classLoader) }
         }
         if (android.os.Build.VERSION.SDK_INT >= 34) {
             h.group("overlays") { hookIdmapDaemon(h, classLoader) }
@@ -376,7 +377,7 @@ object LauncherHook {
     // ---- shortcuts -------------------------------------------------------------------------------------------------
 
     private fun dev.hfw.state.StateData.mayHideAnything(): Boolean =
-        autoHide || hide.values.any { it.containsValue(true) } || hideScopes.values.any { it.values.any { m -> m != 0 } }
+        autoHide || dev.hfw.state.HideCategory.active(autoHideCategories) || hide.values.any { it.containsValue(true) } || hideScopes.values.any { it.values.any { m -> m != 0 } }
 
     private fun dev.hfw.state.StateData.mayCustomizeLooks(): Boolean =
         apps.isNotEmpty() || labels.isNotEmpty() || icons.isNotEmpty()
@@ -820,10 +821,11 @@ object LauncherHook {
                     val hideMainForLauncher = isMainQuery &&
                         !intent.hasCategory("de.robv.android.xposed.category.MODULE_SETTINGS") &&
                         (Callers.isLauncher(callingUid) || Callers.isLauncher(filterUid))
-                    val effectiveCanHide = !resolveForStart && snap.mayHideAnything() && (!isMainQuery || hideMainForLauncher)
+                    val searchMain = isMainQuery && !hideMainForLauncher && SearchCallers.isSearchCaller(callingUid)
+                    val effectiveCanHide = !resolveForStart && snap.mayHideAnything() && (!isMainQuery || hideMainForLauncher || searchMain)
                     val canLook = snap.mayCustomizeLooks()
                     if (!effectiveCanHide && !canLook) return
-                    val hideScope = if (isMainQuery) HideScope.LAUNCHER else HideScope.INTENT_CHOOSER
+                    val hideScope = if (searchMain) HideScope.SEARCH else if (isMainQuery) HideScope.LAUNCHER else HideScope.INTENT_CHOOSER
 
                     val userId = (param.args[userIdIdx] as? Int) ?: return
                     val be = Runtime.be()
@@ -846,7 +848,7 @@ object LauncherHook {
                         val pkg = ai?.packageName
                         val itemUserId = ai?.applicationInfo?.uid?.let { it / 100_000 } ?: userId
                         val hidden = effectiveCanHide && pkg != null && snap.shouldHideScope(pkg, itemUserId, hideScope) {
-                            ModuleCache.matchesAutoHide(pkg, ai.applicationInfo, ctx, null, be, snap, itemUserId)
+                            ModuleCache.matchesAutoHide(pkg, ai.applicationInfo, ctx, null, be, snap, itemUserId, asyncOnly = searchMain)
                         }
                         if (hidden && isAppQuery()) {
                             if (kept == null) {
