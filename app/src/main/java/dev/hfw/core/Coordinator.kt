@@ -425,6 +425,16 @@ internal object Coordinator {
         }
     }
 
+    /** A queued retry replays the original update only while that profile is still waiting for its reset. */
+    private fun retryProfileReset(uid: Int, pkg: String, update: StateStore.Update, impl: Any?, user: UserHandle) {
+        if ((StateStore.snapshot.icons[uid]?.get(pkg)?.iconRev ?: 0L) > 0L) {
+            // A newer icon was applied meanwhile; replaying the old removal would undo it.
+            resetRetryCounts.remove(uid to pkg)
+            return
+        }
+        afterUpdate(update, impl, user)
+    }
+
     private fun retryReset(uid: Int, pkg: String, retry: () -> Unit) {
         val key = uid to pkg
         val attempt = resetRetryCounts[key] ?: 0
@@ -463,9 +473,14 @@ internal object Coordinator {
             }
             for ((uid, pkg) in userRemovals) {
                 val profile = byId[uid] ?: if (uid == requesterId) user else null
+                val old = StateStore.snapshot.icons[uid]?.get(pkg)
                 val disabled = if (Build.VERSION.SDK_INT >= 34) {
                     if (profile == null) {
                         false
+                    } else if (!LegacyIconTransitions.isExplicitReset(old)) {
+                        // Plain removal of the profile override: the profile inherits the global icon, so only the
+                        // scoped overlay goes away and the global overlay stays enabled.
+                        true
                     } else {
                         !overlays.isEnabled(ctx, pkg, profile) ||
                             overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)
@@ -474,9 +489,8 @@ internal object Coordinator {
                     true
                 }
                 if (!disabled) {
-                    val old = StateStore.snapshot.icons[uid]?.get(pkg)
                     StateStore.recordOverlay(pkg, old?.overlayRev ?: 0L, Overlay.FAILED, uid)
-                    retryReset(uid, pkg) { afterUpdate(update, impl, user) }
+                    retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
                     continue
                 }
                 resetRetryCounts.remove(uid to pkg)
@@ -517,7 +531,7 @@ internal object Coordinator {
                 }
                 val ok = out.status == Overlay.OK && resetDisabled
                 if (!resetDisabled) {
-                    for (uid in resetTargets.keys) retryReset(uid, pkg) { afterUpdate(update, impl, user) }
+                    for (uid in resetTargets.keys) retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
                 } else {
                     for (uid in resetTargets.keys) resetRetryCounts.remove(uid to pkg)
                 }

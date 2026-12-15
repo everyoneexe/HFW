@@ -87,10 +87,11 @@ class LegacyIconProvider : ContentProvider() {
             return null
         }
         val store = services.store
-        val (png, rev) = LegacyIconLookup.resolve(store, pkg, userId) ?: return null
-        if (png.isEmpty() || png.size > Limits.MAX_ICON_BYTES || rev <= 0L) return null
+        // From here the caller is authorized: "no icon" is an empty bundle, so the client can cache it.
+        val (png, rev) = LegacyIconLookup.resolve(store, pkg, userId) ?: return Bundle()
+        if (png.isEmpty() || png.size > Limits.MAX_ICON_BYTES || rev <= 0L) return Bundle()
         // The 3x1 colour transport is understood only by the Android 14+ colour-overlay backend.
-        if (pkg == Identity.PACKAGE && IconColors.decode(png) != null) return null
+        if (pkg == Identity.PACKAGE && IconColors.decode(png) != null) return Bundle()
         return Bundle().apply {
             putByteArray(Identity.PROVIDER_EXTRA_PNG, png)
             putLong(Identity.PROVIDER_EXTRA_REV, rev)

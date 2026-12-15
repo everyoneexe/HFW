@@ -111,7 +111,11 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var iconHealth by mutableStateOf(IconHealth.UNKNOWN); private set
     /** True only while a scoped launcher is reporting through the legacy provider. */
     var legacyIconsActive by mutableStateOf(false); private set
-    private var legacyHeartbeat = LegacyIconHealth.heartbeats.value
+    /** Launcher health per profile: true while that profile's HOME launcher is reporting through the legacy provider. */
+    private var legacyLauncherHealth by mutableStateOf<Map<Int, Boolean>>(emptyMap())
+    fun legacyLauncherActive(userId: Int): Boolean = legacyLauncherHealth[userId] == true
+    @Volatile private var legacyHeartbeat = LegacyIconHealth.heartbeats.value
+    private val legacyHealthMutex = Mutex()
     private var launcherCacheAt = 0L
     private val launcherByUser = mutableMapOf<Int, String?>()
     var iconProbe by mutableStateOf<IconProbeInfo?>(null); private set
@@ -354,10 +358,30 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         get() = Caps.iconOverlay && link == Syncer.Link.ONLINE && iconHealth != IconHealth.REBOOT_NEEDED &&
             IconHealthResolver.moduleRebootPending(sepolicyPendingVersion, activeSepolicyVersion)
 
+    /** HOME resolution is binder IPC and PackageManager work: compute off the main thread, publish on it. */
     private fun updateLegacyIconHealth() {
+        if (!Caps.legacyIconHooks) {
+            legacyIconsActive = false
+            legacyLauncherHealth = emptyMap()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            legacyHealthMutex.withLock {
+                val (aggregate, perUser) = computeLegacyIconHealth()
+                withContext(Dispatchers.Main) {
+                    legacyIconsActive = aggregate
+                    legacyLauncherHealth = perUser
+                }
+            }
+        }
+    }
+
+    private fun computeLegacyIconHealth(): Pair<Boolean, Map<Int, Boolean>> {
         val now = android.os.SystemClock.elapsedRealtime()
         val ownUser = android.os.Process.myUid() / 100_000
-        val users = entries.map { it.userId }.toSet() + ownUser
+        val heartbeats = legacyHeartbeat
+        val current = entries
+        val users = current.map { it.userId }.toSet() + ownUser
         val cacheExpired = launcherCacheAt == 0L || now - launcherCacheAt >= 30_000L
         val queryUsers = LegacyIconHealth.requiredLauncherQueries(users, launcherByUser.keys, cacheExpired)
         for (uid in queryUsers) {
@@ -369,22 +393,29 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             getApplication<Application>().packageManager.resolveActivity(home, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
                 ?.activityInfo?.packageName
         }.getOrNull()
-        val ownNeedsIcons = entries.any { item ->
-            item.userId == ownUser && (store.state.iconRuleOf(item.pkg, ownUser)?.iconRev ?: 0L) > 0L
-        }
-        val mainActive = !ownNeedsIcons || LegacyIconHealth.isLauncherActive(legacyHeartbeat, currentLauncher, ownUser, now)
-        val secondaryReady = entries.filter { it.userId != ownUser }.all { item ->
-            (store.state.iconRuleOf(item.pkg, item.userId)?.iconRev ?: 0L) <= 0L ||
+        val perUser = LinkedHashMap<Int, Boolean>()
+        for (uid in users) {
+            perUser[uid] = if (uid == ownUser) {
+                LegacyIconHealth.isLauncherActive(heartbeats, currentLauncher, ownUser, now)
+            } else {
                 LegacyIconHealth.isProfileIconActive(
-                    heartbeats = legacyHeartbeat,
-                    profileUser = item.userId,
-                    profileLauncher = launcherByUser[item.userId],
+                    heartbeats = heartbeats,
+                    profileUser = uid,
+                    profileLauncher = launcherByUser[uid],
                     parentUser = ownUser,
                     parentLauncher = currentLauncher,
                     now = now,
                 )
+            }
         }
-        legacyIconsActive = Caps.legacyIconHooks && mainActive && secondaryReady
+        val ownNeedsIcons = current.any { item ->
+            item.userId == ownUser && (store.state.iconRuleOf(item.pkg, ownUser)?.iconRev ?: 0L) > 0L
+        }
+        val mainActive = !ownNeedsIcons || perUser[ownUser] == true
+        val secondaryReady = current.filter { it.userId != ownUser }.all { item ->
+            (store.state.iconRuleOf(item.pkg, item.userId)?.iconRev ?: 0L) <= 0L || perUser[item.userId] == true
+        }
+        return (mainActive && secondaryReady) to perUser
     }
 
     private fun updateIconHealth() {
@@ -772,23 +803,30 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setIconFromUri(item: AppItem, uri: Uri, allProfiles: Boolean = false) {
+        val list = targets(item, allProfiles)
         viewModelScope.launch {
-            val png = withContext(Dispatchers.IO) {
+            // Decoding, writing the icon files and persisting the rules are all disk work: keep them off the main thread.
+            // true = applied, false = refused (apply reported it), null = the image could not be read.
+            val applied = withContext(Dispatchers.IO) {
                 val bmp = IconCodec.decodeSampled({ getApplication<Application>().contentResolver.openInputStream(uri) })
-                bmp?.let { IconCodec.encodePng(it, prefs.iconSize.px) }
+                val png = bmp?.let { IconCodec.encodePng(it, prefs.iconSize.px) } ?: return@withContext null
+                // One batch for every profile: either all of them change or none does (and the hook is told once).
+                val ops = ArrayList<Op>()
+                val icons = ArrayList<Pair<String, ByteArray>>()
+                for (t in list) {
+                    ops.add(Op.Icon(t.pkg, store.nextIconRev(t.pkg, t.userId), t.userId))
+                    icons.add("${t.userId}:${t.pkg}" to png)
+                }
+                apply(ops, extraIcons = icons)
             }
-            if (png == null) { _messages.trySend(R.string.msg_icon_unreadable); return@launch }
-            // One batch for every profile: either all of them change or none does (and the hook is told once).
-            val ops = ArrayList<Op>()
-            val icons = ArrayList<Pair<String, ByteArray>>()
-            for (t in targets(item, allProfiles)) {
-                ops.add(Op.Icon(t.pkg, store.nextIconRev(t.pkg, t.userId), t.userId))
-                icons.add("${t.userId}:${t.pkg}" to png)
-            }
-            if (apply(ops, extraIcons = icons)) {
-                untagPackIcons(targets(item, allProfiles))
-                log(ActivityKind.ICON_CHANGED, item)
-                watchOverlay()
+            when (applied) {
+                null -> _messages.trySend(R.string.msg_icon_unreadable)
+                true -> {
+                    untagPackIcons(list)
+                    log(ActivityKind.ICON_CHANGED, item)
+                    watchOverlay()
+                }
+                false -> Unit
             }
         }
     }
@@ -1241,12 +1279,18 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetIcon(item: AppItem, allProfiles: Boolean = false) {
-        val ops = ArrayList<Op>(2)
-        val extraIcons = ArrayList<Pair<String, ByteArray>>()
-        addIconResetOps(item.pkg, targets(item, allProfiles).map { it.userId }.toSet(), ops, extraIcons)
-        if (apply(ops.distinct(), extraIcons = extraIcons)) {
-            untagPackIcons(targets(item, allProfiles))
-            log(ActivityKind.RESET, item)
+        val list = targets(item, allProfiles)
+        viewModelScope.launch {
+            val applied = withContext(Dispatchers.IO) {
+                val ops = ArrayList<Op>(2)
+                val extraIcons = ArrayList<Pair<String, ByteArray>>()
+                addIconResetOps(item.pkg, list.map { it.userId }.toSet(), ops, extraIcons)
+                apply(ops.distinct(), extraIcons = extraIcons)
+            }
+            if (applied) {
+                untagPackIcons(list)
+                log(ActivityKind.RESET, item)
+            }
         }
     }
 
@@ -1334,7 +1378,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun resetOwnIconColors(): Boolean {
         val ownUser = android.os.Process.myUid() / 100_000
-        if (!Caps.icon || (store.state.iconRuleOf(Identity.PACKAGE, ownUser)?.iconRev ?: 0L) <= 0L) return true
+        // Only Android 14+ ever put a colour overlay on the app's own icon; on 8-13 any stored icon is a deliberate choice.
+        if (!Caps.iconOverlay || (store.state.iconRuleOf(Identity.PACKAGE, ownUser)?.iconRev ?: 0L) <= 0L) return true
         val ops = ArrayList<Op>(2)
         val extraIcons = ArrayList<Pair<String, ByteArray>>()
         addIconResetOps(Identity.PACKAGE, setOf(ownUser), ops, extraIcons)

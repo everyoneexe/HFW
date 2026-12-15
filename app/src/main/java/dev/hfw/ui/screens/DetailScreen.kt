@@ -350,7 +350,7 @@ fun DetailScreen(
                     title = stringResource(R.string.action_icon),
                     subtitle = when {
                         app.lookProtected -> stringResource(R.string.action_protected)
-                        Caps.legacyIconHooks && app.iconChanged && vm.legacyIconsActive -> stringResource(R.string.icon_status_legacy_active)
+                        Caps.legacyIconHooks && app.iconChanged && vm.legacyLauncherActive(app.userId) -> stringResource(R.string.icon_status_legacy_active)
                         Caps.legacyIconHooks && app.iconChanged -> stringResource(R.string.icon_status_legacy_scope)
                         app.iconStatus == Overlay.FAILED || app.iconStatus == Overlay.BLOCKED -> stringResource(R.string.action_icon_failed)
                         app.iconChanged && (vm.iconHealth == IconHealth.UNKNOWN || vm.iconHealth == IconHealth.REBOOT_NEEDED) -> stringResource(R.string.icon_status_waiting)
@@ -493,7 +493,7 @@ fun DetailScreen(
                 onReset = { vm.resetIcon(app, applyAll) },
                 onDismiss = { showIcons = false },
                 legacyScopeBanner = true,
-                legacyHookActive = vm.legacyIconsActive,
+                legacyHookActive = vm.legacyLauncherActive(app.userId),
             )
         } else {
             val currentIcon by androidx.compose.runtime.produceState<dev.hfw.HfwViewModel.CurrentIcon?>(null, app.key, app.iconRev) {
