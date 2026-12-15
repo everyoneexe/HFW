@@ -425,14 +425,29 @@ internal object Coordinator {
         }
     }
 
-    /** A queued retry replays the original update only while that profile is still waiting for its reset. */
+    /** A queued retry re-runs only the failed profile reset, not the whole original update. */
     private fun retryProfileReset(uid: Int, pkg: String, update: StateStore.Update, impl: Any?, user: UserHandle) {
         if ((StateStore.snapshot.icons[uid]?.get(pkg)?.iconRev ?: 0L) > 0L) {
             // A newer icon was applied meanwhile; replaying the old removal would undo it.
             resetRetryCounts.remove(uid to pkg)
             return
         }
-        afterUpdate(update, impl, user)
+        val be = Runtime.be()
+        val handles = if (impl != null) Notifier.userHandles(impl, user) else listOf(user)
+        val byId = LinkedHashMap<Int, UserHandle>()
+        for (h in handles) byId[userIdOf(h, be)] = h
+        if (uid !in byId) {
+            runCatching { be.callStaticMethod(UserHandle::class.java, "of", uid) as? UserHandle }
+                .getOrNull()?.let { byId[uid] = it }
+        }
+        val requesterId = userIdOf(user, be)
+        // Only retry the single failed profile removal — do not replay the whole update.
+        runOverlayJob(
+            update, impl, user, byId, requesterId,
+            apply = emptyList(), removals = emptySet(),
+            userApply = emptyList(), userRemovals = setOf(uid to pkg),
+            force = true, transitioned = emptySet(),
+        )
     }
 
     private fun retryReset(uid: Int, pkg: String, retry: () -> Unit) {
@@ -482,8 +497,12 @@ internal object Coordinator {
                         // scoped overlay goes away and the global overlay stays enabled.
                         true
                     } else {
-                        !overlays.isEnabled(ctx, pkg, profile) ||
-                            overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)
+                        val enabled = overlays.isEnabled(ctx, pkg, profile)
+                        when (enabled) {
+                            false -> true          // confirmed disabled or absent
+                            true -> overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)
+                            null -> false          // unknown → treat as not disabled, retry later
+                        }
                     }
                 } else {
                     true
@@ -521,7 +540,7 @@ internal object Coordinator {
                     continue
                 }
                 if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK &&
-                    targets.all { overlays.isEnabled(ctx, pkg, it) } && resetTargets.values.all { !overlays.isEnabled(ctx, pkg, it) }
+                    targets.all { overlays.isEnabled(ctx, pkg, it) == true } && resetTargets.values.all { overlays.isEnabled(ctx, pkg, it) != true }
                 ) continue
                 val out = overlays.apply(ctx, pkg, targets)
                 var resetDisabled = true
@@ -546,7 +565,7 @@ internal object Coordinator {
                     continue
                 }
                 val targetHandle = byId[uid] ?: if (uid == requesterId) user else continue
-                if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK && overlays.isEnabled(ctx, pkg, targetHandle, uid)) continue
+                if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK && overlays.isEnabled(ctx, pkg, targetHandle, uid) == true) continue
                 val out = overlays.apply(ctx, pkg, listOf(targetHandle), uid)
                 val ok = out.status == Overlay.OK
                 StateStore.recordOverlay(pkg, if (ok) out.rev else rule.overlayRev, out.status, uid)

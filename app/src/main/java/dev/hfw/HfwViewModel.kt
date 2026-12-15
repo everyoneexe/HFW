@@ -111,6 +111,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var iconHealth by mutableStateOf(IconHealth.UNKNOWN); private set
     /** True only while a scoped launcher is reporting through the legacy provider. */
     var legacyIconsActive by mutableStateOf(false); private set
+    /** True when the own user's launcher has evidence of an active hook scope, regardless of custom icons. */
+    var legacyLauncherScoped by mutableStateOf(false); private set
     /** Launcher health per profile: true while that profile's HOME launcher is reporting through the legacy provider. */
     private var legacyLauncherHealth by mutableStateOf<Map<Int, Boolean>>(emptyMap())
     fun legacyLauncherActive(userId: Int): Boolean = legacyLauncherHealth[userId] == true
@@ -362,14 +364,18 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     private fun updateLegacyIconHealth() {
         if (!Caps.legacyIconHooks) {
             legacyIconsActive = false
+            legacyLauncherScoped = false
             legacyLauncherHealth = emptyMap()
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
             legacyHealthMutex.withLock {
                 val (aggregate, perUser) = computeLegacyIconHealth()
+                val ownUser = android.os.Process.myUid() / 100_000
+                val scoped = perUser[ownUser] == true
                 withContext(Dispatchers.Main) {
                     legacyIconsActive = aggregate
+                    legacyLauncherScoped = scoped
                     legacyLauncherHealth = perUser
                 }
             }
@@ -1245,7 +1251,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
      * the foreground to [IconCodec.FIT_FRACTION] of the visible window, for a plain picture that should show whole with a background around it.
      */
     fun setLayeredIcon(item: AppItem, fg: Uri?, bg: Uri?, bgColor: Int?, mono: Uri?, allProfiles: Boolean = false, fitPicture: Boolean = false) {
-        viewModelScope.launch {
+        viewModelScope.launch { iconMutex.withLock {
             val png = withContext(Dispatchers.IO) {
                 val cr = getApplication<Application>().contentResolver
                 fun load(u: Uri) = IconCodec.decodeSampled({ cr.openInputStream(u) }, IconCodec.LAYER_PX)
@@ -1262,7 +1268,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     fgBmp?.recycle(); bgBmp?.recycle(); monoBmp?.recycle()
                 }
             }
-            if (png == null) { _messages.trySend(R.string.msg_icon_unreadable); return@launch }
+            if (png == null) { _messages.trySend(R.string.msg_icon_unreadable); return@withLock }
             // One batch for every profile, like setIconFromUri: either all of them change or none does.
             val ops = ArrayList<Op>()
             val icons = ArrayList<Pair<String, ByteArray>>()
@@ -1275,17 +1281,21 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 log(ActivityKind.ICON_CHANGED, item)
                 watchOverlay()
             }
-        }
+        } }
     }
 
     fun resetIcon(item: AppItem, allProfiles: Boolean = false) {
         val list = targets(item, allProfiles)
         viewModelScope.launch {
-            val applied = withContext(Dispatchers.IO) {
-                val ops = ArrayList<Op>(2)
-                val extraIcons = ArrayList<Pair<String, ByteArray>>()
-                addIconResetOps(item.pkg, list.map { it.userId }.toSet(), ops, extraIcons)
-                apply(ops.distinct(), extraIcons = extraIcons)
+            // Serialize with other icon-edit entrypoints to prevent overlapping resets from
+            // preparing stale global-icon copies that undo each other.
+            val applied = iconMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    val ops = ArrayList<Op>(2)
+                    val extraIcons = ArrayList<Pair<String, ByteArray>>()
+                    addIconResetOps(item.pkg, list.map { it.userId }.toSet(), ops, extraIcons)
+                    apply(ops.distinct(), extraIcons = extraIcons)
+                }
             }
             if (applied) {
                 untagPackIcons(list)
