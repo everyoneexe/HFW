@@ -1091,6 +1091,8 @@ object LauncherHook {
 
     private fun resumeLocked() {
         if (Runtime.retired) return
+        // Snapshot pending show notifications before reset clears them.
+        val pendingSnapshot = Notifier.snapshotPending()
         Work.start()
         ModuleCache.resumeAfterHotReload()
         Callers.invalidate()
@@ -1098,5 +1100,17 @@ object LauncherHook {
         Runtime.acceptingReload = false
         Runtime.contextOf(null)?.let(PackageEvents::ensureRegisteredAsync)
         Coordinator.flushPendingWork()
+        // Repost show/change notifications that were queued before the aborted reload.
+        if (pendingSnapshot.isNotEmpty()) {
+            val be = Runtime.be()
+            val impl = Runtime.impl()
+            if (impl != null) {
+                val user = android.os.Process.myUserHandle()
+                val handles = Notifier.userHandles(impl, user)
+                val byId = LinkedHashMap<Int, UserHandle>()
+                for (h in handles) byId[userIdOf(h, be)] = h
+                Notifier.repostPending(impl, pendingSnapshot, byId)
+            }
+        }
     }
 }

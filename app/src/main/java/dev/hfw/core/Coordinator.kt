@@ -663,7 +663,7 @@ internal object Coordinator {
                     continue
                 }
                 if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK &&
-                    targets.all { overlays.isEnabled(ctx, pkg, it) == true } && resetTargets.values.all { overlays.isEnabled(ctx, pkg, it) != true }
+                    targets.all { overlays.isEnabled(ctx, pkg, it) == true } && resetTargets.values.all { overlays.isEnabled(ctx, pkg, it) == false }
                 ) continue
                 val out = overlays.apply(ctx, pkg, targets)
                 var resetDisabled = true

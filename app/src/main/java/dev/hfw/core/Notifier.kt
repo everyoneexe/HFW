@@ -191,6 +191,27 @@ internal object Notifier {
         synchronized(pendingChanged) { pendingChanged.clear() }
     }
 
+    /**
+     * Snapshots packages that have pending show/change notifications so they can be reposted
+     * after an aborted hot-reload resume. Returns (userId → packages) for every pending user.
+     */
+    fun snapshotPending(): Map<Int, Set<String>> {
+        synchronized(pendingChanged) {
+            return pendingChanged.mapValues { (_, p) -> LinkedHashSet(p.pkgs) }.filter { it.value.isNotEmpty() }
+        }
+    }
+
+    /**
+     * Re-enqueues show/change notifications that were lost during a reload that aborted.
+     * Must be called after [reset] and after [Runtime.acceptingReload] is cleared.
+     */
+    fun repostPending(impl: Any, snapshot: Map<Int, Set<String>>, byId: Map<Int, UserHandle>) {
+        for ((userId, pkgs) in snapshot) {
+            val profile = byId[userId] ?: continue
+            changed(impl, profile, pkgs.toList(), intentBroadcast = false)
+        }
+    }
+
     // ---- dispatch helpers --------------------------------------------------------------------------------------
 
     internal fun shouldDeliverNotification(
@@ -378,7 +399,10 @@ internal object Notifier {
         callbackName: String,
     ): Array<Any?>? = when {
         sdk >= 35 -> arrayOf(cookie, target, callbackName)
-        listeningUser != null -> arrayOf(listeningUser, target, callbackName)
+        // SDK 28–34: (listeningUser, target, debugMsg)
+        sdk >= 28 && listeningUser != null -> arrayOf(listeningUser, target, callbackName)
+        // SDK 26–27: (target, listeningUser, debugMsg) — the platform reversed these arguments
+        listeningUser != null -> arrayOf(target, listeningUser, callbackName)
         else -> null
     }
 

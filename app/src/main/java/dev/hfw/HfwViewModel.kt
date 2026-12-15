@@ -361,45 +361,52 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     fun legacyHookActiveFor(userIds: Set<Int>): Boolean =
         Caps.legacyIconHooks && legacyHookReadyFor(userIds, legacyLauncherActiveByUser)
 
-    private fun updateLegacyIconHealth() {
-        val now = android.os.SystemClock.elapsedRealtime()
-        val ownUser = android.os.Process.myUid() / 100_000
-        val users = entries.map { it.userId }.toSet() + ownUser
-        val cacheExpired = launcherCacheAt == 0L || now - launcherCacheAt >= 30_000L
-        val queryUsers = launcherUsersToQuery(users, launcherByUser.keys, cacheExpired)
-        for (uid in queryUsers) {
-            launcherByUser[uid] = sv.client.defaultLauncher(uid)
-        }
-        if (cacheExpired) launcherCacheAt = now
+    private val legacyHealthMutex = kotlinx.coroutines.sync.Mutex()
 
-        val currentLauncher = launcherByUser[ownUser] ?: runCatching {
-            val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-            getApplication<Application>().packageManager.resolveActivity(home, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
-                ?.activityInfo?.packageName
-        }.getOrNull()
-        val activeByUser = users.associateWith { userId ->
-            if (userId == ownUser) {
-                LegacyIconHealth.isLauncherActive(legacyHeartbeat, currentLauncher, userId, now)
-            } else {
-                LegacyIconHealth.isProfileIconActive(
-                    heartbeats = legacyHeartbeat,
-                    profileUser = userId,
-                    profileLauncher = launcherByUser[userId],
-                    parentUser = ownUser,
-                    parentLauncher = currentLauncher,
-                    now = now,
-                )
+    /** HOME resolution is binder IPC and PackageManager work: compute off the main thread, publish on it. */
+    private fun updateLegacyIconHealth() {
+        viewModelScope.launch(Dispatchers.IO) {
+            legacyHealthMutex.withLock {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val ownUser = android.os.Process.myUid() / 100_000
+                val users = entries.map { it.userId }.toSet() + ownUser
+                val cacheExpired = launcherCacheAt == 0L || now - launcherCacheAt >= 30_000L
+                val queryUsers = launcherUsersToQuery(users, launcherByUser.keys, cacheExpired)
+                for (uid in queryUsers) {
+                    launcherByUser[uid] = sv.client.defaultLauncher(uid)
+                }
+                if (cacheExpired) launcherCacheAt = now
+
+                val currentLauncher = launcherByUser[ownUser] ?: runCatching {
+                    val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                    getApplication<Application>().packageManager.resolveActivity(home, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+                        ?.activityInfo?.packageName
+                }.getOrNull()
+                val activeByUser = users.associateWith { userId ->
+                    if (userId == ownUser) {
+                        LegacyIconHealth.isLauncherActive(legacyHeartbeat, currentLauncher, userId, now)
+                    } else {
+                        LegacyIconHealth.isProfileIconActive(
+                            heartbeats = legacyHeartbeat,
+                            profileUser = userId,
+                            profileLauncher = launcherByUser[userId],
+                            parentUser = ownUser,
+                            parentLauncher = currentLauncher,
+                            now = now,
+                        )
+                    }
+                }
+                val state = store.state
+                val customizedUsers = entries.mapNotNull { item ->
+                    if ((state.iconRuleOf(item.pkg, item.userId)?.iconRev ?: 0L) > 0L) item.userId else null
+                }.toSet()
+                val active = Caps.legacyIconHooks && profilesComplete && legacyHookReadyFor(customizedUsers, activeByUser)
+                withContext(Dispatchers.Main) {
+                    legacyLauncherActiveByUser = activeByUser
+                    legacyIconsActive = active
+                }
             }
         }
-        legacyLauncherActiveByUser = activeByUser
-
-        // Existing custom icons need evidence only for their profiles; the picker checks its own targets.
-        // An incomplete profile inventory is degraded evidence and must not look fully active.
-        val state = store.state
-        val customizedUsers = entries.mapNotNull { item ->
-            if ((state.iconRuleOf(item.pkg, item.userId)?.iconRev ?: 0L) > 0L) item.userId else null
-        }.toSet()
-        legacyIconsActive = Caps.legacyIconHooks && profilesComplete && legacyHookReadyFor(customizedUsers, activeByUser)
     }
 
     private fun updateIconHealth() {
