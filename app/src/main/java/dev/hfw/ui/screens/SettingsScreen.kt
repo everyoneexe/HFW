@@ -1313,7 +1313,10 @@ private fun AppIconRow(vm: HfwViewModel) {
         )
     }
     if (showPicker) {
-        var bg by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(cur.background) }
+        // Save the background id (String) instead of the IconBackground instance:
+        // IconBackground is not Parcelable, and AppIcons.of() uses reference identity.
+        var bgId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(cur.background.id) }
+        val bg = AppIcons.backgrounds.firstOrNull { it.id == bgId } ?: cur.background
         var mark by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(cur.mark) }
         val pending = AppIcons.of(bg, mark)
         PickerSheet(
@@ -1326,7 +1329,7 @@ private fun AppIconRow(vm: HfwViewModel) {
             val pagerState = androidx.compose.foundation.pager.rememberPagerState(initialPage = backgrounds.indexOf(bg)) { backgrounds.size }
             // The strip is the source of the background; the text style is a separate choice that any background takes.
             androidx.compose.runtime.LaunchedEffect(pagerState) {
-                androidx.compose.runtime.snapshotFlow { pagerState.currentPage }.collect { page -> bg = backgrounds[page] }
+                androidx.compose.runtime.snapshotFlow { pagerState.currentPage }.collect { page -> bgId = backgrounds[page].id }
             }
             val scope = androidx.compose.runtime.rememberCoroutineScope()
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {

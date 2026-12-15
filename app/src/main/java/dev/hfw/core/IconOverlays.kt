@@ -135,16 +135,20 @@ internal class IconOverlays {
 
     private fun overlayManager(ctx: Context): Any? = ctx.getSystemService("overlay")
 
-    fun isEnabled(ctx: Context, pkg: String, user: UserHandle, scopedUserId: Int? = null): Boolean {
-        val a = api ?: return false
-        val om = overlayManager(ctx) ?: return false
-        val gi = a.getInfo ?: return false
-        val en = a.isEnabled ?: return false
+    /**
+     * Returns `true` if the overlay is enabled, `false` if it is confirmed disabled or absent,
+     * or `null` when the lookup itself fails (reflection error, service unreachable).
+     */
+    fun isEnabled(ctx: Context, pkg: String, user: UserHandle, scopedUserId: Int? = null): Boolean? {
+        val a = api ?: return null
+        val om = overlayManager(ctx) ?: return null
+        val gi = a.getInfo ?: return null
+        val en = a.isEnabled ?: return null
         return runCatching {
             val id = a.idCtor.newInstance("android", overlayName(pkg, scopedUserId))
-            val info = gi.invoke(om, id, user) ?: return false
+            val info = gi.invoke(om, id, user) ?: return false // absent → confirmed not enabled
             en.invoke(info) as Boolean
-        }.getOrDefault(false)
+        }.getOrNull() // null on exception → unknown
     }
 
     /** Builds (or rebuilds) the overlay for [pkg] from the icon the manager provides. Must run off the binder thread. */
@@ -251,7 +255,7 @@ internal class IconOverlays {
                 val tx = a.txBuilderCtor.newInstance()
                 a.txSetEnabled.invoke(tx, id, true, uid)
                 a.commit.invoke(om, a.txBuild.invoke(tx))
-                if (a.getInfo != null && a.isEnabled != null && !isEnabled(ctx, pkg, user, scopedUserId)) {
+                if (a.getInfo != null && a.isEnabled != null && isEnabled(ctx, pkg, user, scopedUserId) != true) {
                     HealthLog.event("overlay not active for $pkg in user $uid (no idmap)")
                 } else {
                     enabledUsers.add(uid)

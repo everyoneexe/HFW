@@ -391,7 +391,9 @@ internal object Coordinator {
                 var checked = false
                 var stillRegisteredPlanned = 0
                 val ctx = Runtime.contextOf(impl)
-                if (ctx != null) {
+                // Only sweep when the worker settled: overlayLock has no deadline, and holding
+                // stateMutationLock while waiting on it blocks every Binder mutation call.
+                if (ctx != null && settled) {
                     overlayLock.withLock {
                         val targets = LinkedHashSet<String>()
                         targets.addAll(u.before.apps.keys)
@@ -614,8 +616,12 @@ internal object Coordinator {
                     if (profile == null) {
                         false
                     } else {
-                        !overlays.isEnabled(ctx, pkg, profile) ||
-                            overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)
+                        val enabled = overlays.isEnabled(ctx, pkg, profile)
+                        when (enabled) {
+                            false -> true          // confirmed disabled or absent
+                            true -> overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)
+                            null -> false          // unknown → treat as not disabled, retry later
+                        }
                     }
                 } else {
                     true
@@ -657,7 +663,7 @@ internal object Coordinator {
                     continue
                 }
                 if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK &&
-                    targets.all { overlays.isEnabled(ctx, pkg, it) } && resetTargets.values.all { !overlays.isEnabled(ctx, pkg, it) }
+                    targets.all { overlays.isEnabled(ctx, pkg, it) == true } && resetTargets.values.all { overlays.isEnabled(ctx, pkg, it) != true }
                 ) continue
                 val out = overlays.apply(ctx, pkg, targets)
                 var resetDisabled = true
@@ -686,7 +692,7 @@ internal object Coordinator {
                     continue
                 }
                 val targetHandle = byId[uid] ?: if (uid == requesterId) user else continue
-                if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK && overlays.isEnabled(ctx, pkg, targetHandle, uid)) continue
+                if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK && overlays.isEnabled(ctx, pkg, targetHandle, uid) == true) continue
                 val out = overlays.apply(ctx, pkg, listOf(targetHandle), uid)
                 val ok = out.status == Overlay.OK
                 StateStore.recordOverlay(pkg, if (ok) out.rev else rule.overlayRev, out.status, uid)
