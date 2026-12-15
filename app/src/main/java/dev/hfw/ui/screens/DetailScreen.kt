@@ -498,7 +498,9 @@ fun DetailScreen(
                 onReset = { vm.resetIcon(app, applyAll) },
                 onDismiss = { showIcons = false },
                 legacyScopeBanner = true,
-                legacyHookActive = vm.legacyLauncherActive(app.userId),
+                legacyHookActive = vm.legacyHookActiveFor(
+                    (if (applyAll) siblings else listOf(app)).map { it.userId }.toSet(),
+                ),
             )
         } else {
             val currentIcon by androidx.compose.runtime.produceState<dev.hfw.HfwViewModel.CurrentIcon?>(null, app.key, app.iconRev) {

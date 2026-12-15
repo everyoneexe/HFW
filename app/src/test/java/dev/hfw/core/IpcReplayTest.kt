@@ -48,7 +48,8 @@ class IpcReplayTest {
         assertTrue(replay.diff.autoChanged)
         assertTrue(replay.before.autoHide)
         assertFalse(replay.after.autoHide)
-        assertTrue(replay.before.autoHideCategories != 0)
+        // autoHideCategories was not in the Op.Auto, so it stays unchanged (no phantom transition).
+        assertEquals(0, replay.before.autoHideCategories)
     }
 
     @Test fun unchangedMixedAutoAndIconRetryReplaysBoth() {

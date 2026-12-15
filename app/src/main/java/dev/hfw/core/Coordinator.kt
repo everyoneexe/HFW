@@ -456,6 +456,15 @@ internal object Coordinator {
                 if (overlays.remove(ctx, pkg, userId)) {
                     StateStore.recordOverlay(pkg, 0L, Overlay.NONE, userId)
                     resetRetryCounts.remove(key)
+                    // Announce the reset to launchers so they drop the custom icon.
+                    val impl = Runtime.impl()
+                    if (impl != null) {
+                        val user = android.os.Process.myUserHandle()
+                        val profile = if (userId != null) {
+                            runCatching { Runtime.be().callStaticMethod(UserHandle::class.java, "of", userId) as? UserHandle }.getOrNull()
+                        } else user
+                        if (profile != null) Notifier.changed(impl, profile, listOf(pkg))
+                    }
                 } else {
                     val old = if (userId == null) StateStore.snapshot.apps[pkg] else StateStore.snapshot.icons[userId]?.get(pkg)
                     StateStore.recordOverlay(pkg, old?.overlayRev ?: 0L, Overlay.FAILED, userId)

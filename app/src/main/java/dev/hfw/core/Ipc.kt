@@ -180,10 +180,18 @@ internal object Ipc {
         if (ops.any { it is Op.Replace }) return replay(neutralState(), force = true)
         val hasAuto = ops.any { it is Op.Auto }
         var before = if (hasAuto) {
+            // Invert only the flags Op.Auto actually changed, so unchanged flags do not
+            // create phantom visibility transitions on retry.
+            val autoOps = ops.filterIsInstance<Op.Auto>()
+            val changedHide = autoOps.any { it.autoHide != null }
+            val changedClone = autoOps.any { it.autoHideClone != null }
+            val changedCat = autoOps.any { it.autoHideCategories != null }
             after.copy(
-                autoHide = !after.autoHide,
-                autoHideClone = !after.autoHideClone,
-                autoHideCategories = if (after.autoHideCategories == 0) HideCategory.ALL else 0,
+                autoHide = if (changedHide) !after.autoHide else after.autoHide,
+                autoHideClone = if (changedClone) !after.autoHideClone else after.autoHideClone,
+                autoHideCategories = if (changedCat) {
+                    if (after.autoHideCategories == 0) HideCategory.ALL else 0
+                } else after.autoHideCategories,
             )
         } else {
             u.before
