@@ -324,6 +324,58 @@ fun SettingsScreen(
                 }
             }
 
+            // ---- hiding ----
+            if (!system && Caps.hide) item(key = "hiding") {
+                val catMask = vm.autoHideCategories
+                val activeCatNames = buildList {
+                    if ((catMask and dev.hfw.state.HideCategory.GAME) != 0) add(stringResource(R.string.cat_games))
+                    if ((catMask and dev.hfw.state.HideCategory.SOCIAL) != 0) add(stringResource(R.string.cat_social))
+                    if ((catMask and dev.hfw.state.HideCategory.PRODUCTIVITY) != 0) add(stringResource(R.string.cat_productivity))
+                    if ((catMask and dev.hfw.state.HideCategory.AUDIO) != 0) add(stringResource(R.string.cat_audio))
+                    if ((catMask and dev.hfw.state.HideCategory.VIDEO) != 0) add(stringResource(R.string.cat_video))
+                    if ((catMask and dev.hfw.state.HideCategory.IMAGE) != 0) add(stringResource(R.string.cat_images))
+                    if ((catMask and dev.hfw.state.HideCategory.MAPS) != 0) add(stringResource(R.string.cat_maps))
+                    if ((catMask and dev.hfw.state.HideCategory.NEWS) != 0) add(stringResource(R.string.cat_news))
+                }
+                val catSub = if (activeCatNames.isEmpty()) stringResource(R.string.set_auto_categories_off) else activeCatNames.joinToString(", ")
+                val defaultsOn = listOf(
+                    vm.hideLauncher, vm.hideSuggestions, vm.hideSearch, vm.hideIntentChooser, vm.hideShortcuts,
+                    vm.hideShortcutConfigs, vm.hideShareTargets, vm.hideWidgets, vm.hideNotifications,
+                ).count { it }
+                Group(R.string.group_hiding, 4) {
+                    SwitchRow(
+                        icon = Icons.Rounded.Extension,
+                        title = stringResource(R.string.set_auto_modules),
+                        subtitle = stringResource(R.string.set_auto_modules_sub),
+                        checked = vm.autoHideModules,
+                        onChange = { vm.autoHideModules = it },
+                    )
+                    SwitchRow(
+                        icon = Icons.Rounded.Layers,
+                        title = stringResource(R.string.set_auto_clones),
+                        subtitle = stringResource(R.string.set_auto_clones_sub),
+                        checked = vm.autoHideClones,
+                        onChange = { vm.autoHideClones = it },
+                    )
+                    InfoRow(
+                        icon = Icons.Rounded.Tune,
+                        title = stringResource(R.string.group_hide_defaults),
+                        subtitle = stringResource(R.string.set_hide_defaults_sub, defaultsOn, HIDE_DEFAULT_COUNT),
+                        ok = defaultsOn != 0,
+                        chevron = true,
+                        onClick = { showHideDefaults = true },
+                    )
+                    InfoRow(
+                        icon = Icons.Rounded.Widgets,
+                        title = stringResource(R.string.set_auto_categories),
+                        subtitle = catSub,
+                        ok = catMask != 0,
+                        chevron = true,
+                        onClick = { showCategories = true },
+                    )
+                }
+            }
+
             // ---- icons ----
             if (!system) item(key = "icons") {
                 Group(if (Caps.icon) R.string.group_icons else R.string.group_launcher, if (Caps.icon) 2 else 1) {
@@ -395,58 +447,6 @@ fun SettingsScreen(
                 if (choosing) dev.hfw.ui.components.PackSettingsSheet(vm, onDismiss = { choosing = false })
                 if (styling) dev.hfw.ui.components.PackStyleSheet(vm, onDismiss = { styling = false })
                 if (applying) dev.hfw.ui.components.PackApplySheet(vm, onDismiss = { applying = false })
-            }
-
-            // ---- hiding ----
-            if (!system && Caps.hide) item(key = "hiding") {
-                val catMask = vm.autoHideCategories
-                val activeCatNames = buildList {
-                    if ((catMask and dev.hfw.state.HideCategory.GAME) != 0) add(stringResource(R.string.cat_games))
-                    if ((catMask and dev.hfw.state.HideCategory.SOCIAL) != 0) add(stringResource(R.string.cat_social))
-                    if ((catMask and dev.hfw.state.HideCategory.PRODUCTIVITY) != 0) add(stringResource(R.string.cat_productivity))
-                    if ((catMask and dev.hfw.state.HideCategory.AUDIO) != 0) add(stringResource(R.string.cat_audio))
-                    if ((catMask and dev.hfw.state.HideCategory.VIDEO) != 0) add(stringResource(R.string.cat_video))
-                    if ((catMask and dev.hfw.state.HideCategory.IMAGE) != 0) add(stringResource(R.string.cat_images))
-                    if ((catMask and dev.hfw.state.HideCategory.MAPS) != 0) add(stringResource(R.string.cat_maps))
-                    if ((catMask and dev.hfw.state.HideCategory.NEWS) != 0) add(stringResource(R.string.cat_news))
-                }
-                val catSub = if (activeCatNames.isEmpty()) stringResource(R.string.set_auto_categories_off) else activeCatNames.joinToString(", ")
-                val defaultsOn = listOf(
-                    vm.hideLauncher, vm.hideSuggestions, vm.hideSearch, vm.hideIntentChooser, vm.hideShortcuts,
-                    vm.hideShortcutConfigs, vm.hideShareTargets, vm.hideWidgets, vm.hideNotifications,
-                ).count { it }
-                Group(R.string.group_hiding, 4) {
-                    SwitchRow(
-                        icon = Icons.Rounded.Extension,
-                        title = stringResource(R.string.set_auto_modules),
-                        subtitle = stringResource(R.string.set_auto_modules_sub),
-                        checked = vm.autoHideModules,
-                        onChange = { vm.autoHideModules = it },
-                    )
-                    SwitchRow(
-                        icon = Icons.Rounded.Layers,
-                        title = stringResource(R.string.set_auto_clones),
-                        subtitle = stringResource(R.string.set_auto_clones_sub),
-                        checked = vm.autoHideClones,
-                        onChange = { vm.autoHideClones = it },
-                    )
-                    InfoRow(
-                        icon = Icons.Rounded.Tune,
-                        title = stringResource(R.string.group_hide_defaults),
-                        subtitle = stringResource(R.string.set_hide_defaults_sub, defaultsOn, HIDE_DEFAULT_COUNT),
-                        ok = defaultsOn != 0,
-                        chevron = true,
-                        onClick = { showHideDefaults = true },
-                    )
-                    InfoRow(
-                        icon = Icons.Rounded.Widgets,
-                        title = stringResource(R.string.set_auto_categories),
-                        subtitle = catSub,
-                        ok = catMask != 0,
-                        chevron = true,
-                        onClick = { showCategories = true },
-                    )
-                }
             }
 
             // ---- scope ----
