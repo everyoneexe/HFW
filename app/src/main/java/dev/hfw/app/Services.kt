@@ -17,6 +17,10 @@ class Services private constructor(val ctx: Context) {
         )
     }
 
+    init {
+        LegacyIconHealth.restore(prefs)
+    }
+
     companion object {
         @Volatile private var inst: Services? = null
         fun get(ctx: Context): Services = inst ?: synchronized(this) {

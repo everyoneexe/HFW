@@ -10,10 +10,26 @@ abstract class ModernModuleCore : XposedModule() {
     @Volatile
     private var systemServerClassLoader: ClassLoader? = null
 
+    @Volatile
+    internal var isSystemServerProcess: Boolean = false
+
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
+        isSystemServerProcess = param.isSystemServer
         log(android.util.Log.INFO, TAG, "Modern module loaded in ${param.processName}; API ${apiVersion}")
         Runtime.apiVersion = apiVersion
         initializeOptionalLayer(this)
+    }
+
+    override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
+        if (android.os.Build.VERSION.SDK_INT >= 34 || isSystemServerProcess || !param.isFirstPackage ||
+            param.packageName == dev.hfw.Identity.PACKAGE || param.packageName == "android" || param.packageName == "system"
+        ) return
+        try {
+            val installed = LegacyIconHooks.install(param.classLoader, ModernHookBackend(this, LinkedHashMap()), param.packageName)
+            log(android.util.Log.INFO, dev.hfw.Identity.TAG, "Legacy icon hooks installed in ${param.packageName}: $installed")
+        } catch (t: Throwable) {
+            log(android.util.Log.ERROR, dev.hfw.Identity.TAG, "Failed to install legacy icon hooks in ${param.packageName}", t)
+        }
     }
 
     override fun onSystemServerStarting(param: XposedModuleInterface.SystemServerStartingParam) {

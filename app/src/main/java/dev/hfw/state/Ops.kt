@@ -10,8 +10,8 @@ sealed class Op {
     /** [mask] null clears the per-app scope mask so the normal hide toggle applies. */
     data class HideScope(val user: Int, val pkg: String, val mask: Int?) : Op()
     data class Name(val pkg: String, val label: String?, val user: Int? = null) : Op()
-    /** [rev] 0 removes the custom icon. */
-    data class Icon(val pkg: String, val rev: Long, val user: Int? = null) : Op()
+    /** [rev] 0 removes the custom icon. [cleanup] removes a profile rule without creating a durable reset. */
+    data class Icon(val pkg: String, val rev: Long, val user: Int? = null, val cleanup: Boolean = false) : Op()
     data class Auto(
         val autoHide: Boolean?,
         val autoHideClone: Boolean?,
@@ -49,7 +49,10 @@ object OpCodec {
             is Op.Hide -> { put("k", "h"); put("u", op.user); put("p", op.pkg); op.hide?.let { put("v", it) } }
             is Op.HideScope -> { put("k", "hs"); put("u", op.user); put("p", op.pkg); op.mask?.let { put("m", it) } }
             is Op.Name -> { put("k", "n"); put("p", op.pkg); op.label?.let { put("v", it) }; op.user?.let { put("u", it) } }
-            is Op.Icon -> { put("k", "i"); put("p", op.pkg); put("r", op.rev); op.user?.let { put("u", it) } }
+            is Op.Icon -> {
+                put("k", "i"); put("p", op.pkg); put("r", op.rev); op.user?.let { put("u", it) }
+                if (op.cleanup) put("cl", true)
+            }
             is Op.Auto -> {
                 put("k", "a")
                 op.autoHide?.let { put("a", it) }
@@ -116,7 +119,8 @@ object OpCodec {
         "i" -> o.getString("p").takeIf { Pkg.isValid(it) }?.let { pkg ->
             val r = o.getLong("r")
             val user = if (o.has("u")) o.getInt("u") else null
-            if (r < 0 || (user != null && (user < 0 || user > Limits.MAX_USER_ID))) null else Op.Icon(pkg, r, user)
+            if (r < 0 || (user != null && (user < 0 || user > Limits.MAX_USER_ID))) null
+            else Op.Icon(pkg, r, user, cleanup = o.optBoolean("cl", false))
         }
         "a" -> Op.Auto(
             if (o.has("a")) o.getBoolean("a") else null,

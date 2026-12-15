@@ -4,7 +4,7 @@ HFW can change the icon of any app, and it has an icon of its own that you can r
 
 ## Changing another app's icon
 
-Open an app in HFW and tap its icon. HFW shows one **Change icon** screen with three rows, always the same:
+Open an app in HFW and tap its icon. On Android 14 and newer, HFW shows one **Change icon** screen with three rows, always the same. On Android 8 to 13 the screen offers a gallery picker and a reset instead: pick one image, and the launcher must be in HFW's module scope. The background and themed rows below apply to Android 14 and newer only.
 
 | Row | What to pick | Best size |
 |---|---|---|

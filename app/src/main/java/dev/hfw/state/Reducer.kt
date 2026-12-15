@@ -80,8 +80,20 @@ object Reducer {
                 }
             }
             is Op.Icon -> if (!Pkg.isProtectedForLook(op.pkg)) {
-                if (op.user != null) {
-                    touchUserIcon(op.user, op.pkg) { if (it.iconRev == op.rev) it else it.copy(iconRev = op.rev, changedAt = now) }
+                if (op.cleanup && op.user != null) {
+                    val m = icons[op.user].orEmpty().toMutableMap()
+                    m.remove(op.pkg)
+                    if (m.isEmpty()) icons.remove(op.user) else icons[op.user] = m
+                } else if (op.user != null) {
+                    val inheritedReset = op.rev == 0L && icons[op.user]?.get(op.pkg) == null &&
+                        (apps[op.pkg]?.iconRev ?: 0L) > 0L
+                    touchUserIcon(op.user, op.pkg) {
+                        when {
+                            inheritedReset -> AppRule(iconRev = 0L, changedAt = now)
+                            it.iconRev == op.rev -> it
+                            else -> it.copy(iconRev = op.rev, changedAt = now)
+                        }
+                    }
                 } else {
                     touch(op.pkg) { if (it.iconRev == op.rev) it else it.copy(iconRev = op.rev, changedAt = now) }
                 }
@@ -156,7 +168,14 @@ object Reducer {
                     val haveMap = icons[u].orEmpty()
                     val m = LinkedHashMap<String, AppRule>()
                     for ((pkg, want) in wantMap) {
-                        if (want.iconRev <= 0L || Pkg.isProtectedForLook(pkg)) continue
+                        if (Pkg.isProtectedForLook(pkg)) continue
+                        if (want.iconRev <= 0L) {
+                            // Explicit profile resets are durable while the corresponding global icon is active.
+                            if (want.changedAt > 0L && (op.data.apps[pkg]?.iconRev ?: 0L) > 0L) {
+                                m[pkg] = AppRule(iconRev = 0L, changedAt = want.changedAt)
+                            }
+                            continue
+                        }
                         val have = haveMap[pkg]
                         m[pkg] = if (have != null && have.iconRev == want.iconRev) have
                         else AppRule(iconRev = want.iconRev, changedAt = now,
@@ -167,7 +186,7 @@ object Reducer {
                 }
                 for ((u, haveMap) in icons) {
                     val m = nextIcons.getOrPut(u) { LinkedHashMap() }
-                    for ((pkg, have) in haveMap) if (pkg !in m && have.overlayRev > 0) m[pkg] = have.copy(label = null, iconRev = 0L, changedAt = now)
+                    for ((pkg, have) in haveMap) if (pkg !in m && have.overlayRev > 0) m[pkg] = have.copy(label = null, iconRev = 0L, changedAt = 0L)
                     if (m.isEmpty()) nextIcons.remove(u)
                 }
                 icons.clear()
@@ -176,7 +195,7 @@ object Reducer {
         }
 
         pruneTombstones(apps, now)
-        for (m in icons.values) pruneTombstones(m, now)
+        for (m in icons.values) pruneIconTombstones(m, apps, now)
         icons.values.removeAll { it.isEmpty() }
         val total = hide.values.sumOf { it.size }
         val totalLabels = labels.values.sumOf { it.size }
@@ -225,6 +244,16 @@ object Reducer {
         }
     }
 
+    fun pruneIconTombstones(icons: MutableMap<String, AppRule>, global: Map<String, AppRule>, now: Long) {
+        val it = icons.entries.iterator()
+        while (it.hasNext()) {
+            val (pkg, r) = it.next()
+            // A profile reset must not expire into the still-active global icon. It becomes collectible with that icon.
+            if (r.isTombstone && now - r.changedAt > Limits.TOMBSTONE_TTL_MS && (global[pkg]?.iconRev ?: 0L) <= 0L) it.remove()
+        }
+    }
+
+
     fun sameContent(a: StateData, b: StateData): Boolean = a.copy(rev = 0) == b.copy(rev = 0)
 }
 
@@ -263,13 +292,27 @@ class Diff(
                 for (p in a.keys + b.keys) if (a[p] != b[p]) nameUsers.add(u to p)
             }
             val iconUsers = LinkedHashSet<Pair<Int, String>>()
+            val inheritedGlobalChanges = LinkedHashSet<String>()
             for (u in old.icons.keys + new.icons.keys) {
                 val a = old.icons[u].orEmpty()
                 val b = new.icons[u].orEmpty()
-                for (p in a.keys + b.keys) if ((a[p]?.iconRev ?: 0L) != (b[p]?.iconRev ?: 0L)) iconUsers.add(u to p)
+                for (p in a.keys + b.keys) {
+                    val beforeRule = a[p]
+                    val afterRule = b[p]
+                    val inheritedReset = beforeRule == null && afterRule != null && afterRule.iconRev <= 0L &&
+                        (old.apps[p]?.iconRev ?: 0L) > 0L
+                    val resetRemoved = beforeRule != null && beforeRule.iconRev <= 0L && afterRule == null &&
+                        (new.apps[p]?.iconRev ?: 0L) > 0L
+                    if ((beforeRule?.iconRev ?: 0L) != (afterRule?.iconRev ?: 0L) || inheritedReset) iconUsers.add(u to p)
+                    if (resetRemoved) {
+                        iconUsers.add(u to p)
+                        inheritedGlobalChanges += p
+                    }
+                }
             }
             val names = LinkedHashSet<String>()
             val icons = LinkedHashSet<String>()
+            icons += inheritedGlobalChanges
             for (p in old.apps.keys + new.apps.keys) {
                 if (old.apps[p]?.label != new.apps[p]?.label) names.add(p)
                 if ((old.apps[p]?.iconRev ?: 0L) != (new.apps[p]?.iconRev ?: 0L)) icons.add(p)

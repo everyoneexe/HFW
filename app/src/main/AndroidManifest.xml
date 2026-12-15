@@ -1122,6 +1122,12 @@
             android:authorities="${applicationId}.rules"
             android:exported="false" />
 
+        <!-- Android 13 and below: read-only PNG access for scoped launcher/system icon hooks. -->
+        <provider
+            android:name=".app.LegacyIconProvider"
+            android:authorities="${applicationId}.icons"
+            android:exported="true" />
+
         <receiver
             android:name=".app.BootReceiver"
             android:exported="false">

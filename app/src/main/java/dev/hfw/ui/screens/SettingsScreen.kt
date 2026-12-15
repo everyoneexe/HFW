@@ -459,7 +459,7 @@ fun SettingsScreen(
             // ---- scope ----
             if (system) item(key = "scope") {
                 val showUpdate = vm.updateState != UpdateState.UNKNOWN
-                Group(R.string.group_scope, (if (Caps.icon) 4 else 2) + (if (showUpdate) 1 else 0)) {
+                Group(R.string.group_scope, (if (Caps.iconOverlay) 4 else 2) + (if (showUpdate) 1 else 0)) {
                     if (showUpdate) UpdateStatusRow(vm.updateState)
                     val scopeActive = vm.link == dev.hfw.app.Syncer.Link.ONLINE && !vm.hookRemoved
                     val scopeSub = when {
@@ -470,7 +470,7 @@ fun SettingsScreen(
                     }
                     InfoRow(Icons.Rounded.Tune, stringResource(R.string.scope_system_name), scopeSub, scopeActive, failIcon = Icons.Rounded.Warning)
                     InfoRow(Icons.Rounded.Tune, stringResource(R.string.scope_android_name), if (scopeActive) stringResource(R.string.scope_android_sub) else scopeSub, scopeActive, failIcon = Icons.Rounded.Warning)
-                    if (Caps.icon) {
+                    if (Caps.iconOverlay) {
                         val probe = vm.iconProbe
                         val testedTime = if (probe != null && probe.ts > 0L) {
                             android.text.format.DateUtils.getRelativeTimeSpanString(probe.ts, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString()

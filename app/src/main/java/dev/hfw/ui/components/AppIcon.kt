@@ -51,7 +51,7 @@ fun rememberBlurredAppIcon(app: AppItem): ImageBitmap? {
         if (hit != null) { bmp = hit; return@LaunchedEffect }
         val fresh = withContext(Dispatchers.IO) {
             val custom = if (app.iconRev > 0 && app.pkg != dev.hfw.Identity.PACKAGE) {
-                (sv.store.iconBytes(app.pkg, app.userId) ?: sv.store.iconBytes(app.pkg))
+                (sv.store.iconForProfile(app.pkg, app.userId))
                     ?.takeIf { it.second == app.iconRev }?.first?.let { IconCodec.decodePng(it) }
             } else null
             val src = custom ?: sv.catalog.original(app.key, 64) ?: return@withContext null
@@ -88,7 +88,9 @@ fun AppIcon(
         val hit = IconCache.cache.get(cacheKey)
         if (hit != null) { bmp = hit; return@LaunchedEffect }
         val fresh = withContext(Dispatchers.IO) {
-            val custom = if (app.iconRev > 0 && app.pkg != dev.hfw.Identity.PACKAGE) (sv.store.iconBytes(app.pkg, app.userId) ?: sv.store.iconBytes(app.pkg))?.takeIf { it.second == app.iconRev }?.first?.let { IconCodec.decodePng(it) } else null
+            val custom = if (app.iconRev > 0 && app.pkg != dev.hfw.Identity.PACKAGE) {
+                sv.store.iconForProfile(app.pkg, app.userId)?.takeIf { it.second == app.iconRev }?.first?.let { IconCodec.decodePng(it) }
+            } else null
             (custom ?: sv.catalog.original(app.key, px))?.asImageBitmap()
         }
         if (fresh != null) { IconCache.cache.put(cacheKey, fresh); bmp = fresh }

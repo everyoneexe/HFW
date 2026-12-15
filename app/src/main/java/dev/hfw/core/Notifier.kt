@@ -128,8 +128,8 @@ internal object Notifier {
 
     private val lastPulseNanos = ConcurrentHashMap<Int, Long>()
 
-    /** name/icon changes a launcher has not asked about yet: package -> uptime ms of the announcement. */
-    private val unconfirmed = ConcurrentHashMap<String, Long>()
+    /** name/icon changes a launcher has not asked about yet: (user, package) -> uptime ms of the announcement. */
+    private val unconfirmed = ConcurrentHashMap<Pair<Int, String>, Long>()
 
     fun reset() {
         lastPulseNanos.clear()
@@ -219,7 +219,7 @@ internal object Notifier {
         // changed through an overlay (Android 14+) reaches the launcher by itself, so waiting for an answer that never comes
         // only slowed the groups down and made every pulse announce the same packages again.
         val snap = StateStore.snapshot
-        pkgs.forEach { if (android.os.Build.VERSION.SDK_INT < 34 || snap.labelOf(it, userId) != null) unconfirmed[it] = now }
+        pkgs.forEach { if (android.os.Build.VERSION.SDK_INT < 34 || snap.labelOf(it, userId) != null) unconfirmed[userId to it] = now }
         val schedule: Boolean
         synchronized(pendingChanged) {
             val p = pendingChanged.getOrPut(userId) { Pending() }
@@ -258,8 +258,8 @@ internal object Notifier {
     }
 
     /** A launcher asked about [pkg] itself: it has seen the change. */
-    fun confirm(pkg: String) {
-        unconfirmed.remove(pkg)
+    fun confirm(userId: Int, pkg: String) {
+        unconfirmed.remove(userId to pkg)
     }
 
     /**
@@ -290,10 +290,11 @@ internal object Notifier {
             }
             val cutoff = android.os.SystemClock.uptimeMillis() - UNCONFIRMED_TTL_MS
             unconfirmed.entries.removeIf { it.value < cutoff }
-            val pending = unconfirmed.keys.filter { pkg ->
-                (snap.apps[pkg] != null || snap.labelOf(pkg, userId) != null || snap.icons[userId]?.get(pkg) != null) &&
+            // Resets may intentionally leave no current rule at all. Retry those too, while the package is still installed.
+            val pending = unconfirmed.keys.filter { (id, pkg) ->
+                id == userId && installedIn(ctx, pkg, userId) &&
                     (!hideSupported || !snap.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be)))
-            }
+            }.map { it.second }
             if (pending.isNotEmpty()) {
                 HealthLog.event("re-announcing ${pending.size} unconfirmed name/icon change(s) for user $userId")
                 deliverChanged(impl, profile, pending)

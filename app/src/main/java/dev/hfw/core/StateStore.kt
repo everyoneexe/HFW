@@ -92,7 +92,7 @@ internal object StateStore {
         val icons = LinkedHashMap<Int, Map<String, AppRule>>()
         for ((u, m) in base.icons) {
             val copy = LinkedHashMap(m)
-            Reducer.pruneTombstones(copy, now)
+            Reducer.pruneIconTombstones(copy, apps, now)
             if (copy.isNotEmpty()) icons[u] = copy
         }
         snapshot = base.copy(apps = apps, icons = icons)
@@ -168,7 +168,7 @@ internal object StateStore {
 
     /** Drops everything known about [pkg] (uninstall). User-scoped only when the package still exists for other users. */
     fun forget(pkg: String, userId: Int?): Update? {
-        val ops = if (userId == null) listOf(Op.Forget(pkg)) else listOf(Op.Hide(userId, pkg, null), Op.Name(pkg, null, userId), Op.Icon(pkg, 0L, userId))
+        val ops = if (userId == null) listOf(Op.Forget(pkg)) else listOf(Op.Hide(userId, pkg, null), Op.Name(pkg, null, userId), Op.Icon(pkg, 0L, userId, cleanup = true))
         return update(ops)
     }
 

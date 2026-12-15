@@ -22,13 +22,13 @@
 
 ## Features
 
-HFW hooks `system_server` rather than modifying target APKs, so app data, signatures, and updates stay intact.
+HFW hooks `system_server` and, for legacy icons, explicitly scoped launcher processes rather than modifying target APKs, so app data, signatures, and updates stay intact.
 
 | Feature | Android | Scope |
 |---|---|---|
 | Rename apps | 8+ (8-10 untested) | Global and per-profile |
 | Hide apps and Xposed modules | 11+ | Per-profile (8 configurable scopes) |
-| Change app icons | 14+ (requires SELinux module) | Global and per-profile (including system apps) |
+| Change app icons | 8+ | 8-13: scoped launcher hooks; 14+: global and per-profile overlays (SELinux module required) |
 | Backup and restore | 8+ | Full `.zip` export and import of rules, labels, and icons |
 
 - Supports Main, Work, Clone, and Private Space profiles.
@@ -58,7 +58,7 @@ Each app can use the global defaults from Settings or its own custom hide mask:
 Names and icons work like hiding: set them globally or per profile, and reset them at any time.
 
 - [x] **Rename** — give any app a new name; the original name is always shown inside HFW.
-- [x] **Icons** — one screen with three rows: the icon, a background and an optional themed layer. HFW resizes, crops and encodes the images for you. System apps are supported too. On Android 14+ this needs the bundled SELinux module.
+- [x] **Icons** — HFW resizes, crops and encodes the images for you. System apps are supported too. On Android 14+, install the bundled SELinux module; the icon screen has three rows (the icon, a background and an optional themed layer), and layered adaptive icons keep their adaptive foreground, background and themed layers. On Android 8-13, add your launcher to HFW's module scope and restart it; there you pick one image from the gallery (or reset it), and adaptive icons use that image as a flat icon unless they already carry layers.
 - [x] **Profiles** — change one profile only, or apply the name and icon to all profiles at once.
 - [x] **HFW's own icon** — build the icon from 25 soft background colors and a text style (opal gradient, black or white); every background takes every text style. The choice switches the launcher entry, so it works on every Android version without a module or SELinux.
 
@@ -67,13 +67,16 @@ For image sizes, layers, themed icons, apps that switch their own icon and HFW's
 ## Requirements
 
 - Root with **LSPosed** or **Vector** (libxposed API 101 or newer).
+- For custom icons on Android 8-13: the launcher must be selected in HFW's module scope. Target apps do not need to be scoped.
 - For custom icons on Android 14+: the bundled SELinux module (`hfw_sepolicy.zip`), exportable directly from the app.
+- Vector's modern `scope.list` is not API-qualified, so its recommended legacy launchers and Settings can also appear in the manager on Android 14+. They are unused there: process hooks are installed only on Android 8-13. The legacy manifest scope remains API-qualified through `values-v34`.
 
 ## Installation
 
 1. Install the HFW APK.
 2. Enable **HFW** in LSPosed/Vector with scope set to **System Framework**, then reboot (or hot-reload on API 102).
-3. *(Optional, for icon changes on Android 14+)* Open HFW, save the SELinux module zip, install it in your root manager (KernelSU / Magisk / APatch), and reboot.
+3. *(Optional, for icon changes on Android 8-13)* Add your launcher to HFW's module scope and restart the launcher. Do not scope the apps whose icons you want to change. Launcher-process hooks are not hot-reloaded; restart the launcher after an HFW update.
+4. *(Optional, for icon changes on Android 14+)* Open HFW, save the SELinux module zip, install it in your root manager (KernelSU / Magisk / APatch), and reboot.
 
 ## Notes
 
@@ -93,7 +96,7 @@ If needed, remove `/data/system/hfw/` to clear hook state.
 
 ## Removing HFW
 
-Do not just uninstall: custom icons are system overlays and stay on the phone until they are unregistered.
+Do not just uninstall: on Android 14+, custom icons are system overlays and stay on the phone until they are unregistered.
 
 1. Optional: **Settings → Back up**, to keep your rules.
 2. **Settings → Remove module**. Icons, names and hidden apps go back to normal and the module's data in `/data/system/hfw/` is deleted. The module stays loaded but inert until the next boot.

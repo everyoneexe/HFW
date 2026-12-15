@@ -135,16 +135,20 @@ internal class IconOverlays {
 
     private fun overlayManager(ctx: Context): Any? = ctx.getSystemService("overlay")
 
-    fun isEnabled(ctx: Context, pkg: String, user: UserHandle, scopedUserId: Int? = null): Boolean {
-        val a = api ?: return false
-        val om = overlayManager(ctx) ?: return false
-        val gi = a.getInfo ?: return false
-        val en = a.isEnabled ?: return false
+    /**
+     * Returns `true` if the overlay is enabled, `false` if it is confirmed disabled or absent,
+     * or `null` when the lookup itself fails (reflection error, service unreachable).
+     */
+    fun isEnabled(ctx: Context, pkg: String, user: UserHandle, scopedUserId: Int? = null): Boolean? {
+        val a = api ?: return null
+        val om = overlayManager(ctx) ?: return null
+        val gi = a.getInfo ?: return null
+        val en = a.isEnabled ?: return null
         return runCatching {
             val id = a.idCtor.newInstance("android", overlayName(pkg, scopedUserId))
-            val info = gi.invoke(om, id, user) ?: return false
+            val info = gi.invoke(om, id, user) ?: return false // absent → confirmed not enabled
             en.invoke(info) as Boolean
-        }.getOrDefault(false)
+        }.getOrNull() // null on exception → unknown
     }
 
     /** Builds (or rebuilds) the overlay for [pkg] from the icon the manager provides. Must run off the binder thread. */
@@ -226,6 +230,20 @@ internal class IconOverlays {
         }
     }
 
+    /** Enables or disables an overlay for one profile without unregistering it for the others. */
+    fun setEnabled(ctx: Context, pkg: String, user: UserHandle, scopedUserId: Int?, enabled: Boolean): Boolean {
+        if (!supported) return false
+        val a = api ?: return false
+        val om = overlayManager(ctx) ?: return false
+        return runCatching {
+            val id = a.idCtor.newInstance("android", overlayName(pkg, scopedUserId))
+            val tx = a.txBuilderCtor.newInstance()
+            a.txSetEnabled.invoke(tx, id, enabled, userIdOf(user, Runtime.be()))
+            a.commit.invoke(om, a.txBuild.invoke(tx))
+            true
+        }.onFailure { HealthLog.event("overlay enabled=$enabled failed for $pkg: ${root(it)}") }.getOrDefault(false)
+    }
+
     private fun enableEverywhere(ctx: Context, a: Api, om: Any, pkg: String, users: List<UserHandle>, scopedUserId: Int?, id: Any?, rev: Long, desc: String, recordVerification: Boolean = true): Outcome {
         if (recordVerification) lastResult = 1
         // the overlay is registered once for everybody; enabling is per user (personal profile, work profile, clones)
@@ -237,7 +255,7 @@ internal class IconOverlays {
                 val tx = a.txBuilderCtor.newInstance()
                 a.txSetEnabled.invoke(tx, id, true, uid)
                 a.commit.invoke(om, a.txBuild.invoke(tx))
-                if (a.getInfo != null && a.isEnabled != null && !isEnabled(ctx, pkg, user, scopedUserId)) {
+                if (a.getInfo != null && a.isEnabled != null && isEnabled(ctx, pkg, user, scopedUserId) != true) {
                     HealthLog.event("overlay not active for $pkg in user $uid (no idmap)")
                 } else {
                     enabledFor++
@@ -278,6 +296,7 @@ internal class IconOverlays {
     }
 
     fun remove(ctx: Context, pkg: String, scopedUserId: Int? = null) {
+        if (!supported) return
         val a = api ?: return
         val om = overlayManager(ctx) ?: return
         val identity = Binder.clearCallingIdentity()
@@ -663,6 +682,7 @@ internal class IconOverlays {
      * ones the ledger lost track of. Best effort through the OverlayManager API; never throws.
      */
     fun sweepLeftovers(ctx: Context, targets: Collection<String>): Sweep {
+        if (!supported) return Sweep(0, 0, false)
         val a = api ?: return Sweep(0, 0, false)
         val om = overlayManager(ctx) ?: return Sweep(0, 0, false)
         val identity = Binder.clearCallingIdentity()

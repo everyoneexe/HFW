@@ -251,7 +251,7 @@ object LauncherHook {
         // 3) launcher query signal: a full-list query schedules the pulse, a query for one package confirms a change
         if (role != Role.SYSTEM) {
             if (target.isNullOrEmpty()) Notifier.pulse(impl, user, userId)
-            else if (role == Role.LAUNCHER) Notifier.confirm(target)
+            else if (role == Role.LAUNCHER) Notifier.confirm(userId, target)
         }
 
         // 4) one pass: drop hidden entries (never for the system), then apply custom names/icons to the rest
