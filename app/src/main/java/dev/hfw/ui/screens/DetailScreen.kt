@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Bolt
@@ -579,7 +580,8 @@ private fun HideScopeCard(vm: HfwViewModel, app: AppItem, onToggleHide: (Boolean
     class Place(val flag: Int, val icon: ImageVector, val title: Int, val sub: Int)
     val places = listOf(
         Place(H.LAUNCHER, Icons.Rounded.Home, R.string.scope_launcher, R.string.scope_launcher_sub),
-        Place(H.SUGGESTIONS, Icons.Rounded.Search, R.string.scope_suggestions, R.string.scope_suggestions_sub),
+        Place(H.SUGGESTIONS, Icons.Rounded.AutoAwesome, R.string.scope_suggestions, R.string.scope_suggestions_sub),
+        Place(H.SEARCH, Icons.Rounded.Search, R.string.scope_search, R.string.scope_search_sub),
         Place(H.SHORTCUT_CONFIGS, Icons.Rounded.Tune, R.string.scope_shortcut_configs, R.string.scope_shortcut_configs_sub),
         Place(H.SHORTCUTS, Icons.Rounded.Bolt, R.string.scope_shortcuts, R.string.scope_shortcuts_sub),
         Place(H.INTENT_CHOOSER, Icons.AutoMirrored.Rounded.OpenInNew, R.string.scope_chooser, R.string.scope_chooser_sub),

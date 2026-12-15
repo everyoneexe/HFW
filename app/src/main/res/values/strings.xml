@@ -317,7 +317,9 @@
     <string name="scope_launcher">Launcher</string>
     <string name="scope_launcher_sub">App drawer and home screen</string>
     <string name="scope_suggestions">Suggestions</string>
-    <string name="scope_suggestions_sub">App suggestions and search</string>
+    <string name="scope_suggestions_sub">App suggestions</string>
+    <string name="scope_search">Search</string>
+    <string name="scope_search_sub">System settings and launcher search apps</string>
     <string name="scope_shortcut_configs">Shortcut setup</string>
     <string name="scope_shortcut_configs_sub">Shortcut and widget configuration screens</string>
     <string name="scope_shortcuts">Shortcuts</string>

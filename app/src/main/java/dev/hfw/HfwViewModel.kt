@@ -195,6 +195,9 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var hideSuggestions: Boolean
         get() = store.state.hideSuggestions.also { changes }
         set(v) { apply(listOf(Op.Auto(null, null, hideSuggestions = v))) }
+    var hideSearch: Boolean
+        get() = store.state.hideSearch.also { changes }
+        set(v) { apply(listOf(Op.Auto(null, null, hideSearch = v))) }
     var autoHideCategories: Int
         get() = store.state.autoHideCategories.also { changes }
         set(v) { apply(listOf(Op.Auto(null, null, autoHideCategories = withSystemBit(v)))); scanCategories() }
