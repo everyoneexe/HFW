@@ -254,7 +254,7 @@ internal object Coordinator {
             for ((id, pkgs) in nameSignals) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
         }
         val catUnion = before.autoHideCategories or after.autoHideCategories
-        if (impl != null && hideSupported && d.autoChanged && catUnion != 0) {
+        if (impl != null && hideSupported && d.autoChanged && dev.hfw.state.HideCategory.active(catUnion)) {
             val handledTransitioned = transitioned.toSet()
             val handledWidgets = widgetRefresh.toSet()
             val needModule = before.autoHide || after.autoHide

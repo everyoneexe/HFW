@@ -23,6 +23,7 @@ sealed class Op {
         val hideNotifications: Boolean? = null,
         val hideLauncher: Boolean? = null,
         val hideSuggestions: Boolean? = null,
+        val hideSearch: Boolean? = null,
         val autoHideCategories: Int? = null,
     ) : Op()
     data class Forget(val pkg: String) : Op()
@@ -64,6 +65,7 @@ object OpCodec {
                 op.hideNotifications?.let { put("nt", it) }
                 op.hideLauncher?.let { put("hl", it) }
                 op.hideSuggestions?.let { put("sg", it) }
+                op.hideSearch?.let { put("se", it) }
                 op.autoHideCategories?.let { put("cat", it) }
             }
             is Op.Forget -> { put("k", "f"); put("p", op.pkg) }
@@ -131,6 +133,7 @@ object OpCodec {
             if (o.has("nt")) o.getBoolean("nt") else null,
             if (o.has("hl")) o.getBoolean("hl") else null,
             if (o.has("sg")) o.getBoolean("sg") else null,
+            if (o.has("se")) o.getBoolean("se") else null,
             if (o.has("cat")) o.getInt("cat").takeIf { it in 0..dev.hfw.state.HideCategory.ALL } else null,
         )
         "f" -> o.getString("p").takeIf { Pkg.isValid(it) }?.let { Op.Forget(it) }

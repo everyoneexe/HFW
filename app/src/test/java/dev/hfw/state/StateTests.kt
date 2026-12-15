@@ -285,6 +285,21 @@ class StateTests {
     }
 
     @Test
+    fun categoryHidingSkipsSystemAppsUnlessIncluded() {
+        val sys = HideCategory.of(4, 1) // FLAG_SYSTEM, a social app
+        val updated = HideCategory.of(4, 1 or (1 shl 7)) // updated system app counts as a user app
+        assertTrue((sys and HideCategory.SYSTEM_APP) != 0)
+        assertEquals(HideCategory.SOCIAL, updated)
+        val off = StateData(autoHide = false, autoHideClone = false, autoHideCategories = HideCategory.SOCIAL)
+        val on = off.copy(autoHideCategories = HideCategory.SOCIAL or HideCategory.INCLUDE_SYSTEM)
+        assertFalse(off.shouldHide("com.example.sys", 0, false, sys))
+        assertTrue(on.shouldHide("com.example.sys", 0, false, sys))
+        assertTrue(off.shouldHide("com.example.upd", 0, false, updated))
+        assertFalse(HideCategory.active(HideCategory.INCLUDE_SYSTEM))
+        assertTrue(HideCategory.matches(HideCategory.SOCIAL, off.autoHideCategories))
+    }
+
+    @Test
     fun autoHideCategoriesMatchesAndRoundTrips() {
         assertEquals(HideCategory.GAME, HideCategory.of(0, 0))
         assertEquals(HideCategory.GAME, HideCategory.of(-1, 0x02000000))
@@ -308,6 +323,40 @@ class StateTests {
 
         assertNull(StateCodec.decodeText("""{"schema":1,"autoHideCategories":-1}""", strict = true))
         assertNull(StateCodec.decodeText("""{"schema":1,"autoHideCategories":${HideCategory.ALL + 1}}""", strict = true))
+    }
+
+    @Test
+    fun searchScopeIsSeparateFromSuggestions() {
+        val base = reduce(StateData(), Op.Hide(0, "com.example.chat", true))
+        assertTrue(base.shouldHideScope("com.example.chat", 0, false, HideScope.SEARCH))
+        assertTrue(base.shouldHideScope("com.example.chat", 0, false, HideScope.SUGGESTIONS))
+
+        val searchOff = reduce(base, Op.Auto(null, null, hideSearch = false))
+        assertFalse(searchOff.shouldHideScope("com.example.chat", 0, false, HideScope.SEARCH))
+        assertTrue(searchOff.shouldHideScope("com.example.chat", 0, false, HideScope.SUGGESTIONS))
+        assertEquals(0, searchOff.defaultHideMask() and HideScope.SEARCH)
+
+        val perApp = reduce(base, Op.HideScope(0, "com.example.chat", HideScope.LAUNCHER or HideScope.SEARCH))
+        assertTrue(perApp.shouldHideScope("com.example.chat", 0, false, HideScope.SEARCH))
+        assertFalse(perApp.shouldHideScope("com.example.chat", 0, false, HideScope.SUGGESTIONS))
+
+        val decodedReq = OpCodec.decode(OpCodec.encode(Request("r1", listOf(Op.Auto(null, null, hideSearch = false)))))
+        assertEquals(Op.Auto(null, null, hideSearch = false), decodedReq!!.ops.single())
+        val decodedState = StateCodec.decodeText(StateCodec.encodeText(searchOff), strict = true)
+        assertFalse(decodedState!!.hideSearch)
+        assertNotEquals(Canonical.hash(base), Canonical.hash(searchOff))
+    }
+
+    @Test
+    fun maskSavedBeforeTheSearchScopeFollowsSuggestionsIntoSearch() {
+        val old = """{"schema":1,"hideScopes":{"0":{"a.b":${HideScope.LAUNCHER or HideScope.SUGGESTIONS},"c.d":${HideScope.LAUNCHER}}}}"""
+        val migrated = StateCodec.decodeText(old, strict = true)!!
+        assertEquals(HideScope.LAUNCHER or HideScope.SUGGESTIONS or HideScope.SEARCH, migrated.hideScopes[0]!!["a.b"])
+        assertEquals(HideScope.LAUNCHER, migrated.hideScopes[0]!!["c.d"])
+
+        // A state that already knows the Search scope is taken as written.
+        val current = """{"schema":1,"hideSearch":true,"hideScopes":{"0":{"a.b":${HideScope.LAUNCHER or HideScope.SUGGESTIONS}}}}"""
+        assertEquals(HideScope.LAUNCHER or HideScope.SUGGESTIONS, StateCodec.decodeText(current, strict = true)!!.hideScopes[0]!!["a.b"])
     }
 
     private object Identityless { const val SELF = "dev.everyoneexe.hfw" }

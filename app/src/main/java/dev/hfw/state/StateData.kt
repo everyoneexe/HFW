@@ -40,7 +40,9 @@ object HideScope {
     const val SHARE_TARGETS = 1 shl 5
     const val WIDGETS = 1 shl 6
     const val NOTIFICATIONS = 1 shl 7
-    const val ALL = LAUNCHER or SUGGESTIONS or SHORTCUT_CONFIGS or SHORTCUTS or INTENT_CHOOSER or SHARE_TARGETS or WIDGETS or NOTIFICATIONS
+    /** The system settings search and the launcher search apps (not the launcher's own app list). */
+    const val SEARCH = 1 shl 8
+    const val ALL = LAUNCHER or SUGGESTIONS or SHORTCUT_CONFIGS or SHORTCUTS or INTENT_CHOOSER or SHARE_TARGETS or WIDGETS or NOTIFICATIONS or SEARCH
 }
 
 /**
@@ -56,13 +58,23 @@ object HideCategory {
     const val IMAGE = 1 shl 5
     const val MAPS = 1 shl 6
     const val NEWS = 1 shl 7
-    const val ALL = GAME or SOCIAL or PRODUCTIVITY or AUDIO or VIDEO or IMAGE or MAPS or NEWS
+    const val CATEGORIES = GAME or SOCIAL or PRODUCTIVITY or AUDIO or VIDEO or IMAGE or MAPS or NEWS
+    /** Set on an app's own mask when it is a built-in system app (not an updated one). Never part of the stored setting. */
+    const val SYSTEM_APP = 1 shl 8
+    /** Part of the stored setting: category hiding also applies to built-in system apps. Follows "Show system apps". */
+    const val INCLUDE_SYSTEM = 1 shl 9
+    /** Every bit the stored setting may carry. */
+    const val ALL = CATEGORIES or INCLUDE_SYSTEM
 
     private const val FLAG_IS_GAME = 0x02000000
+    private const val FLAG_SYSTEM = 1
+    private const val FLAG_UPDATED_SYSTEM_APP = 1 shl 7
 
     fun of(category: Int, flags: Int): Int {
-        if (category == 0 || (flags and FLAG_IS_GAME) != 0) return GAME
-        return when (category) {
+        val system = (flags and FLAG_SYSTEM) != 0 && (flags and FLAG_UPDATED_SYSTEM_APP) == 0
+        val marker = if (system) SYSTEM_APP else 0
+        if (category == 0 || (flags and FLAG_IS_GAME) != 0) return GAME or marker
+        return marker or when (category) {
             1 -> AUDIO
             2 -> VIDEO
             3 -> IMAGE
@@ -72,6 +84,15 @@ object HideCategory {
             7 -> PRODUCTIVITY
             else -> 0
         }
+    }
+
+    /** True when at least one category is switched on in the stored setting. */
+    fun active(enabled: Int): Boolean = (enabled and CATEGORIES) != 0
+
+    /** Does an app with [appMask] (from [of]) fall under the stored setting [enabled]? System apps only when [INCLUDE_SYSTEM] is on. */
+    fun matches(appMask: Int, enabled: Int): Boolean {
+        if ((appMask and enabled and CATEGORIES) == 0) return false
+        return (appMask and SYSTEM_APP) == 0 || (enabled and INCLUDE_SYSTEM) != 0
     }
 }
 
@@ -87,6 +108,7 @@ fun neutralState() = StateData(
     hideNotifications = false,
     hideLauncher = false,
     hideSuggestions = false,
+    hideSearch = false,
     autoHideCategories = 0,
 )
 
@@ -102,6 +124,7 @@ data class StateData(
     val hideNotifications: Boolean = false,
     val hideLauncher: Boolean = true,
     val hideSuggestions: Boolean = true,
+    val hideSearch: Boolean = true,
     val autoHideCategories: Int = 0,
     val hide: Map<Int, Map<String, Boolean>> = emptyMap(),
     val hideScopes: Map<Int, Map<String, Int>> = emptyMap(),
@@ -115,7 +138,7 @@ data class StateData(
         if (pkg == Identity.PACKAGE) return false // the manager is never auto-hidden
         val profileAllowed = userId == 0 || autoHideClone
         val byModule = isModule && autoHide && profileAllowed
-        val byCategory = (autoHideCategories and categoryMask) != 0 && profileAllowed
+        val byCategory = HideCategory.matches(categoryMask, autoHideCategories) && profileAllowed
         return byModule || byCategory
     }
 
@@ -123,6 +146,7 @@ data class StateData(
         var mask = 0
         if (hideLauncher) mask = mask or HideScope.LAUNCHER
         if (hideSuggestions) mask = mask or HideScope.SUGGESTIONS
+        if (hideSearch) mask = mask or HideScope.SEARCH
         if (hideShortcutConfigs) mask = mask or HideScope.SHORTCUT_CONFIGS
         if (hideShortcuts) mask = mask or HideScope.SHORTCUTS
         if (hideIntentChooser) mask = mask or HideScope.INTENT_CHOOSER
@@ -143,6 +167,7 @@ data class StateData(
         val globalAllowed = when (scope) {
             HideScope.LAUNCHER -> hideLauncher
             HideScope.SUGGESTIONS -> hideSuggestions
+            HideScope.SEARCH -> hideSearch
             HideScope.INTENT_CHOOSER -> hideIntentChooser
             HideScope.SHORTCUTS -> hideShortcuts
             HideScope.SHORTCUT_CONFIGS -> hideShortcutConfigs
@@ -169,7 +194,7 @@ data class StateData(
         val explicit = hide[userId].orEmpty()
         for ((pkg, h) in explicit) if (h && pkg !in scoped) out.add(pkg)
         for (pkg in detectedModules) if (pkg !in scoped && pkg !in explicit && shouldHide(pkg, userId, true)) out.add(pkg)
-        if (autoHideCategories != 0 && (userId == 0 || autoHideClone)) {
+        if (HideCategory.active(autoHideCategories) && (userId == 0 || autoHideClone)) {
             for (pkg in categoryPackages) if (pkg !in scoped && pkg !in explicit && pkg != Identity.PACKAGE) out.add(pkg)
         }
         return out.toList()

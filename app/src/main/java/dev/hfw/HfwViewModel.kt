@@ -3,6 +3,7 @@ package dev.hfw
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import dev.hfw.state.LayeredIcon
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,12 +18,24 @@ import dev.hfw.app.ImportFailure
 import dev.hfw.app.ImportResult
 import dev.hfw.app.Services
 import dev.hfw.app.Syncer
+import android.os.Build
+import dev.hfw.app.GlyphColor
 import dev.hfw.app.IconCodec
 import dev.hfw.app.LegacyIconHealth
+import dev.hfw.app.PackIconStyler
+import dev.hfw.app.PackStyle
+import dev.hfw.app.TilePolicy
+import dev.hfw.app.IconPackInfo
+import dev.hfw.app.IconPlan
+import dev.hfw.app.PackApp
+import dev.hfw.app.PackMatch
+import dev.hfw.app.PackMatcher
+import dev.hfw.app.PackPlan
 import dev.hfw.data.ActivityEntry
 import dev.hfw.data.ActivityKind
 import dev.hfw.data.AppFilter
-import dev.hfw.data.AppIconPreset
+import dev.hfw.data.AppIcon
+import dev.hfw.data.AppIcons
 import dev.hfw.data.AppItem
 import dev.hfw.data.AppProfile
 import dev.hfw.data.AppSort
@@ -47,6 +60,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -130,13 +144,9 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var palette: Int get() = _palette; set(v) { _palette = v; prefs.palette = v }
     private var _customColor by mutableStateOf(prefs.customColor)
     var customColor: Int get() = _customColor; set(v) { _customColor = v; prefs.customColor = v }
-    private var _appIconPreset by mutableStateOf(prefs.appIconPreset)
-    val appIconPreset: AppIconPreset get() = _appIconPreset
-    private var _appIconNoBg by mutableStateOf(prefs.appIconNoBg)
-    val appIconNoBg: Boolean get() = _appIconNoBg
-    var customIconBg by mutableStateOf(prefs.customIconBg)
-    var customIconOutline by mutableStateOf(prefs.customIconOutline)
-    var customIconFill by mutableStateOf(prefs.customIconFill)
+    /** The icon the launcher shows. The package manager's enabled alias is the one truth, nothing is saved beside it. */
+    private var _appIcon by mutableStateOf(readCurrentIcon())
+    val appIcon: AppIcon get() = _appIcon
     private val iconMutex = Mutex()
     private var _reduce by mutableStateOf(prefs.reduceMotion)
     var reduceMotion: Boolean get() = _reduce; set(v) { _reduce = v; prefs.reduceMotion = v }
@@ -151,13 +161,9 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     private var _sort by mutableStateOf(prefs.sort)
     var sort: AppSort get() = _sort; set(v) { _sort = v; prefs.sort = v }
 
-    private var _advanced by mutableStateOf(prefs.advancedMode)
-    /** Shows the per-app hide scope (Detail) and the default scope switches (Settings). */
-    var advancedMode: Boolean get() = _advanced; set(v) { _advanced = v; prefs.advancedMode = v }
-
     private var _showSystem by mutableStateOf(prefs.showSystemApps)
     /** System apps are not listed unless this is on (the switch in the sort menu). */
-    var showSystemApps: Boolean get() = _showSystem; set(v) { _showSystem = v; prefs.showSystemApps = v }
+    var showSystemApps: Boolean get() = _showSystem; set(v) { _showSystem = v; prefs.showSystemApps = v; syncSystemCategories(); scanCategories() }
     private var _sysWarn by mutableStateOf(prefs.systemWarningAccepted)
     /** True once the user confirmed the risk warning of that switch; cancelling leaves it false, so it is shown again. */
     var systemWarningAccepted: Boolean get() = _sysWarn; set(v) { _sysWarn = v; prefs.systemWarningAccepted = v }
@@ -196,9 +202,102 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var hideSuggestions: Boolean
         get() = store.state.hideSuggestions.also { changes }
         set(v) { apply(listOf(Op.Auto(null, null, hideSuggestions = v))) }
+    var hideSearch: Boolean
+        get() = store.state.hideSearch.also { changes }
+        set(v) { apply(listOf(Op.Auto(null, null, hideSearch = v))) }
     var autoHideCategories: Int
         get() = store.state.autoHideCategories.also { changes }
-        set(v) { apply(listOf(Op.Auto(null, null, autoHideCategories = v))) }
+        set(v) { apply(listOf(Op.Auto(null, null, autoHideCategories = withSystemBit(v)))); scanCategories() }
+
+    /** Category hiding reaches built-in system apps only while "Show system apps" is on; the hook reads that from this bit. */
+    private fun withSystemBit(v: Int): Int = when {
+        !dev.hfw.state.HideCategory.active(v) -> 0
+        _showSystem -> v or dev.hfw.state.HideCategory.INCLUDE_SYSTEM
+        else -> v and dev.hfw.state.HideCategory.INCLUDE_SYSTEM.inv()
+    }
+
+    private fun syncSystemCategories() {
+        val cur = store.state.autoHideCategories
+        val want = withSystemBit(cur)
+        if (want != cur) apply(listOf(Op.Auto(null, null, autoHideCategories = want)))
+    }
+
+    /** done / total while apps are being sorted into categories through Google Play, otherwise null. */
+    var categoryScan by mutableStateOf<Pair<Int, Int>?>(null); private set
+    var categoryScanFailed by mutableStateOf(false); private set
+    private var scanJob: Job? = null
+
+    /**
+     * Sorts apps into categories with Google Play's data (when network access is on) and turns the result into hide or show
+     * rules the hook already understands. The hook only knows Android's own category, so where Play disagrees with it the app
+     * writes an explicit rule and remembers it ([Prefs.playHides]) to take it back when the choice changes. A rule the person
+     * made themselves is never touched.
+     */
+    private var scanGen = 0
+
+    fun scanCategories() {
+        scanJob?.cancel()
+        val gen = ++scanGen
+        scanJob = viewModelScope.launch {
+            try {
+                val enabled = store.state.autoHideCategories
+                val items = entries.filter { it.pkg != Identity.PACKAGE }
+                val play = HashMap<String, Int>()
+                categoryScanFailed = false
+                if (dev.hfw.state.HideCategory.active(enabled)) {
+                    val pkgs = items.map { it.pkg }.distinct()
+                    val online = prefs.networkAccess
+                    if (online) categoryScan = 0 to pkgs.size
+                    try {
+                        var done = 0
+                        for (chunk in pkgs.chunked(30)) {
+                            play.putAll(withContext(Dispatchers.IO) { sv.playCategories.categories(chunk) })
+                            done += chunk.size
+                            if (online) categoryScan = done to pkgs.size
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        categoryScanFailed = true
+                    }
+                    // A failed lookup confirms nothing: leave every rule as it is instead of undoing them for lack of data.
+                    if (categoryScanFailed) return@launch
+                }
+                val s = store.state
+                val auto = StateData(autoHide = s.autoHide, autoHideClone = s.autoHideClone, autoHideCategories = enabled)
+                val tracked = prefs.playHides
+                val ops = ArrayList<Op>()
+                val next = HashMap<String, Boolean>()
+                val observed = HashSet<String>()
+                for (e in items) {
+                    val key = "${e.userId}:${e.pkg}"
+                    observed += key
+                    val explicit = s.hide[e.userId]?.get(e.pkg)
+                    val owned = explicit != null && explicit == tracked[key]
+                    if (explicit != null && !owned) continue // the person's own choice always wins
+                    val system = e.categoryMask and dev.hfw.state.HideCategory.SYSTEM_APP
+                    // The same decision the hook makes without an explicit rule, so module and profile rules are respected.
+                    val local = auto.shouldHide(e.pkg, e.userId, e.isModule, e.categoryMask)
+                    val want = auto.shouldHide(e.pkg, e.userId, e.isModule, play[e.pkg]?.let { it or system } ?: e.categoryMask)
+                    if (want != local) {
+                        if (explicit != want) ops += Op.Hide(e.userId, e.pkg, want)
+                        next[key] = want
+                    } else if (owned) {
+                        ops += Op.Hide(e.userId, e.pkg, null)
+                    }
+                }
+                // Rules of apps this scan did not see (another profile, an incomplete list) keep their owner while they still exist.
+                for ((key, hidden) in tracked) {
+                    if (key in observed) continue
+                    val user = key.substringBefore(':').toIntOrNull() ?: continue
+                    if (s.hide[user]?.get(key.substringAfter(':')) == hidden) next[key] = hidden
+                }
+                if (ops.isEmpty() || apply(ops, fromScan = true)) prefs.playHides = next
+            } finally {
+                if (gen == scanGen) categoryScan = null
+            }
+        }
+    }
 
     fun toggleAutoHideCategory(flag: Int) {
         autoHideCategories = store.state.autoHideCategories xor flag
@@ -209,12 +308,19 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         updateLegacyIconHealth()
+        viewModelScope.launch(Dispatchers.IO) {
+            iconMutex.withLock {
+                ensureLauncherAlias()
+                resetOwnIconColors() // drop the colour overlay older builds put on the app's own icon
+            }
+        }
         viewModelScope.launch {
             store.changes.collect {
                 changes = it
                 rebuild()
                 pending = store.pendingCount
                 updateLegacyIconHealth()
+                syncSystemCategories()
             }
         }
         viewModelScope.launch { syncer.link.collect { link = it; updateUpdateState(); updateIconHealth() } }
@@ -361,6 +467,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 rebuild()
                 updateLegacyIconHealth()
                 loaded = true
+                scanCategories()
             } catch (_: Throwable) {
                 // Keep the UI responsive and say so: without this the first load would stay on the loading state for good.
                 _messages.trySend(R.string.msg_refresh_failed)
@@ -531,6 +638,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         clearSelection()
         if (batch.isEmpty()) { _messages.trySend(R.string.msg_bulk_nothing); return }
         if (apply(batch, extraIcons = extraIcons)) {
+            if (action == BulkAction.RESET_ICON || action == BulkAction.RESET_ALL) untagPackIcons(items)
             touched.take(5).forEach { (kind, item) -> log(kind, item) }
             _messages.trySend(R.string.msg_bulk_done)
         }
@@ -560,9 +668,18 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         ops: List<Op>,
         icon: Pair<String, ByteArray>? = null,
         extraIcons: List<Pair<String, ByteArray>> = emptyList(),
+        fromScan: Boolean = false,
     ): Boolean {
         val ok = store.apply(ops, icon, extraIcons)
         if (!ok) _messages.trySend(R.string.msg_save_failed) else syncer.syncAsync()
+        if (ok && !fromScan) {
+            // A hide or show the person asks for is theirs from now on, even where it matches what a category scan wrote.
+            val own = prefs.playHides
+            if (own.isNotEmpty()) {
+                val mine = ops.filterIsInstance<Op.Hide>().map { "${it.user}:${it.pkg}" }.filter { it in own }
+                if (mine.isNotEmpty()) prefs.playHides = own - mine.toSet()
+            }
+        }
         return ok
     }
 
@@ -669,18 +786,457 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 icons.add("${t.userId}:${t.pkg}" to png)
             }
             if (apply(ops, extraIcons = icons)) {
+                untagPackIcons(targets(item, allProfiles))
                 log(ActivityKind.ICON_CHANGED, item)
                 watchOverlay()
             }
         }
     }
 
-    private fun reconcileOwnIconPreset(pkg: String) {
-        if (pkg != Identity.PACKAGE) return
-        val ownUser = android.os.Process.myUid() / 100_000
-        if ((store.state.iconRuleOf(Identity.PACKAGE, ownUser)?.iconRev ?: 0L) == 0L) {
-            _appIconPreset = AppIconPreset.DEFAULT
-            prefs.appIconPreset = AppIconPreset.DEFAULT
+    /** Reads icon packs for the Change icon sheet. */
+    val iconPackRepo = dev.hfw.app.IconPackRepo(application)
+
+    /** The icon an app wears now, split into the sheet's rows, so changing one row does not start from nothing. */
+    class CurrentIcon(val flat: Uri, val layered: Boolean, val fg: Uri?, val bg: Uri?, val bgColor: Int?, val mono: Uri?)
+
+    /** The icon a pack would give an app, split into the sheet's rows, for an app that has no icon of its own change yet. */
+    suspend fun packIconFor(pack: String, drawable: String): CurrentIcon? = withContext(Dispatchers.IO) {
+        try {
+            val f = iconPackRepo.export(pack, drawable) ?: return@withContext null
+            val flat = f.flat ?: f.foreground ?: return@withContext null
+            CurrentIcon(flat, f.flat == null, f.foreground, f.background, f.backgroundColor, f.monochrome)
+        } catch (_: Throwable) { null }
+    }
+
+    suspend fun currentIcon(item: AppItem): CurrentIcon? = withContext(Dispatchers.IO) {
+        try {
+            val bytes = (store.iconBytes(item.pkg, item.userId) ?: store.iconBytes(item.pkg))?.first ?: return@withContext null
+            val dir = java.io.File(getApplication<Application>().cacheDir, "iconcur").apply { mkdirs() }
+            dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 10 * 60_000L }?.forEach { it.delete() }
+            val stamp = System.nanoTime()
+            fun save(b: ByteArray?, part: String): Uri? {
+                b ?: return null
+                val f = java.io.File(dir, "${stamp}_$part.png")
+                f.writeBytes(b)
+                return Uri.fromFile(f)
+            }
+            val layers = LayeredIcon.read(bytes)
+            CurrentIcon(
+                flat = save(bytes, "flat") ?: return@withContext null,
+                layered = layers != null,
+                fg = save(layers?.fg, "fg"),
+                bg = if (layers?.bgColor == null) save(layers?.bg, "bg") else null,
+                bgColor = layers?.bgColor,
+                mono = save(layers?.mono, "mono"),
+            )
+        } catch (_: Throwable) { null }
+    }
+
+    // ---- icon packs: default pack, fallbacks, bulk apply --------------------------------------------------------
+
+    var defaultPack by mutableStateOf(prefs.defaultPack); private set
+    var fallbackPacks by mutableStateOf(prefs.fallbackPacks); private set
+    var manualPacks by mutableStateOf(prefs.manualPacks); private set
+    init { iconPackRepo.manualPacks = manualPacks }
+    var packStyle by mutableStateOf(prefs.packStyle); private set
+    var packStyleColor by mutableStateOf(prefs.packStyleColor); private set
+
+    var packTilePolicy by mutableStateOf(prefs.packTilePolicy); private set
+    fun choosePackTilePolicy(p: TilePolicy) { packTilePolicy = p; prefs.packTilePolicy = p }
+
+    fun choosePackStyle(style: PackStyle) { packStyle = style; prefs.packStyle = style }
+    fun choosePackStyleColor(color: Int) { packStyleColor = color; prefs.packStyleColor = color }
+
+    private val packEncoder = dev.hfw.app.PackIconEncoder(application, iconPackRepo)
+
+    /** Where the "is there a newer release?" check stands. */
+    sealed interface AppUpdate {
+        data object Idle : AppUpdate
+        data object Checking : AppUpdate
+        data object UpToDate : AppUpdate
+        data object Failed : AppUpdate
+        class Downloading(val percent: Int) : AppUpdate
+        class Available(val tag: String, val url: String) : AppUpdate
+    }
+
+    /** Master switch for everything that talks to the internet. Off until the person turns it on. */
+    var networkAccess by mutableStateOf(prefs.networkAccess); private set
+    fun chooseNetworkAccess(on: Boolean) {
+        networkAccess = on
+        prefs.networkAccess = on
+        if (!on) {
+            // Turning access off stops what is already running: a download, an update lookup and a category lookup.
+            updateJob?.cancel()
+            scanJob?.cancel()
+            categoryScan = null
+            if (appUpdate is AppUpdate.Checking || appUpdate is AppUpdate.Downloading) appUpdate = AppUpdate.Idle
+        }
+        if (on && updateCheck) checkForUpdate(auto = true)
+        scanCategories()
+    }
+
+    var updateCheck by mutableStateOf(prefs.updateCheck); private set
+    var appUpdate by mutableStateOf<AppUpdate>(
+        prefs.updateFound.split('\t').takeIf { it.size == 2 && dev.hfw.app.Versions.parse(it[0])?.let { t -> dev.hfw.app.Versions.parse(BuildConfig.VERSION_NAME)?.let { c -> dev.hfw.app.Versions.isNewer(t, c) } } == true }
+            ?.let { AppUpdate.Available(it[0], it[1]) } ?: AppUpdate.Idle,
+    ); private set
+
+    fun chooseUpdateCheck(on: Boolean) {
+        updateCheck = on
+        prefs.updateCheck = on
+        if (on) checkForUpdate()
+    }
+
+    /** One request to GitHub; from the button it runs whenever asked, on its own only when allowed and not more than once a day. */
+    fun checkForUpdate(auto: Boolean = false) {
+        if (!prefs.networkAccess) return
+        if (appUpdate is AppUpdate.Checking || appUpdate is AppUpdate.Downloading) return
+        if (auto && (!prefs.updateCheck || System.currentTimeMillis() - prefs.updateCheckedAt < 24 * 3_600_000L)) return
+        appUpdate = AppUpdate.Checking
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { dev.hfw.app.UpdateChecker.check(BuildConfig.VERSION_NAME) }
+            if (r !is dev.hfw.app.UpdateResult.Failed) prefs.updateCheckedAt = System.currentTimeMillis()
+            appUpdate = when (r) {
+                is dev.hfw.app.UpdateResult.Available -> { prefs.updateFound = "${r.tag}\t${r.url}"; AppUpdate.Available(r.tag, r.url) }
+                dev.hfw.app.UpdateResult.UpToDate -> { prefs.updateFound = ""; AppUpdate.UpToDate }
+                dev.hfw.app.UpdateResult.Failed -> AppUpdate.Failed
+            }
+        }
+    }
+
+    /** Downloads the newest release APK from this project's GitHub page and hands it to the system installer. */
+    private var updateJob: Job? = null
+
+    fun installUpdate() {
+        if (!prefs.networkAccess || appUpdate is AppUpdate.Downloading || appUpdate is AppUpdate.Checking) return
+        val ctx = getApplication<Application>()
+        if (!dev.hfw.app.UpdateInstaller.mayInstall(ctx)) {
+            dev.hfw.app.UpdateInstaller.openInstallPermission(ctx)
+            _messages.trySend(R.string.update_allow_install)
+            return
+        }
+        updateJob = viewModelScope.launch {
+            appUpdate = AppUpdate.Checking
+            val found = withContext(Dispatchers.IO) { dev.hfw.app.UpdateChecker.check(BuildConfig.VERSION_NAME) }
+            if (!prefs.networkAccess) { appUpdate = AppUpdate.Idle; return@launch }
+            if (found !is dev.hfw.app.UpdateResult.Available) {
+                appUpdate = if (found is dev.hfw.app.UpdateResult.UpToDate) AppUpdate.UpToDate else AppUpdate.Failed
+                return@launch
+            }
+            val available = AppUpdate.Available(found.tag, found.url)
+            val asset = found.apk
+            if (asset == null) {
+                appUpdate = available
+                _messages.trySend(R.string.update_no_apk)
+                return@launch
+            }
+            appUpdate = AppUpdate.Downloading(0)
+            val file = withContext(Dispatchers.IO) {
+                dev.hfw.app.UpdateInstaller.download(ctx, asset, keepGoing = { isActive && prefs.networkAccess }) { p ->
+                    if (appUpdate is AppUpdate.Downloading) appUpdate = AppUpdate.Downloading(p)
+                }
+            }
+            if (!prefs.networkAccess) { appUpdate = AppUpdate.Idle; return@launch }
+            appUpdate = if (file == null) AppUpdate.Failed else available
+            if (file != null) dev.hfw.app.UpdateInstaller.install(ctx, file)
+        }
+    }
+
+    // Declared after the state it touches: initializers run in order, so this must stay below `appUpdate` and `updateCheck`.
+    init { checkForUpdate(auto = true) }
+
+    /** Small pictures of what a few of the planned icons look like in [style], for the style sheet. */
+    suspend fun packStylePreview(style: PackStyle, color: Int, tiles: TilePolicy): List<android.graphics.Bitmap> = withContext(Dispatchers.IO) {
+        val plan = packPlan ?: return@withContext emptyList()
+        val every = maxOf(1, plan.matches.size / 6)
+        plan.matches.filterIndexed { i, _ -> i % every == 0 }.take(6).mapNotNull { m ->
+            encodePackIcon(m.pack, m.drawable, 128, style, color, tiles)?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+        }
+    }
+    var packPlan by mutableStateOf<PackPlan?>(null); private set
+    var packExcluded by mutableStateOf(prefs.packExcluded); private set
+    var packPlanning by mutableStateOf(false); private set
+    /** done / total while a bulk apply runs, otherwise null. */
+    var packProgress by mutableStateOf<Pair<Int, Int>?>(null); private set
+    val packIconCount: Int get() = packTags.size
+    private var packTags by mutableStateOf(prefs.packIcons)
+
+    /** A hand-made icon or a reset ends the pack icon on those apps. */
+    private fun untagPackIcons(items: List<AppItem>) {
+        val keys = items.map { "${it.userId}:${it.pkg}" }.toSet()
+        if (keys.none { it in packTags }) return
+        packTags = packTags - keys
+        prefs.packIcons = packTags
+    }
+
+    suspend fun installedPacks(): List<IconPackInfo> = withContext(Dispatchers.IO) { iconPackRepo.installedPacks(manualPacks) }
+
+    suspend fun installedAppsForPackPicker(): List<IconPackInfo> = withContext(Dispatchers.IO) { iconPackRepo.installedApps() }
+
+    fun packLabel(pkg: String?): String? = pkg?.let {
+        try { getApplication<Application>().packageManager.getApplicationInfo(it, 0).loadLabel(getApplication<Application>().packageManager).toString() } catch (_: Throwable) { null }
+    }
+
+    /** Moves a fallback pack one place up (-1) or down (+1) in the order the fallbacks are asked. */
+    fun moveFallbackPack(pkg: String, by: Int) {
+        val list = fallbackPacks.toMutableList()
+        val at = list.indexOf(pkg)
+        val to = at + by
+        if (at < 0 || to !in list.indices) return
+        list.add(to, list.removeAt(at))
+        chooseFallbackPacks(list)
+    }
+
+    fun chooseDefaultPack(pkg: String?) {
+        defaultPack = pkg
+        prefs.defaultPack = pkg
+        chooseFallbackPacks(fallbackPacks)
+        packPlan = null
+    }
+
+    fun chooseFallbackPacks(list: List<String>) {
+        val clean = PackMatcher.cleanFallbacks(defaultPack, list)
+        fallbackPacks = clean
+        prefs.fallbackPacks = clean
+        packPlan = null
+    }
+
+    /** Adds an installed app as an icon pack. False when it holds no readable icon list. */
+    suspend fun addManualPack(pkg: String): Boolean {
+        val readable = withContext(Dispatchers.IO) { iconPackRepo.isReadablePack(pkg) }
+        if (!readable) return false
+        manualPacks = manualPacks + pkg
+        prefs.manualPacks = manualPacks
+        iconPackRepo.manualPacks = manualPacks
+        return true
+    }
+
+    fun removeManualPack(pkg: String) {
+        manualPacks = manualPacks - pkg
+        prefs.manualPacks = manualPacks
+        iconPackRepo.manualPacks = manualPacks
+        if (defaultPack == pkg) chooseDefaultPack(null)
+        chooseFallbackPacks(fallbackPacks - pkg)
+    }
+
+    private var planJob: kotlinx.coroutines.Job? = null
+
+    /** Works out, without changing anything, which apps the packs would give an icon to. A newer call replaces a running one. */
+    fun computePackPlan() {
+        val order = listOfNotNull(defaultPack) + fallbackPacks
+        planJob?.cancel()
+        if (order.isEmpty()) { packPlanning = false; return }
+        packPlanning = true
+        planJob = viewModelScope.launch {
+            try {
+                val tags = packTags
+                val excludedNow = packExcluded
+                val items = apps.filter { Caps.icon && !it.lookProtected }
+                val plan = withContext(Dispatchers.IO) {
+                    PackMatcher.plan(
+                        items.map { PackApp("${it.userId}:${it.pkg}", it.pkg) },
+                        order,
+                        { pack, pkg -> iconPackRepo.suggestion(pack, pkg) },
+                        { key -> items.any { "${it.userId}:${it.pkg}" == key && it.iconChanged } && key !in tags },
+                        { key -> key in excludedNow },
+                    )
+                }
+                // the choice of packs may have changed while this ran; that call has started its own run
+                if (!isActive) return@launch
+                packPlan = plan
+            } finally {
+                if (planJob === coroutineContext[Job]) packPlanning = false
+            }
+        }
+    }
+
+    /** Switches one app on or off in the pack list. The open plan is patched in place, so the list does not reload. */
+    fun togglePackExcluded(key: String) {
+        val plan = packPlan
+        val off = key !in packExcluded
+        packExcluded = if (off) packExcluded + key else packExcluded - key
+        prefs.packExcluded = packExcluded
+        if (plan == null) return
+        val perPack = LinkedHashMap(plan.perPack)
+        if (off) {
+            val m = plan.matches.firstOrNull { it.key == key } ?: return
+            perPack[m.pack] = ((perPack[m.pack] ?: 1) - 1).coerceAtLeast(0)
+            packPlan = PackPlan(plan.matches - m, plan.unmatched, plan.skipped, perPack, plan.excluded + m)
+        } else {
+            val m = plan.excluded.firstOrNull { it.key == key } ?: return
+            perPack[m.pack] = (perPack[m.pack] ?: 0) + 1
+            packPlan = PackPlan(plan.matches + m, plan.unmatched, plan.skipped, perPack, plan.excluded - m)
+        }
+    }
+
+    private fun encodePackIcon(pack: String, drawable: String, px: Int, style: PackStyle = packStyle, fixed: Int = packStyleColor, tiles: TilePolicy = packTilePolicy): ByteArray? =
+        packEncoder.encode(pack, drawable, px, style, fixed, tiles, pack in packSquare)
+
+    /** Packs whose icons sit on a rounded square tile; set per pack in the Icon style sheet. */
+    var packSquare by mutableStateOf(prefs.packSquare); private set
+    fun choosePackSquare(pack: String, on: Boolean) {
+        packSquare = if (on) packSquare + pack else packSquare - pack
+        prefs.packSquare = packSquare
+    }
+
+    /**
+     * Applies the planned icons in batches. Icons the pack no longer supplies (a changed default pack, a pack that dropped an
+     * app) go back to the app's own. Hand-picked icons are never in the plan.
+     */
+    fun applyPackPlan() {
+        val plan = packPlan ?: return
+        if (packProgress != null) return
+        val total = plan.matches.size
+        packProgress = 0 to total
+        viewModelScope.launch {
+            val tags = HashMap(packTags)
+            val px = prefs.iconSize.px
+            var done = 0
+            var failed = 0
+            // Apps switched off in the list are left exactly as they are, so they are neither planned nor taken back.
+            val stale = tags.keys - plan.matches.map { it.key }.toSet() - plan.excluded.map { it.key }.toSet()
+            // The plan may be old: an icon chosen by hand since then must not be overwritten.
+            val handPicked = apps.filter { it.iconChanged && "${it.userId}:${it.pkg}" !in tags }.mapTo(HashSet()) { "${it.userId}:${it.pkg}" }
+            for (chunk in plan.matches.filter { it.key !in handPicked }.chunked(PACK_BATCH)) {
+                val ops = ArrayList<Op>()
+                val icons = ArrayList<Pair<String, ByteArray>>()
+                val taken = ArrayList<PackMatch>()
+                withContext(Dispatchers.IO) {
+                    for (m in chunk) {
+                        val user = m.key.substringBefore(':').toIntOrNull() ?: continue
+                        val png = encodePackIcon(m.pack, m.drawable, px)
+                        if (png == null) { failed++; continue }
+                        ops.add(Op.Icon(m.pkg, store.nextIconRev(m.pkg, user), user))
+                        icons.add(m.key to png)
+                        taken.add(m)
+                    }
+                }
+                if (ops.isNotEmpty()) {
+                    if (apply(ops, extraIcons = icons)) {
+                        taken.forEach { tags[it.key] = it.pack }
+                        prefs.packIcons = tags // saved with each batch, so an interruption keeps what was applied
+                    } else {
+                        failed += taken.size
+                    }
+                }
+                done += chunk.size
+                packProgress = done to total
+            }
+            for (chunk in stale.chunked(PACK_BATCH)) {
+                val ops = ArrayList<Op>()
+                val icons = ArrayList<Pair<String, ByteArray>>()
+                for (key in chunk) {
+                    val user = key.substringBefore(':').toIntOrNull() ?: continue
+                    addIconResetOps(key.substringAfter(':'), setOf(user), ops, icons)
+                }
+                if (ops.isNotEmpty()) {
+                    if (apply(ops.distinct(), extraIcons = icons)) {
+                        chunk.forEach { tags.remove(it) }
+                        prefs.packIcons = tags
+                    } else {
+                        failed += chunk.size
+                    }
+                }
+            }
+            packTags = tags
+            prefs.packIcons = tags
+            packProgress = null
+            packPlan = null
+            watchOverlay()
+            _messages.trySend(if (failed == 0) R.string.msg_pack_done else R.string.msg_pack_partial)
+        }
+    }
+
+    /** Takes back every icon a pack supplied. Icons chosen by hand stay. */
+    fun removePackIcons() {
+        if (packProgress != null) return
+        val keys = packTags.keys.toList()
+        if (keys.isEmpty()) return
+        packProgress = 0 to keys.size
+        viewModelScope.launch {
+            val tags = HashMap(packTags)
+            var done = 0
+            var failed = 0
+            for (chunk in keys.chunked(PACK_BATCH)) {
+                val ops = ArrayList<Op>()
+                val icons = ArrayList<Pair<String, ByteArray>>()
+                for (key in chunk) {
+                    val user = key.substringBefore(':').toIntOrNull() ?: continue
+                    addIconResetOps(key.substringAfter(':'), setOf(user), ops, icons)
+                }
+                if (ops.isNotEmpty()) {
+                    if (apply(ops.distinct(), extraIcons = icons)) {
+                        chunk.forEach { tags.remove(it) }
+                        prefs.packIcons = tags
+                    } else {
+                        failed += chunk.size
+                    }
+                }
+                done += chunk.size
+                packProgress = done to keys.size
+            }
+            packTags = tags
+            prefs.packIcons = tags
+            packProgress = null
+            packPlan = null
+            _messages.trySend(if (failed == 0) R.string.msg_pack_removed else R.string.msg_pack_partial)
+        }
+    }
+
+    /**
+     * The one entry point of the Change icon sheet. Looks at the chosen icon file and picks the encoding ([IconPlan]); the
+     * person only chose files, a background and "shrink to fit".
+     */
+    fun setIcon(item: AppItem, fg: Uri?, bg: Uri?, bgColor: Int?, mono: Uri?, fit: Boolean, allProfiles: Boolean = false) {
+        viewModelScope.launch {
+            val opaque = if (fg == null) false else withContext(Dispatchers.IO) {
+                val cr = getApplication<Application>().contentResolver
+                val bmp = IconCodec.decodeSampled({ cr.openInputStream(fg) }, 128)
+                try { bmp != null && IconCodec.looksLikePicture(bmp) } finally { bmp?.recycle() }
+            }
+            when (IconPlan.decide(opaque, fit, bg != null || bgColor != null, mono != null, fg != null)) {
+                IconPlan.Kind.FLAT -> setIconFromUri(item, fg!!, allProfiles)
+                IconPlan.Kind.LAYERED -> setLayeredIcon(item, fg, bg, bgColor, mono, allProfiles, fitPicture = fit)
+            }
+        }
+    }
+
+    /**
+     * Applies an adaptive custom icon built from the user's own layer files. [bgColor] replaces [bg] when the background is
+     * one solid colour; a missing [mono] makes the hook derive the themed-icon layer from the foreground. [fitPicture] shrinks
+     * the foreground to [IconCodec.FIT_FRACTION] of the visible window, for a plain picture that should show whole with a background around it.
+     */
+    fun setLayeredIcon(item: AppItem, fg: Uri?, bg: Uri?, bgColor: Int?, mono: Uri?, allProfiles: Boolean = false, fitPicture: Boolean = false) {
+        viewModelScope.launch {
+            val png = withContext(Dispatchers.IO) {
+                val cr = getApplication<Application>().contentResolver
+                fun load(u: Uri) = IconCodec.decodeSampled({ cr.openInputStream(u) }, IconCodec.LAYER_PX)
+                val loaded = if (fg != null) load(fg) else null
+                // a picture that must show whole is drawn smaller inside the foreground layer
+                val fgBmp = if (fitPicture && loaded != null) IconCodec.inset(loaded, IconCodec.FIT_FRACTION).also { loaded.recycle() } else loaded
+                val bgBmp = if (bg != null) load(bg) else null
+                val monoBmp = if (mono != null) load(mono) else null
+                try {
+                    val readable = (fg == null || fgBmp != null) && (bg == null || bgBmp != null) && (mono == null || monoBmp != null)
+                    if (!readable) null
+                    else IconCodec.encodeLayered(fgBmp, bgBmp, if (bg == null) bgColor else null, monoBmp, prefs.iconSize.px)
+                } finally {
+                    fgBmp?.recycle(); bgBmp?.recycle(); monoBmp?.recycle()
+                }
+            }
+            if (png == null) { _messages.trySend(R.string.msg_icon_unreadable); return@launch }
+            // One batch for every profile, like setIconFromUri: either all of them change or none does.
+            val ops = ArrayList<Op>()
+            val icons = ArrayList<Pair<String, ByteArray>>()
+            for (t in targets(item, allProfiles)) {
+                ops.add(Op.Icon(t.pkg, store.nextIconRev(t.pkg, t.userId), t.userId))
+                icons.add("${t.userId}:${t.pkg}" to png)
+            }
+            if (apply(ops, extraIcons = icons)) {
+                untagPackIcons(targets(item, allProfiles))
+                log(ActivityKind.ICON_CHANGED, item)
+                watchOverlay()
+            }
         }
     }
 
@@ -689,7 +1245,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         val extraIcons = ArrayList<Pair<String, ByteArray>>()
         addIconResetOps(item.pkg, targets(item, allProfiles).map { it.userId }.toSet(), ops, extraIcons)
         if (apply(ops.distinct(), extraIcons = extraIcons)) {
-            reconcileOwnIconPreset(item.pkg)
+            untagPackIcons(targets(item, allProfiles))
             log(ActivityKind.RESET, item)
         }
     }
@@ -708,80 +1264,72 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         if (apply(ops, extraIcons = extraIcons)) {
-            reconcileOwnIconPreset(item.pkg)
             log(ActivityKind.RESET, item)
         }
     }
 
-    /** Presets switch manifest activity-aliases (works without overlay support); custom colours overlay the default adaptive icon. */
-    fun setAppIconPreset(preset: AppIconPreset, noBg: Boolean = _appIconNoBg) {
-        val target = preset.aliasClass(noBg) ?: return
+    /**
+     * The launcher icon is whichever activity-alias is enabled (see scripts/gen_icons.py), so switching works on every
+     * Android version without overlays. Same order as Morphe Manager: disable the others without killing the app, then
+     * enable the new one with flag 0 so the system restarts the process cleanly instead of leaving it half-switched.
+     */
+    fun setAppIcon(icon: AppIcon) {
+        _appIcon = icon
         viewModelScope.launch {
             iconMutex.withLock {
-                withContext(Dispatchers.IO) {
-                    switchLauncherAlias(target)
-                    resetOwnIconColors()
-                }
-                _appIconPreset = preset
-                prefs.appIconPreset = preset
-                _appIconNoBg = noBg
-                prefs.appIconNoBg = noBg
+                withContext(Dispatchers.IO) { switchLauncherAlias(icon, restart = true) }
             }
         }
     }
 
-    fun setAppIconNoBg(noBg: Boolean) {
-        _appIconNoBg = noBg
-        prefs.appIconNoBg = noBg
-        if (_appIconPreset != AppIconPreset.CUSTOM) {
-            setAppIconPreset(_appIconPreset, noBg)
-        }
+    private fun readCurrentIcon(): AppIcon {
+        val ctx = getApplication<Application>()
+        val pm = ctx.packageManager
+        return AppIcons.all.firstOrNull {
+            pm.getComponentEnabledSetting(aliasComponent(ctx.packageName, it)) ==
+                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } ?: AppIcons.default
     }
 
-    fun applyCustomAppIcon(bg: Int, outline: Int, fill: Int) {
-        if (!Caps.iconOverlay) return
-        val targetAlias = AppIconPreset.DEFAULT.aliasClass((bg ushr 24) == 0) ?: return
-        viewModelScope.launch {
-            iconMutex.withLock {
-                val ok = withContext(Dispatchers.IO) {
-                    pushIconColors(bg, outline, fill).also { applied ->
-                        if (applied) switchLauncherAlias(targetAlias)
-                    }
-                }
-                if (ok) {
-                    customIconBg = bg; prefs.customIconBg = bg
-                    customIconOutline = outline; prefs.customIconOutline = outline
-                    customIconFill = fill; prefs.customIconFill = fill
-                    _appIconPreset = AppIconPreset.CUSTOM
-                    prefs.appIconPreset = AppIconPreset.CUSTOM
-                    watchOverlay()
-                }
-            }
-        }
+    /**
+     * An update that removes the alias the user had enabled, or an interrupted switch, would leave the app without any
+     * launcher entry. If none is enabled the default one is switched on, without restarting anything.
+     */
+    private fun ensureLauncherAlias() {
+        val ctx = getApplication<Application>()
+        val pm = ctx.packageManager
+        if (AppIcons.all.any { isAliasEnabled(pm, ctx.packageName, it) }) return
+        runCatching { switchLauncherAlias(AppIcons.default, restart = false) }
     }
 
-    private fun switchLauncherAlias(targetClass: String) {
+    /**
+     * Alias class names in the manifest start with a dot, which the build resolves against the namespace (dev.hfw), not the
+     * application id. Building the name from the application id throws "Component class does not exist".
+     */
+    private fun aliasComponent(pkg: String, icon: AppIcon) =
+        android.content.ComponentName(pkg, MainActivity::class.java.name.substringBeforeLast('.') + icon.aliasClass)
+
+    private fun isAliasEnabled(pm: android.content.pm.PackageManager, pkg: String, icon: AppIcon): Boolean =
+        when (pm.getComponentEnabledSetting(aliasComponent(pkg, icon))) {
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> icon.id == AppIcons.default.id
+            else -> false
+        }
+
+    private fun switchLauncherAlias(target: AppIcon, restart: Boolean) {
         val ctx = getApplication<Application>()
         val pm = ctx.packageManager
         val pkg = ctx.packageName
-        val flags = android.content.pm.PackageManager.DONT_KILL_APP
-        // Enable the new alias before disabling the others so the package always has an active launcher entry.
-        pm.setComponentEnabledSetting(
-            android.content.ComponentName(pkg, targetClass),
-            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-            flags,
-        )
-        for (preset in AppIconPreset.entries) {
-            for (noBg in booleanArrayOf(false, true)) {
-                val cls = preset.aliasClass(noBg) ?: continue
-                if (cls == targetClass) continue
-                pm.setComponentEnabledSetting(
-                    android.content.ComponentName(pkg, cls),
-                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    flags,
-                )
-            }
+        fun cn(i: AppIcon) = aliasComponent(pkg, i)
+        for (other in AppIcons.all) {
+            if (other.id == target.id || !isAliasEnabled(pm, pkg, other)) continue
+            pm.setComponentEnabledSetting(cn(other), android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.DONT_KILL_APP)
         }
+        pm.setComponentEnabledSetting(
+            cn(target),
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            if (restart) 0 else android.content.pm.PackageManager.DONT_KILL_APP,
+        )
     }
 
     private fun resetOwnIconColors(): Boolean {
@@ -791,14 +1339,6 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         val extraIcons = ArrayList<Pair<String, ByteArray>>()
         addIconResetOps(Identity.PACKAGE, setOf(ownUser), ops, extraIcons)
         return apply(ops.distinct(), extraIcons = extraIcons)
-    }
-
-    private fun pushIconColors(bg: Int, outline: Int, fill: Int): Boolean {
-        if (!Caps.iconOverlay) return false
-        val payload = dev.hfw.state.IconColors.encode(bg, outline, fill) ?: return false
-        val ownUser = android.os.Process.myUid() / 100_000
-        val rev = store.nextIconRev(Identity.PACKAGE, ownUser)
-        return apply(listOf(Op.Icon(Identity.PACKAGE, rev, ownUser)), "$ownUser:${Identity.PACKAGE}" to payload)
     }
 
     /** Asks the hook to re-apply and re-announce every customized package, rebuilding overlays too. */
@@ -897,3 +1437,5 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 }
+
+private const val PACK_BATCH = 20
