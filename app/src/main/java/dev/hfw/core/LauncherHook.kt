@@ -374,7 +374,7 @@ object LauncherHook {
     // ---- shortcuts -------------------------------------------------------------------------------------------------
 
     private fun dev.hfw.state.StateData.mayHideAnything(): Boolean =
-        autoHide || hide.values.any { it.containsValue(true) } || hideScopes.values.any { it.values.any { m -> m != 0 } }
+        autoHide || dev.hfw.state.HideCategory.active(autoHideCategories) || hide.values.any { it.containsValue(true) } || hideScopes.values.any { it.values.any { m -> m != 0 } }
 
     private fun dev.hfw.state.StateData.mayCustomizeLooks(): Boolean =
         apps.isNotEmpty() || labels.isNotEmpty() || icons.isNotEmpty()
@@ -845,7 +845,7 @@ object LauncherHook {
                         val pkg = ai?.packageName
                         val itemUserId = ai?.applicationInfo?.uid?.let { it / 100_000 } ?: userId
                         val hidden = effectiveCanHide && pkg != null && snap.shouldHideScope(pkg, itemUserId, hideScope) {
-                            ModuleCache.matchesAutoHide(pkg, ai.applicationInfo, ctx, null, be, snap, itemUserId)
+                            ModuleCache.matchesAutoHide(pkg, ai.applicationInfo, ctx, null, be, snap, itemUserId, asyncOnly = searchMain)
                         }
                         if (hidden && isAppQuery()) {
                             if (kept == null) {

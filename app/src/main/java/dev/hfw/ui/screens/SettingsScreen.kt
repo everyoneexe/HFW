@@ -437,7 +437,7 @@ fun SettingsScreen(
             // ---- where hidden apps are hidden by default (each app can override it on its detail screen) ----
             if (!system && Caps.hide) item(key = "hide_defaults") {
                 // the description text is not a row: only the 8 switches get a segment
-                Group(R.string.group_hide_defaults, 8) {
+                Group(R.string.group_hide_defaults, 9) {
                     Text(
                         stringResource(R.string.scope_global_sub),
                         style = MaterialTheme.typography.bodySmall,

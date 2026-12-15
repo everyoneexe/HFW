@@ -347,5 +347,17 @@ class StateTests {
         assertNotEquals(Canonical.hash(base), Canonical.hash(searchOff))
     }
 
+    @Test
+    fun maskSavedBeforeTheSearchScopeFollowsSuggestionsIntoSearch() {
+        val old = """{"schema":1,"hideScopes":{"0":{"a.b":${HideScope.LAUNCHER or HideScope.SUGGESTIONS},"c.d":${HideScope.LAUNCHER}}}}"""
+        val migrated = StateCodec.decodeText(old, strict = true)!!
+        assertEquals(HideScope.LAUNCHER or HideScope.SUGGESTIONS or HideScope.SEARCH, migrated.hideScopes[0]!!["a.b"])
+        assertEquals(HideScope.LAUNCHER, migrated.hideScopes[0]!!["c.d"])
+
+        // A state that already knows the Search scope is taken as written.
+        val current = """{"schema":1,"hideSearch":true,"hideScopes":{"0":{"a.b":${HideScope.LAUNCHER or HideScope.SUGGESTIONS}}}}"""
+        assertEquals(HideScope.LAUNCHER or HideScope.SUGGESTIONS, StateCodec.decodeText(current, strict = true)!!.hideScopes[0]!!["a.b"])
+    }
+
     private object Identityless { const val SELF = "dev.everyoneexe.hfw" }
 }

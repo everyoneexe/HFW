@@ -124,7 +124,8 @@ internal object SearchCallers {
                 verdicts.clear() // a changed list must apply now, not after the TTL
             }
         } catch (_: Throwable) {
-            extraStamp = 0L // unreadable: keep the last good set, retry on the next interval
+            // Unreadable: keep the last good set and its stamp, so a file that is gone afterwards is still noticed and clears it.
+            if (extraStamp == -1L) extraStamp = 0L // nothing loaded yet: do not retry on every call
         }
         return extra
     }

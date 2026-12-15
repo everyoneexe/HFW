@@ -185,7 +185,8 @@ object StateCodec {
                     if (++hsCount > Limits.MAX_PACKAGES) { if (strict) return null else break }
                     val mask = uo.optInt(pkg, -1)
                     if (mask < 0 || mask > HideScope.ALL) { if (strict) return null else continue }
-                    m[pkg] = mask
+                    // A state written before the Search scope existed: apps that were hidden from Suggestions follow into Search.
+                    m[pkg] = if (!o.has("hideSearch") && (mask and HideScope.SUGGESTIONS) != 0) mask or HideScope.SEARCH else mask
                 }
                 if (m.isNotEmpty()) hideScopes[user] = m
             }

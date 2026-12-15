@@ -63,7 +63,7 @@ internal object ListHooks {
     }
 
     private fun StateData.mayHideAnything(): Boolean =
-        autoHide || hide.values.any { it.containsValue(true) } || hideScopes.values.any { it.values.any { m -> m != 0 } }
+        autoHide || dev.hfw.state.HideCategory.active(autoHideCategories) || hide.values.any { it.containsValue(true) } || hideScopes.values.any { it.values.any { m -> m != 0 } }
 
     private fun callback(method: String): HookCallback = object : HookCallback() {
         override fun after(param: HookParam) {
@@ -100,8 +100,10 @@ internal object ListHooks {
         for (i in list.indices) {
             val item = list[i] ?: continue
             val pkg = packageOf(item)
+            // The same matcher as every other scope (modules and categories, autoHide honoured). Cache only: an app seen for
+            // the first time is detected in the background, so a binder thread never reads APKs here.
             val hidden = pkg != null && snap.shouldHideScope(pkg, userId, HideScope.SEARCH) {
-                ModuleCache.isXposedModule(pkg, appInfoOf(item), ctx, null, be)
+                ModuleCache.matchesAutoHide(pkg, appInfoOf(item), ctx, null, be, snap, userId, asyncOnly = true)
             }
             if (hidden) {
                 if (kept == null) kept = ArrayList<Any>(list.size).apply {
