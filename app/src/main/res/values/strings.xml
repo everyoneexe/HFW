@@ -237,6 +237,15 @@
     <string name="cat_images">Photos &amp; images</string>
     <string name="cat_maps">Maps &amp; navigation</string>
     <string name="cat_news">News</string>
+    <string name="cat_games_sub">Games and game launchers</string>
+    <string name="cat_social_sub">Social networks, messengers and communication</string>
+    <string name="cat_productivity_sub">Office, notes, files and other tools</string>
+    <string name="cat_audio_sub">Music, podcasts and audio players</string>
+    <string name="cat_video_sub">Video players and streaming</string>
+    <string name="cat_images_sub">Gallery, cameras and photo editors</string>
+    <string name="cat_maps_sub">Maps, navigation and transit</string>
+    <string name="cat_news_sub">News and magazines</string>
+    <string name="set_hide_defaults_sub">%1$d of %2$d on</string>
     <string name="profile_main">Main profile</string>
     <string name="profile_work">Work profile</string>
     <string name="profile_clone">Clone</string>
@@ -325,7 +334,7 @@
     <string name="scope_suggestions">Suggestions</string>
     <string name="scope_suggestions_sub">App suggestions</string>
     <string name="scope_search">Search</string>
-    <string name="scope_search_sub">System settings and launcher search apps</string>
+    <string name="scope_search_sub">App info and other results in system settings and launcher search</string>
     <string name="scope_shortcut_configs">Shortcut setup</string>
     <string name="scope_shortcut_configs_sub">Shortcut and widget configuration screens</string>
     <string name="scope_shortcuts">Shortcuts</string>
