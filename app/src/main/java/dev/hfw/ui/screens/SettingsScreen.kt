@@ -445,7 +445,8 @@ fun SettingsScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                     SwitchRow(Icons.Rounded.Home, stringResource(R.string.scope_launcher), stringResource(R.string.scope_launcher_sub), vm.hideLauncher, { vm.hideLauncher = it })
-                    SwitchRow(Icons.Rounded.Search, stringResource(R.string.scope_suggestions), stringResource(R.string.scope_suggestions_sub), vm.hideSuggestions, { vm.hideSuggestions = it })
+                    SwitchRow(Icons.Rounded.AutoAwesome, stringResource(R.string.scope_suggestions), stringResource(R.string.scope_suggestions_sub), vm.hideSuggestions, { vm.hideSuggestions = it })
+                    SwitchRow(Icons.Rounded.Search, stringResource(R.string.scope_search), stringResource(R.string.scope_search_sub), vm.hideSearch, { vm.hideSearch = it })
                     SwitchRow(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.scope_chooser), stringResource(R.string.scope_chooser_sub), vm.hideIntentChooser, { vm.hideIntentChooser = it })
                     SwitchRow(Icons.Rounded.Bolt, stringResource(R.string.scope_shortcuts), stringResource(R.string.scope_shortcuts_sub), vm.hideShortcuts, { vm.hideShortcuts = it })
                     SwitchRow(Icons.Rounded.Tune, stringResource(R.string.scope_shortcut_configs), stringResource(R.string.scope_shortcut_configs_sub), vm.hideShortcutConfigs, { vm.hideShortcutConfigs = it })

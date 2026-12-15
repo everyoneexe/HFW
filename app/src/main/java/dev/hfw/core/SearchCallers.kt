@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Recognises the system's settings search as a caller, so that the "App info" rows it builds from the installed-app
- * list can follow the Suggestions scope.
+ * list can follow the Search scope.
  *
  * Recognition is by package of the calling uid, never by class names inside the caller (no hook in that process).
  * Built-in: Settings Intelligence (AOSP, Google) and the launcher search apps of Nothing, Samsung, Xiaomi, OPPO /
@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
  * so no reboot is needed. System apps that ask for an app list but are not matched show up once in the HFW log
  * (see [note]).
  *
- * Nothing here changes a list unless a package is hidden from Suggestions: with the scope off (or nothing hidden)
+ * Nothing here changes a list unless a package is hidden from Search: with the scope off (or nothing hidden)
  * every list is returned untouched.
  */
 internal object SearchCallers {

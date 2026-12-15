@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Filters hidden packages out of the installed-app lists (getInstalledApplications / getInstalledPackages) for the
- * system's settings search only, following the Suggestions scope. Every other caller gets the original result.
+ * system's settings search only, following the Search scope. Every other caller gets the original result.
  *
  * Hooked at the Binder entry of the package manager, where the calling uid is the real caller:
  * Android 13+: IPackageManagerBase / PackageManagerService$IPackageManagerImpl, Android 11-12: PackageManagerService.
@@ -100,7 +100,7 @@ internal object ListHooks {
         for (i in list.indices) {
             val item = list[i] ?: continue
             val pkg = packageOf(item)
-            val hidden = pkg != null && snap.shouldHideScope(pkg, userId, HideScope.SUGGESTIONS) {
+            val hidden = pkg != null && snap.shouldHideScope(pkg, userId, HideScope.SEARCH) {
                 ModuleCache.isXposedModule(pkg, appInfoOf(item), ctx, null, be)
             }
             if (hidden) {

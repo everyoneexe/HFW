@@ -43,7 +43,8 @@ HFW hooks `system_server` rather than modifying target APKs, so app data, signat
 Each app can use the global defaults from Settings or its own custom hide mask:
 
 - [x] **Launcher & App Drawer** — removes the app from launchers and `LauncherApps` queries.
-- [x] **Suggestions** — hides the app from launcher/system app suggestions and from the system settings and launcher search apps (Settings Intelligence, Nothing, Samsung Finder, Xiaomi, OPPO/realme/OnePlus, Google). The Settings app's own app lists and the app info page are not affected. Other ROMs: put the search app's package name, one per line, into `/data/system/hfw/search_callers.txt`; unmatched system callers of the app list are named once in the HFW log.
+- [x] **Suggestions** — hides the app from launcher/system app suggestions.
+- [x] **Search** — hides the app from the system settings search and the launcher search apps (Settings Intelligence, Nothing, Samsung Finder, Xiaomi, OPPO/realme/OnePlus, Google). The Settings app's own app lists and the app info page are not affected. Other ROMs: put the search app's package name, one per line, into `/data/system/hfw/search_callers.txt`; unmatched system callers of the app list are named once in the HFW log.
 - [x] **Shortcuts** — hides pinned and dynamic app shortcuts.
 - [x] **Shortcut Configs** — hides shortcut-creation screens from the widget and shortcut pickers.
 - [x] **Intent Chooser** — hides the app from "Open with" disambiguation dialogs.

@@ -822,7 +822,7 @@ object LauncherHook {
                     val effectiveCanHide = !resolveForStart && snap.mayHideAnything() && (!isMainQuery || hideMainForLauncher || searchMain)
                     val canLook = snap.mayCustomizeLooks()
                     if (!effectiveCanHide && !canLook) return
-                    val hideScope = if (searchMain) HideScope.SUGGESTIONS else if (isMainQuery) HideScope.LAUNCHER else HideScope.INTENT_CHOOSER
+                    val hideScope = if (searchMain) HideScope.SEARCH else if (isMainQuery) HideScope.LAUNCHER else HideScope.INTENT_CHOOSER
 
                     val userId = (param.args[userIdIdx] as? Int) ?: return
                     val be = Runtime.be()

@@ -70,6 +70,7 @@ object StateCodec {
             put("hideNotifications", d.hideNotifications)
             put("hideLauncher", d.hideLauncher)
             put("hideSuggestions", d.hideSuggestions)
+            put("hideSearch", d.hideSearch)
             if (d.autoHideCategories != 0) put("autoHideCategories", d.autoHideCategories)
             put("hide", hide)
             if (d.hideScopes.isNotEmpty()) {
@@ -202,6 +203,7 @@ object StateCodec {
                 hideNotifications = o.optBoolean("hideNotifications", false),
                 hideLauncher = o.optBoolean("hideLauncher", true),
                 hideSuggestions = o.optBoolean("hideSuggestions", true),
+                hideSearch = o.optBoolean("hideSearch", true),
                 autoHideCategories = rawCat and dev.hfw.state.HideCategory.ALL,
                 hide = hide,
                 hideScopes = hideScopes,
@@ -236,6 +238,7 @@ object Canonical {
             .append('|').append(d.hideNotifications)
             .append('|').append(d.hideLauncher)
             .append('|').append(d.hideSuggestions)
+            .append('|').append(d.hideSearch)
             .append('|').append(d.autoHideCategories)
             .append('\n')
         for (user in d.hide.keys.sorted()) {
