@@ -194,22 +194,18 @@ object Reducer {
             }
         }
 
-        // Check limits before pruning so an oversized intermediate state is caught early
-        // and does not persist a file larger than expected.
-        fun checkLimits() {
-            val total = hide.values.sumOf { it.size }
-            val totalLabels = labels.values.sumOf { it.size }
-            val totalIcons = icons.values.sumOf { it.size }
-            require(total <= Limits.MAX_PACKAGES) { "too many hide entries" }
-            require(totalLabels <= Limits.MAX_PACKAGES) { "too many label entries" }
-            require(totalIcons <= Limits.MAX_PACKAGES) { "too many icon entries" }
-            require(apps.size <= Limits.MAX_PACKAGES) { "too many app rules" }
-        }
-        checkLimits()
+        // Prune expired tombstones first so they don't push the count over the limit
+        // when the final state (after pruning) would actually fit.
         pruneTombstones(apps, now)
         for (m in icons.values) pruneIconTombstones(m, apps, now)
         icons.values.removeAll { it.isEmpty() }
-        checkLimits()
+        val total = hide.values.sumOf { it.size }
+        val totalLabels = labels.values.sumOf { it.size }
+        val totalIcons = icons.values.sumOf { it.size }
+        require(total <= Limits.MAX_PACKAGES) { "too many hide entries" }
+        require(totalLabels <= Limits.MAX_PACKAGES) { "too many label entries" }
+        require(totalIcons <= Limits.MAX_PACKAGES) { "too many icon entries" }
+        require(apps.size <= Limits.MAX_PACKAGES) { "too many app rules" }
 
         val removeOverlay = LinkedHashSet<String>()
         for ((pkg, old) in base.apps) {

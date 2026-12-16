@@ -1160,7 +1160,12 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             // Apps switched off in the list are left exactly as they are, so they are neither planned nor taken back.
             val stale = tags.keys - plan.matches.map { it.key }.toSet() - plan.excluded.map { it.key }.toSet()
             // The plan may be old: an icon chosen by hand since then must not be overwritten.
-            val handPicked = apps.filter { it.iconChanged && "${it.userId}:${it.pkg}" !in tags }.mapTo(HashSet()) { "${it.userId}:${it.pkg}" }
+            // Read the store directly instead of the debounced `apps` list so a recent hand-pick is not missed.
+            val currentState = store.state
+            val handPicked = entries.filter { e ->
+                val rev = currentState.iconRuleOf(e.pkg, e.userId)?.iconRev ?: 0L
+                rev > 0L && "${e.userId}:${e.pkg}" !in tags
+            }.mapTo(HashSet()) { "${it.userId}:${it.pkg}" }
             for (chunk in plan.matches.filter { it.key !in handPicked }.chunked(PACK_BATCH)) {
                 val ops = ArrayList<Op>()
                 val icons = ArrayList<Pair<String, ByteArray>>()

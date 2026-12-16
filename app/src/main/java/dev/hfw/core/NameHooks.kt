@@ -146,23 +146,18 @@ internal object NameHooks {
         val rewrittenAi = pi.applicationInfo?.let { rewriteApp(it) }
         // Nothing to change: return the original to avoid an unnecessary allocation.
         if (!needsTime && (rewrittenAi == null || rewrittenAi === pi.applicationInfo)) return pi
-        // Copy before mutation: OEM ROMs may cache the framework's PackageInfo object.
-        return PackageInfo().also { copy ->
-            copy.packageName = pi.packageName
-            copy.versionName = pi.versionName
-            @Suppress("DEPRECATION") copy.versionCode = pi.versionCode
-            if (android.os.Build.VERSION.SDK_INT >= 28) copy.longVersionCode = pi.longVersionCode
-            copy.firstInstallTime = pi.firstInstallTime
-            copy.lastUpdateTime = if (needsTime) changedAt else pi.lastUpdateTime
-            copy.applicationInfo = rewrittenAi ?: pi.applicationInfo
-            copy.activities = pi.activities
-            copy.receivers = pi.receivers
-            copy.services = pi.services
-            copy.providers = pi.providers
-            copy.permissions = pi.permissions
-            copy.requestedPermissions = pi.requestedPermissions
-            copy.signatures = @Suppress("DEPRECATION") pi.signatures
-            if (android.os.Build.VERSION.SDK_INT >= 28) copy.signingInfo = pi.signingInfo
+        // Deep-copy via Parcel so every field (including requestedPermissionsFlags, splitNames,
+        // sharedUserId, etc.) is preserved. OEM ROMs may cache the framework's PackageInfo object.
+        val parcel = android.os.Parcel.obtain()
+        return try {
+            pi.writeToParcel(parcel, 0)
+            parcel.setDataPosition(0)
+            PackageInfo.CREATOR.createFromParcel(parcel).also { copy ->
+                if (needsTime) copy.lastUpdateTime = changedAt
+                if (rewrittenAi != null) copy.applicationInfo = rewrittenAi
+            }
+        } finally {
+            parcel.recycle()
         }
     }
 

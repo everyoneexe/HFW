@@ -38,6 +38,8 @@ object UpdateInstaller {
 
     /** Returns the downloaded file, or null when anything is off (host, size, checksum, network). [onProgress] gets 0..100. */
     fun download(ctx: Context, asset: ApkAsset, keepGoing: () -> Boolean = { true }, onProgress: (Int) -> Unit): File? {
+        // Reject early: downloading up to 200 MiB only to discard it is wasteful.
+        if (asset.sha256 == null) return null
         val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val tmp = File(dir, "hfw-update.apk.part")

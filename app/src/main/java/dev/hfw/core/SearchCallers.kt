@@ -112,13 +112,14 @@ internal object SearchCallers {
         }
     }
 
-    private val extraLock = Any()
+    private val extraLock = java.util.concurrent.locks.ReentrantLock()
 
     private fun extraPackages(now: Long): Set<String> {
         if (now - extraCheckedAt < FILE_CHECK_MS && extraStamp != -1L) return extra
-        // Serialize file reads so two concurrent Binder threads cannot write stale content
-        // after a newer read.
-        synchronized(extraLock) {
+        // Try-lock: if another thread is already reading the file, return the last known set
+        // instead of blocking this Binder thread.
+        if (!extraLock.tryLock()) return extra
+        try {
             // Re-check under lock: another thread may have refreshed while we waited.
             if (now - extraCheckedAt < FILE_CHECK_MS && extraStamp != -1L) return extra
             extraCheckedAt = now
@@ -128,12 +129,14 @@ internal object SearchCallers {
                 if (stamp != extraStamp) {
                     extra = if (stamp == 0L) emptySet() else parse(f.readLines())
                     extraStamp = stamp
-                    verdicts.clear() // a changed list must apply now, not after the TTL
+                    verdicts.clear()
                 }
             } catch (_: Throwable) {
                 if (extraStamp == -1L) extraStamp = 0L
             }
             return extra
+        } finally {
+            extraLock.unlock()
         }
     }
 
