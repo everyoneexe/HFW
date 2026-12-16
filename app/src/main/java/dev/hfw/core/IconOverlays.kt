@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit
  * The ledger (which overlay is registered at which revision) lives in [StateStore], not here.
  */
 internal class IconOverlays {
-    class Outcome(val status: Int, val rev: Long)
+    class Outcome(val status: Int, val rev: Long, val enabledUsers: Set<Int> = emptySet())
 
     data class ProbeReport(
         val state: String,
@@ -245,12 +245,12 @@ internal class IconOverlays {
     }
 
     private fun enableEverywhere(ctx: Context, a: Api, om: Any, pkg: String, users: List<UserHandle>, scopedUserId: Int?, id: Any?, rev: Long, desc: String, recordVerification: Boolean = true): Outcome {
-        if (recordVerification) lastResult = 1
         // the overlay is registered once for everybody; enabling is per user (personal profile, work profile, clones)
         val be = Runtime.be()
-        var enabledFor = 0
-        for (user in users) {
-            val uid = userIdOf(user, be)
+        val targets = LinkedHashMap<Int, UserHandle>()
+        for (user in users) targets[userIdOf(user, be)] = user
+        val enabledUsers = LinkedHashSet<Int>()
+        for ((uid, user) in targets) {
             try {
                 val tx = a.txBuilderCtor.newInstance()
                 a.txSetEnabled.invoke(tx, id, true, uid)
@@ -258,18 +258,23 @@ internal class IconOverlays {
                 if (a.getInfo != null && a.isEnabled != null && isEnabled(ctx, pkg, user, scopedUserId) != true) {
                     HealthLog.event("overlay not active for $pkg in user $uid (no idmap)")
                 } else {
-                    enabledFor++
+                    enabledUsers.add(uid)
                 }
             } catch (t: Throwable) {
                 HealthLog.event("overlay enable failed for $pkg in user $uid: ${root(t)}")
             }
         }
-        if (enabledFor == 0) {
-            runCatching { remove(ctx, pkg, scopedUserId) }
+        if (enabledUsers.isEmpty()) {
+            remove(ctx, pkg, scopedUserId)
             return Outcome(Overlay.FAILED, 0L)
         }
-        HealthLog.event("icon overlay applied: $pkg -> $desc (rev $rev, $enabledFor user(s))")
-        return Outcome(Overlay.OK, rev)
+        if (recordVerification) lastResult = 1
+        if (enabledUsers.size != targets.size) {
+            HealthLog.event("icon overlay only enabled for ${enabledUsers.size}/${targets.size} user(s): $pkg")
+            return Outcome(Overlay.FAILED, 0L, enabledUsers)
+        }
+        HealthLog.event("icon overlay applied: $pkg -> $desc (rev $rev, ${enabledUsers.size} user(s))")
+        return Outcome(Overlay.OK, rev, enabledUsers)
     }
 
     /** HFW's own launcher icon: only three colour resources are overlaid, so the icon stays a real adaptive icon (no file, no SELinux fd issue). */
@@ -295,24 +300,29 @@ internal class IconOverlays {
         return enableEverywhere(ctx, a, om, pkg, users, scopedUserId, id, rev, "launcher icon colours", recordVerification = false)
     }
 
-    fun remove(ctx: Context, pkg: String, scopedUserId: Int? = null) {
-        if (!supported) return
-        val a = api ?: return
-        val om = overlayManager(ctx) ?: return
+    fun remove(ctx: Context, pkg: String, scopedUserId: Int? = null): Boolean {
+        if (!supported) return true
+        val a = api ?: return false
+        val om = overlayManager(ctx) ?: return false
         val identity = Binder.clearCallingIdentity()
+        var removed = false
         try {
             val id = a.idCtor.newInstance("android", overlayName(pkg, scopedUserId))
             val tx = a.txBuilderCtor.newInstance()
             a.txUnregister.invoke(tx, id)
             a.commit.invoke(om, a.txBuild.invoke(tx))
+            removed = true
             HealthLog.event("icon overlay removed: $pkg${if (scopedUserId != null) " (user $scopedUserId)" else ""}")
         } catch (t: Throwable) {
             HealthLog.event("removing overlay of $pkg failed: ${root(t)}")
         } finally {
-            runCatching { File(iconDir(), iconFileName(pkg, scopedUserId)).delete() }
-            deleteLayerFiles(pkg, scopedUserId)
+            if (removed) {
+                runCatching { File(iconDir(), iconFileName(pkg, scopedUserId)).delete() }
+                deleteLayerFiles(pkg, scopedUserId)
+            }
             Binder.restoreCallingIdentity(identity)
         }
+        return removed
     }
 
     private fun fetchIcon(ctx: Context, arg: String, pkg: String): Pair<ByteArray, Long>? {

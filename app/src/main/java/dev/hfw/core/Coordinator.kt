@@ -8,6 +8,7 @@ import android.os.UserHandle
 import dev.hfw.state.HideScope
 import org.json.JSONObject
 import dev.hfw.state.Overlay
+import dev.hfw.state.StateData
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -22,7 +23,52 @@ import kotlin.concurrent.withLock
  * (see [Notifier] for the matrix) and which icon overlays must be built or removed, then does it off the Binder thread.
  */
 internal object Coordinator {
+    /** Serializes a state mutation with enqueueing its side effects; StateStore's own lock only covers the file/snapshot. */
+    internal val stateMutationLock = Any()
+
+    @Volatile
+    private var removalInProgress = false
+
+    private const val PENDING_REMOVE = "dev.hfw.pending_overlay_remove"
+    private const val PENDING_REAPPLY = "dev.hfw.pending_overlay_reapply"
+    private const val PENDING_RETRY = "dev.hfw.pending_overlay_retry"
+
     private val overlays = IconOverlays()
+
+    private fun deferPending(kind: String, uid: Int, pkg: String) {
+        val props = System.getProperties()
+        synchronized(props) {
+            val next = HashMap<String, String>()
+            (props[kind] as? Map<*, *>)?.forEach { (k, v) ->
+                if (k is String && v is String) next[k] = v
+            }
+            next["$uid|$pkg"] = "1"
+            props[kind] = next
+        }
+    }
+
+    private fun clearPending(kind: String, uid: Int, pkg: String) {
+        val props = System.getProperties()
+        synchronized(props) {
+            val current = props[kind] as? Map<*, *> ?: return@synchronized
+            val next = HashMap<String, String>()
+            current.forEach { (k, v) -> if (k is String && v is String && k != "$uid|$pkg") next[k] = v }
+            if (next.isEmpty()) props.remove(kind) else props[kind] = next
+        }
+    }
+
+    private fun drainPending(kind: String): List<Pair<Int, String>> {
+        val props = System.getProperties()
+        val values = synchronized(props) {
+            val current = props.remove(kind) as? Map<*, *> ?: return emptyList()
+            current.keys.filterIsInstance<String>()
+        }
+        return values.mapNotNull { key ->
+            val uid = key.substringBefore('|').toIntOrNull() ?: return@mapNotNull null
+            val pkg = key.substringAfter('|', "")
+            if (pkg.isEmpty()) null else uid to pkg
+        }
+    }
 
     /**
      * Everything that registers or removes overlays holds this lock. The probe only ever *tries* it: if an icon job is running
@@ -132,6 +178,7 @@ internal object Coordinator {
     }
 
     fun afterUpdate(u: StateStore.Update, impl: Any?, requester: UserHandle?) {
+        flushPendingWork()
         if (impl == null) {
             // No LauncherAppsImpl captured yet: names and hiding already apply to every query; only the live signal is missing.
             HealthLog.event("update applied (rev ${u.after.rev}) but no LauncherAppsImpl instance to notify yet")
@@ -250,9 +297,32 @@ internal object Coordinator {
         }
 
         if (impl != null) {
-            for ((id, pkgs) in hideShow) byId[id]?.let { Notifier.hideShow(impl, it, pkgs) }
+            for ((id, pkgs) in hideShow) byId[id]?.let { profile ->
+                val immediate = pkgs.filterTo(ArrayList()) { pkg ->
+                    !hasOverlayWork(id, pkg, iconWork, removals, userIconWork, userRemovals)
+                }
+                if (immediate.isNotEmpty()) Notifier.hideShow(impl, profile, immediate)
+            }
             for ((id, pkgs) in nameSignals) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
         }
+        val deferredHideShow = LinkedHashMap<Int, List<String>>()
+        if (impl != null) {
+            for ((id, pkgs) in hideShow) {
+                val deferred = pkgs.filter { hasOverlayWork(id, it, iconWork, removals, userIconWork, userRemovals) }
+                if (deferred.isNotEmpty()) deferredHideShow[id] = deferred
+            }
+        }
+        if (iconWork.isNotEmpty() || removals.isNotEmpty() || userIconWork.isNotEmpty() || userRemovals.isNotEmpty()) {
+            Work.execute {
+                runOverlayJob(u, impl, user, byId, requesterId, iconWork.toList(), removals, userIconWork.toList(), userRemovals, u.force, transitioned, deferredWidgetSignals)
+            }
+            if (deferredHideShow.isNotEmpty() && impl != null) {
+                Work.execute {
+                    for ((id, pkgs) in deferredHideShow) byId[id]?.let { Notifier.hideShow(impl, it, pkgs) }
+                }
+            }
+        }
+        // Category-derived transitions also run after icon work, so a shown launcher never reads the default icon early.
         val catUnion = before.autoHideCategories or after.autoHideCategories
         if (impl != null && hideSupported && d.autoChanged && dev.hfw.state.HideCategory.active(catUnion)) {
             val handledTransitioned = transitioned.toSet()
@@ -280,17 +350,20 @@ internal object Coordinator {
                 for ((id, pkgs) in catWidgetRefresh) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
             }
         }
-        if (iconWork.isNotEmpty() || removals.isNotEmpty() || userIconWork.isNotEmpty() || userRemovals.isNotEmpty()) {
-            Work.execute {
-                runOverlayJob(u, impl, user, byId, requesterId, iconWork.toList(), removals, userIconWork.toList(), userRemovals, u.force, transitioned, deferredWidgetSignals)
-            }
-        }
     }
 
+    internal fun hasOverlayWork(
+        userId: Int,
+        pkg: String,
+        globalApply: Set<String>,
+        globalRemove: Set<String>,
+        userApply: Set<Pair<Int, String>>,
+        userRemove: Set<Pair<Int, String>>,
+    ): Boolean = pkg in globalApply || pkg in globalRemove || (userId to pkg) in userApply || (userId to pkg) in userRemove
+
     /** State is published on Binder, but package scans and launcher work stay on the ordered worker. */
-    fun afterUpdateAsync(u: StateStore.Update, impl: Any?, requester: UserHandle?) {
+    fun afterUpdateAsync(u: StateStore.Update, impl: Any?, requester: UserHandle?): Boolean =
         Work.execute { afterUpdate(u, impl, requester) }
-    }
 
     /**
      * "Remove module": undoes everything this module did and deletes its data. Runs on the caller's Binder thread and
@@ -301,71 +374,116 @@ internal object Coordinator {
      *  4. deletes the module's files and blocks further writes (the hook stays loaded and inert until the next boot).
      */
     fun wipeAll(impl: Any?, requester: UserHandle?): JSONObject {
-        // Finish previously dispatched update side effects before publishing the neutral state.
-        if (!Work.awaitIdle(20_000)) return JSONObject().put("ok", false).put("error", "busy")
-        val u = StateStore.neutralize() ?: return JSONObject().put("ok", false).put("error", "state")
-        HealthLog.event("removal: neutral state published (rev ${u.after.rev})")
-        afterUpdate(u, impl, requester)
+        synchronized(stateMutationLock) {
+            removalInProgress = true
+            try {
+                // Finish previously dispatched update side effects before publishing the neutral state.
+                if (!Work.awaitIdle(20_000)) return JSONObject().put("ok", false).put("error", "busy")
+                val u = StateStore.neutralize() ?: return JSONObject().put("ok", false).put("error", "state")
+                HealthLog.event("removal: neutral state published (rev ${u.after.rev})")
+                afterUpdate(u, impl, requester)
 
-        // Work is one ordered queue: the overlay job and launcher signals queued above are now complete.
-        val settled = Work.awaitIdle(20_000)
+                // Work is one ordered queue: the overlay job and launcher signals queued above are now complete.
+                val settled = Work.awaitIdle(20_000)
 
-        var sweepFound = 0
-        var sweepRemoved = 0
-        var checked = false
-        var stillRegisteredPlanned = 0
-        val ctx = Runtime.contextOf(impl)
-        if (ctx != null) {
-            overlayLock.withLock {
-                val targets = LinkedHashSet<String>()
-                targets.addAll(u.before.apps.keys)
-                for (m in u.before.icons.values) targets.addAll(m.keys)
-                // as the system, not as the manager: package visibility filtering must not hide anything from the sweep
-                val token = Binder.clearCallingIdentity()
-                try {
-                    runCatching { ctx.packageManager.getInstalledApplications(0).forEach { targets.add(it.packageName) } }
-                } finally {
-                    Binder.restoreCallingIdentity(token)
+                var sweepFound = 0
+                var sweepRemoved = 0
+                var checked = false
+                var stillRegisteredPlanned = 0
+                val ctx = Runtime.contextOf(impl)
+                // Only sweep when the worker settled: overlayLock has no deadline, and holding
+                // stateMutationLock while waiting on it blocks every Binder mutation call.
+                if (ctx != null && settled) {
+                    overlayLock.withLock {
+                        val targets = LinkedHashSet<String>()
+                        targets.addAll(u.before.apps.keys)
+                        for (m in u.before.icons.values) targets.addAll(m.keys)
+                        // as the system, not as the manager: package visibility filtering must not hide anything from the sweep
+                        val token = Binder.clearCallingIdentity()
+                        try {
+                            runCatching { ctx.packageManager.getInstalledApplications(0).forEach { targets.add(it.packageName) } }
+                        } finally {
+                            Binder.restoreCallingIdentity(token)
+                        }
+                        val s = overlays.sweepLeftovers(ctx, targets)
+                        sweepFound = s.found
+                        sweepRemoved = s.removed
+                        checked = s.checked
+                        // planned removals the queued job did not manage (it logs and swallows errors): the sweep found them still registered
+                        val planned = u.overlayRemove.map { overlays.overlayName(it) } + u.overlayRemoveUsers.map { (uid, pkg) -> overlays.overlayName(pkg, uid) }
+                        stillRegisteredPlanned = planned.count { it in s.foundNames }
+                    }
                 }
-                val s = overlays.sweepLeftovers(ctx, targets)
-                sweepFound = s.found
-                sweepRemoved = s.removed
-                checked = s.checked
-                // planned removals the queued job did not manage (it logs and swallows errors): the sweep found them still registered
-                val planned = u.overlayRemove.map { overlays.overlayName(it) } + u.overlayRemoveUsers.map { (uid, pkg) -> overlays.overlayName(pkg, uid) }
-                stillRegisteredPlanned = planned.count { it in s.foundNames }
+                val overlaysLeft = sweepFound - sweepRemoved
+                // Confirmed removals: what the ledger planned minus what was still there afterwards, plus what the sweep removed itself.
+                // When the overlay list could not be read nothing can be confirmed, so the planned number is reported and the UI says it is unverified.
+                val planned = u.overlayRemove.size + u.overlayRemoveUsers.size
+                val overlaysRemoved = if (checked) planned - stillRegisteredPlanned + sweepRemoved else planned + sweepRemoved
+                val (deleted, filesLeft) = StateStore.wipeFiles()
+                HealthLog.event("removal: $overlaysRemoved overlays removed ($overlaysLeft left, listed=$checked), $deleted files deleted ($filesLeft left)")
+                return JSONObject()
+                    .put("ok", settled && overlaysLeft == 0 && filesLeft == 0)
+                    .put("settled", settled)
+                    .put("overlays", JSONObject().put("removed", overlaysRemoved).put("left", overlaysLeft).put("checked", checked))
+                    .put("files", JSONObject().put("deleted", deleted).put("left", filesLeft))
+            } finally {
+                removalInProgress = false
             }
         }
-        val overlaysLeft = sweepFound - sweepRemoved
-        // Confirmed removals: what the ledger planned minus what was still there afterwards, plus what the sweep removed itself.
-        // When the overlay list could not be read nothing can be confirmed, so the planned number is reported and the UI says it is unverified.
-        val planned = u.overlayRemove.size + u.overlayRemoveUsers.size
-        val overlaysRemoved = if (checked) planned - stillRegisteredPlanned + sweepRemoved else planned + sweepRemoved
-        val (deleted, filesLeft) = StateStore.wipeFiles()
-        HealthLog.event("removal: $overlaysRemoved overlays removed ($overlaysLeft left, listed=$checked), $deleted files deleted ($filesLeft left)")
-        return JSONObject()
-            .put("ok", settled && overlaysLeft == 0 && filesLeft == 0)
-            .put("settled", settled)
-            .put("overlays", JSONObject().put("removed", overlaysRemoved).put("left", overlaysLeft).put("checked", checked))
-            .put("files", JSONObject().put("deleted", deleted).put("left", filesLeft))
     }
 
-    fun removeOverlays(pkgs: Set<String>, userId: Int? = null) {
-        if (pkgs.isEmpty()) return
-        Work.execute {
-            val ctx = Runtime.contextOf(Runtime.impl()) ?: return@execute
+    internal fun isStaleRemoval(update: StateStore.Update, current: StateData, pkg: String, userId: Int?): Boolean {
+        val expected = if (userId == null) update.after.apps[pkg]?.iconRev else update.after.icons[userId]?.get(pkg)?.iconRev
+        val actual = if (userId == null) current.apps[pkg]?.iconRev else current.icons[userId]?.get(pkg)?.iconRev
+        return (expected ?: 0L) != (actual ?: 0L)
+    }
+
+    fun removeOverlays(pkgs: Set<String>, userId: Int? = null): Boolean {
+        if (pkgs.isEmpty()) return true
+        val accepted = Work.execute {
+            val ctx = Runtime.contextOf(Runtime.impl()) ?: run {
+                for (pkg in pkgs) deferPending(PENDING_REMOVE, userId ?: -1, pkg)
+                return@execute
+            }
             for (pkg in pkgs) {
-                overlays.remove(ctx, pkg, userId)
-                StateStore.recordOverlay(pkg, 0L, Overlay.NONE, userId)
+                val key = (userId ?: -1) to pkg
+                val currentRule = if (userId == null) StateStore.snapshot.apps[pkg] else StateStore.snapshot.icons[userId]?.get(pkg)
+                if ((currentRule?.iconRev ?: 0L) > 0L) {
+                    // A newer update needs this overlay; an old cleanup/retry must not remove it.
+                    resetRetryCounts.remove(key)
+                    continue
+                }
+                if (overlays.remove(ctx, pkg, userId)) {
+                    StateStore.recordOverlay(pkg, 0L, Overlay.NONE, userId)
+                    resetRetryCounts.remove(key)
+                    // Announce the reset to launchers so they drop the custom icon.
+                    val impl = Runtime.impl()
+                    if (impl != null) {
+                        val user = android.os.Process.myUserHandle()
+                        val profile = if (userId != null) {
+                            runCatching { Runtime.be().callStaticMethod(UserHandle::class.java, "of", userId) as? UserHandle }.getOrNull()
+                        } else user
+                        if (profile != null) Notifier.changed(impl, profile, listOf(pkg))
+                    }
+                } else {
+                    val old = if (userId == null) StateStore.snapshot.apps[pkg] else StateStore.snapshot.icons[userId]?.get(pkg)
+                    StateStore.recordOverlay(pkg, old?.overlayRev ?: 0L, Overlay.FAILED, userId)
+                    retryReset(key.first, pkg) { removeOverlays(setOf(pkg), userId) }
+                }
             }
         }
+        if (!accepted) for (pkg in pkgs) deferPending(PENDING_REMOVE, userId ?: -1, pkg)
+        return accepted
     }
 
     /** Re-applies an active icon overlay after a package install or update. */
-    fun reapplyOverlay(pkg: String, userId: Int) {
-        Work.execute {
+    fun reapplyOverlay(pkg: String, userId: Int): Boolean {
+        val accepted = Work.execute {
             val impl = Runtime.impl()
-            val ctx = Runtime.contextOf(impl) ?: return@execute
+            val ctx = Runtime.contextOf(impl) ?: run {
+                deferPending(PENDING_REAPPLY, userId, pkg)
+                return@execute
+            }
             val be = Runtime.be()
             val snap = StateStore.snapshot
             val userRule = snap.icons[userId]?.get(pkg)
@@ -394,15 +512,20 @@ internal object Coordinator {
                         Notifier.installedIn(ctx, pkg, id) && resetTargets[id] == null
                     }.values.toList().ifEmpty { if (resetTargets.isEmpty()) listOf(profile) else emptyList() }
                     if (targets.isEmpty()) {
-                        overlays.remove(ctx, pkg)
-                        StateStore.recordOverlay(pkg, 0L, Overlay.NONE)
+                        if (overlays.remove(ctx, pkg)) {
+                            StateStore.recordOverlay(pkg, 0L, Overlay.NONE)
+                            resetRetryCounts.remove(-1 to pkg)
+                        } else {
+                            StateStore.recordOverlay(pkg, globalRule?.overlayRev ?: 0L, Overlay.FAILED)
+                            retryReset(-1, pkg) { reapplyOverlay(pkg, userId) }
+                        }
                         return@withLock
                     }
                     val out = overlays.apply(ctx, pkg, targets)
                     var resetDisabled = true
                     for ((uid, prof) in resetTargets) {
                         if (!overlays.setEnabled(ctx, pkg, prof, scopedUserId = null, enabled = false)) resetDisabled = false
-                        overlays.remove(ctx, pkg, uid)
+                        if (!overlays.remove(ctx, pkg, uid)) resetDisabled = false
                     }
                     val ok = out.status == Overlay.OK && resetDisabled
                     if (!resetDisabled) {
@@ -411,9 +534,11 @@ internal object Coordinator {
                         for (uid in resetTargets.keys) resetRetryCounts.remove(uid to pkg)
                     }
                     StateStore.recordOverlay(pkg, if (ok) out.rev else globalRule!!.overlayRev, if (ok) Overlay.OK else Overlay.FAILED)
-                    if (ok && impl != null) {
+                    if (impl != null) {
                         val latest = StateStore.snapshot
-                        for ((id, prof) in byId) {
+                        val notifyIds = if (ok) byId.keys else out.enabledUsers
+                        for (id in notifyIds) {
+                            val prof = byId[id] ?: continue
                             if (!Notifier.installedIn(ctx, pkg, id)) continue
                             if (latest.shouldHideScope(pkg, id, ModuleCache.isXposedModule(pkg, null, ctx, prof, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, prof, be))) continue
                             Notifier.changed(impl, prof, listOf(pkg))
@@ -423,6 +548,38 @@ internal object Coordinator {
                 syncProbeFromRealOverlay(ctx)
             }
         }
+        if (!accepted) deferPending(PENDING_REAPPLY, userId, pkg)
+        return accepted
+    }
+
+    private fun retryReset(uid: Int, pkg: String, retry: () -> Unit) {
+        val key = uid to pkg
+        val attempt = resetRetryCounts[key] ?: 0
+        if (attempt >= 3) return
+        resetRetryCounts[key] = attempt + 1
+        deferPending(PENDING_RETRY, uid, pkg)
+        val scheduled = Work.schedule(1_500L * (attempt + 1)) {
+            if (StateStore.wiped) {
+                clearPending(PENDING_RETRY, uid, pkg)
+                return@schedule
+            }
+            if (removalInProgress) return@schedule
+            clearPending(PENDING_RETRY, uid, pkg)
+            retry()
+        }
+        if (!scheduled) HealthLog.event("overlay retry deferred for $pkg (user $uid)")
+    }
+
+    fun flushPendingWork() {
+        if (removalInProgress || StateStore.wiped) return
+        for ((uid, pkg) in drainPending(PENDING_RETRY)) {
+            val globalActive = (StateStore.snapshot.apps[pkg]?.iconRev ?: 0L) > 0L
+            val userActive = uid >= 0 && (StateStore.snapshot.icons[uid]?.get(pkg)?.iconRev ?: 0L) > 0L
+            if (globalActive || userActive) reapplyOverlay(pkg, uid.coerceAtLeast(0))
+            else removeOverlays(setOf(pkg), if (uid < 0) null else uid)
+        }
+        for ((uid, pkg) in drainPending(PENDING_REMOVE)) removeOverlays(setOf(pkg), if (uid < 0) null else uid)
+        for ((uid, pkg) in drainPending(PENDING_REAPPLY)) reapplyOverlay(pkg, uid)
     }
 
     /** A queued retry re-runs only the failed profile reset, not the whole original update. */
@@ -450,14 +607,6 @@ internal object Coordinator {
         )
     }
 
-    private fun retryReset(uid: Int, pkg: String, retry: () -> Unit) {
-        val key = uid to pkg
-        val attempt = resetRetryCounts[key] ?: 0
-        if (attempt >= 3) return
-        resetRetryCounts[key] = attempt + 1
-        Work.schedule(1_500L * (attempt + 1)) { retry() }
-    }
-
     private fun runOverlayJob(
         update: StateStore.Update,
         impl: Any?,
@@ -479,14 +628,23 @@ internal object Coordinator {
         val be = Runtime.be()
         val announce = LinkedHashSet<String>()
         val announceUsers = LinkedHashSet<Pair<Int, String>>()
+        fun removeGlobal(pkg: String, guardRevision: Boolean) {
+            if (guardRevision && isStaleRemoval(update, StateStore.snapshot, pkg, null)) return
+            if (overlays.remove(ctx, pkg)) {
+                StateStore.recordOverlay(pkg, 0L, Overlay.NONE)
+                resetRetryCounts.remove(-1 to pkg)
+                announce.add(pkg)
+            } else {
+                val old = StateStore.snapshot.apps[pkg]
+                StateStore.recordOverlay(pkg, old?.overlayRev ?: 0L, Overlay.FAILED)
+                retryReset(-1, pkg) { afterUpdate(update, impl, user) }
+            }
+        }
         overlayLock.withLock {
             overlays.beginRound()
-            for (pkg in removals) {
-                overlays.remove(ctx, pkg)
-                StateStore.recordOverlay(pkg, 0L, Overlay.NONE)
-                announce.add(pkg)
-            }
+            for (pkg in removals) removeGlobal(pkg, guardRevision = true)
             for ((uid, pkg) in userRemovals) {
+                if (isStaleRemoval(update, StateStore.snapshot, pkg, uid)) continue
                 val profile = byId[uid] ?: if (uid == requesterId) user else null
                 val old = StateStore.snapshot.icons[uid]?.get(pkg)
                 val disabled = if (Build.VERSION.SDK_INT >= 34) {
@@ -512,8 +670,12 @@ internal object Coordinator {
                     retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
                     continue
                 }
+                if (!overlays.remove(ctx, pkg, uid)) {
+                    StateStore.recordOverlay(pkg, old?.overlayRev ?: 0L, Overlay.FAILED, uid)
+                    retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
+                    continue
+                }
                 resetRetryCounts.remove(uid to pkg)
-                overlays.remove(ctx, pkg, uid)
                 StateStore.recordOverlay(pkg, 0L, Overlay.NONE, uid)
                 announceUsers.add(uid to pkg)
             }
@@ -534,19 +696,17 @@ internal object Coordinator {
                 }.values.toList().ifEmpty { if (resetTargets.isEmpty()) listOf(user) else emptyList() }
                 if (targets.isEmpty()) {
                     // Every installed profile explicitly reset this package: no global overlay may remain enabled.
-                    overlays.remove(ctx, pkg)
-                    StateStore.recordOverlay(pkg, 0L, Overlay.NONE)
-                    announce.add(pkg)
+                    removeGlobal(pkg, guardRevision = false)
                     continue
                 }
                 if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK &&
-                    targets.all { overlays.isEnabled(ctx, pkg, it) == true } && resetTargets.values.all { overlays.isEnabled(ctx, pkg, it) != true }
+                    targets.all { overlays.isEnabled(ctx, pkg, it) == true } && resetTargets.values.all { overlays.isEnabled(ctx, pkg, it) == false }
                 ) continue
                 val out = overlays.apply(ctx, pkg, targets)
                 var resetDisabled = true
                 for ((uid, profile) in resetTargets) {
                     if (!overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)) resetDisabled = false
-                    overlays.remove(ctx, pkg, uid)
+                    if (!overlays.remove(ctx, pkg, uid)) resetDisabled = false
                 }
                 val ok = out.status == Overlay.OK && resetDisabled
                 if (!resetDisabled) {
@@ -555,7 +715,11 @@ internal object Coordinator {
                     for (uid in resetTargets.keys) resetRetryCounts.remove(uid to pkg)
                 }
                 StateStore.recordOverlay(pkg, if (ok) out.rev else rule.overlayRev, if (ok) Overlay.OK else Overlay.FAILED)
-                if (ok) announce.add(pkg)
+                if (ok) {
+                    announce.add(pkg)
+                } else {
+                    for (uid in out.enabledUsers) announceUsers.add(uid to pkg)
+                }
             }
             for ((uid, pkg) in userApply) {
                 val rule = StateStore.snapshot.icons[uid]?.get(pkg) ?: continue

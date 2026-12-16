@@ -48,6 +48,8 @@ import dev.hfw.data.IconSize
 import dev.hfw.data.ThemeMode
 import dev.hfw.data.UpdateState
 import dev.hfw.data.supported
+import dev.hfw.ui.launcherUsersToQuery
+import dev.hfw.ui.legacyHookReadyFor
 import dev.hfw.state.AppRule
 import dev.hfw.state.Op
 import dev.hfw.state.Overlay
@@ -108,7 +110,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var overlayBlocked by mutableStateOf(false); private set
     private var overlayLast = 0
     var pending by mutableStateOf(0); private set
-    var iconHealth by mutableStateOf(IconHealth.UNKNOWN); private set
+    var iconHealth by mutableStateOf(if (Caps.icon) IconHealth.UNKNOWN else IconHealth.UNSUPPORTED); private set
     /** True only while a scoped launcher is reporting through the legacy provider. */
     var legacyIconsActive by mutableStateOf(false); private set
     /** True when the own user's launcher has evidence of an active hook scope, regardless of custom icons. */
@@ -359,6 +361,10 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     val moduleRebootPending: Boolean
         get() = Caps.iconOverlay && link == Syncer.Link.ONLINE && iconHealth != IconHealth.REBOOT_NEEDED &&
             IconHealthResolver.moduleRebootPending(sepolicyPendingVersion, activeSepolicyVersion)
+
+    /** Actual current-launcher evidence for the profile(s) an icon picker would change, even before their first icon. */
+    fun legacyHookActiveFor(userIds: Set<Int>): Boolean =
+        Caps.legacyIconHooks && legacyHookReadyFor(userIds, legacyLauncherHealth)
 
     /** HOME resolution is binder IPC and PackageManager work: compute off the main thread, publish on it. */
     private fun updateLegacyIconHealth() {

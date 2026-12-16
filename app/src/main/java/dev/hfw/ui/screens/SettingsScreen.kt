@@ -140,6 +140,7 @@ fun SettingsScreen(
     var showIconDetails by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     var showRebootInfo by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     var showCategories by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    var showHideDefaults by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     if (confirmImport) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmImport = false },
@@ -254,6 +255,8 @@ fun SettingsScreen(
         )
     }
     var showLog by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    // The sheet is saveable, but the ViewModel/log lines are not. Restore an open sheet with fresh evidence.
+    androidx.compose.runtime.LaunchedEffect(showLog) { if (showLog) vm.loadLog() }
     if (showLog) dev.hfw.ui.components.LogSheet(vm.logLines, vm.logLoading, onRefresh = { vm.loadLog() }, onDismiss = { showLog = false })
     run {
         LazyColumn(
@@ -408,7 +411,11 @@ fun SettingsScreen(
                     if ((catMask and dev.hfw.state.HideCategory.NEWS) != 0) add(stringResource(R.string.cat_news))
                 }
                 val catSub = if (activeCatNames.isEmpty()) stringResource(R.string.set_auto_categories_off) else activeCatNames.joinToString(", ")
-                Group(R.string.group_hiding, 3) {
+                val defaultsOn = listOf(
+                    vm.hideLauncher, vm.hideSuggestions, vm.hideSearch, vm.hideIntentChooser, vm.hideShortcuts,
+                    vm.hideShortcutConfigs, vm.hideShareTargets, vm.hideWidgets, vm.hideNotifications,
+                ).count { it }
+                Group(R.string.group_hiding, 4) {
                     SwitchRow(
                         icon = Icons.Rounded.Extension,
                         title = stringResource(R.string.set_auto_modules),
@@ -424,6 +431,14 @@ fun SettingsScreen(
                         onChange = { vm.autoHideClones = it },
                     )
                     InfoRow(
+                        icon = Icons.Rounded.Tune,
+                        title = stringResource(R.string.group_hide_defaults),
+                        subtitle = stringResource(R.string.set_hide_defaults_sub, defaultsOn, HIDE_DEFAULT_COUNT),
+                        ok = defaultsOn != 0,
+                        chevron = true,
+                        onClick = { showHideDefaults = true },
+                    )
+                    InfoRow(
                         icon = Icons.Rounded.Widgets,
                         title = stringResource(R.string.set_auto_categories),
                         subtitle = catSub,
@@ -431,28 +446,6 @@ fun SettingsScreen(
                         chevron = true,
                         onClick = { showCategories = true },
                     )
-                }
-            }
-
-            // ---- where hidden apps are hidden by default (each app can override it on its detail screen) ----
-            if (!system && Caps.hide) item(key = "hide_defaults") {
-                // the description text is not a row: only the 8 switches get a segment
-                Group(R.string.group_hide_defaults, 9) {
-                    Text(
-                        stringResource(R.string.scope_global_sub),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                    SwitchRow(Icons.Rounded.Home, stringResource(R.string.scope_launcher), stringResource(R.string.scope_launcher_sub), vm.hideLauncher, { vm.hideLauncher = it })
-                    SwitchRow(Icons.Rounded.AutoAwesome, stringResource(R.string.scope_suggestions), stringResource(R.string.scope_suggestions_sub), vm.hideSuggestions, { vm.hideSuggestions = it })
-                    SwitchRow(Icons.Rounded.Search, stringResource(R.string.scope_search), stringResource(R.string.scope_search_sub), vm.hideSearch, { vm.hideSearch = it })
-                    SwitchRow(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.scope_chooser), stringResource(R.string.scope_chooser_sub), vm.hideIntentChooser, { vm.hideIntentChooser = it })
-                    SwitchRow(Icons.Rounded.Bolt, stringResource(R.string.scope_shortcuts), stringResource(R.string.scope_shortcuts_sub), vm.hideShortcuts, { vm.hideShortcuts = it })
-                    SwitchRow(Icons.Rounded.Tune, stringResource(R.string.scope_shortcut_configs), stringResource(R.string.scope_shortcut_configs_sub), vm.hideShortcutConfigs, { vm.hideShortcutConfigs = it })
-                    SwitchRow(Icons.Rounded.Share, stringResource(R.string.scope_share_targets), stringResource(R.string.scope_share_targets_sub), vm.hideShareTargets, { vm.hideShareTargets = it })
-                    SwitchRow(Icons.Rounded.Widgets, stringResource(R.string.scope_widgets), stringResource(R.string.scope_widgets_sub), vm.hideWidgets, { vm.hideWidgets = it })
-                    SwitchRow(Icons.Rounded.NotificationsOff, stringResource(R.string.scope_notifications), stringResource(R.string.scope_notifications_sub), vm.hideNotifications, { vm.hideNotifications = it })
                 }
             }
 
@@ -551,7 +544,7 @@ fun SettingsScreen(
                         title = stringResource(R.string.set_log),
                         subtitle = stringResource(R.string.set_log_sub),
                         ok = true,
-                        onClick = { vm.loadLog(); showLog = true },
+                        onClick = { showLog = true },
                     )
                 }
             }
@@ -664,14 +657,14 @@ fun SettingsScreen(
     }
     if (showCategories) {
         val catItems = listOf(
-            dev.hfw.state.HideCategory.GAME to R.string.cat_games,
-            dev.hfw.state.HideCategory.SOCIAL to R.string.cat_social,
-            dev.hfw.state.HideCategory.PRODUCTIVITY to R.string.cat_productivity,
-            dev.hfw.state.HideCategory.AUDIO to R.string.cat_audio,
-            dev.hfw.state.HideCategory.VIDEO to R.string.cat_video,
-            dev.hfw.state.HideCategory.IMAGE to R.string.cat_images,
-            dev.hfw.state.HideCategory.MAPS to R.string.cat_maps,
-            dev.hfw.state.HideCategory.NEWS to R.string.cat_news,
+            Triple(dev.hfw.state.HideCategory.GAME, R.string.cat_games, R.string.cat_games_sub),
+            Triple(dev.hfw.state.HideCategory.SOCIAL, R.string.cat_social, R.string.cat_social_sub),
+            Triple(dev.hfw.state.HideCategory.PRODUCTIVITY, R.string.cat_productivity, R.string.cat_productivity_sub),
+            Triple(dev.hfw.state.HideCategory.AUDIO, R.string.cat_audio, R.string.cat_audio_sub),
+            Triple(dev.hfw.state.HideCategory.VIDEO, R.string.cat_video, R.string.cat_video_sub),
+            Triple(dev.hfw.state.HideCategory.IMAGE, R.string.cat_images, R.string.cat_images_sub),
+            Triple(dev.hfw.state.HideCategory.MAPS, R.string.cat_maps, R.string.cat_maps_sub),
+            Triple(dev.hfw.state.HideCategory.NEWS, R.string.cat_news, R.string.cat_news_sub),
         )
         androidx.compose.material3.ModalBottomSheet(
             onDismissRequest = { showCategories = false },
@@ -710,16 +703,46 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(14.dp))
                 Group(null, catItems.size) {
-                    for ((flag, labelRes) in catItems) {
+                    for ((flag, labelRes, subRes) in catItems) {
                         val checked = (vm.autoHideCategories and flag) != 0
                         SwitchRow(
                             icon = Icons.Rounded.Widgets,
                             title = stringResource(labelRes),
-                            subtitle = null,
+                            subtitle = stringResource(subRes),
                             checked = checked,
                             onChange = { vm.toggleAutoHideCategory(flag) },
                         )
                     }
+                }
+            }
+        }
+    }
+    if (showHideDefaults) {
+        androidx.compose.material3.ModalBottomSheet(
+            onDismissRequest = { showHideDefaults = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+            ) {
+                Text(stringResource(R.string.group_hide_defaults), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(4.dp))
+                Text(stringResource(R.string.scope_global_sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(14.dp))
+                Group(null, HIDE_DEFAULT_COUNT) {
+                    SwitchRow(Icons.Rounded.Home, stringResource(R.string.scope_launcher), stringResource(R.string.scope_launcher_sub), vm.hideLauncher, { vm.hideLauncher = it })
+                    SwitchRow(Icons.Rounded.AutoAwesome, stringResource(R.string.scope_suggestions), stringResource(R.string.scope_suggestions_sub), vm.hideSuggestions, { vm.hideSuggestions = it })
+                    SwitchRow(Icons.Rounded.Search, stringResource(R.string.scope_search), stringResource(R.string.scope_search_sub), vm.hideSearch, { vm.hideSearch = it })
+                    SwitchRow(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.scope_chooser), stringResource(R.string.scope_chooser_sub), vm.hideIntentChooser, { vm.hideIntentChooser = it })
+                    SwitchRow(Icons.Rounded.Bolt, stringResource(R.string.scope_shortcuts), stringResource(R.string.scope_shortcuts_sub), vm.hideShortcuts, { vm.hideShortcuts = it })
+                    SwitchRow(Icons.Rounded.Tune, stringResource(R.string.scope_shortcut_configs), stringResource(R.string.scope_shortcut_configs_sub), vm.hideShortcutConfigs, { vm.hideShortcutConfigs = it })
+                    SwitchRow(Icons.Rounded.Share, stringResource(R.string.scope_share_targets), stringResource(R.string.scope_share_targets_sub), vm.hideShareTargets, { vm.hideShareTargets = it })
+                    SwitchRow(Icons.Rounded.Widgets, stringResource(R.string.scope_widgets), stringResource(R.string.scope_widgets_sub), vm.hideWidgets, { vm.hideWidgets = it })
+                    SwitchRow(Icons.Rounded.NotificationsOff, stringResource(R.string.scope_notifications), stringResource(R.string.scope_notifications_sub), vm.hideNotifications, { vm.hideNotifications = it })
                 }
             }
         }
@@ -1311,8 +1334,11 @@ private fun AppIconRow(vm: HfwViewModel) {
         )
     }
     if (showPicker) {
-        var bg by remember { mutableStateOf(cur.background) }
-        var mark by remember { mutableStateOf(cur.mark) }
+        // Save the background id (String) instead of the IconBackground instance:
+        // IconBackground is not Parcelable, and AppIcons.of() uses reference identity.
+        var bgId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(cur.background.id) }
+        val bg = AppIcons.backgrounds.firstOrNull { it.id == bgId } ?: cur.background
+        var mark by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(cur.mark) }
         val pending = AppIcons.of(bg, mark)
         PickerSheet(
             title = stringResource(R.string.set_app_icon),
@@ -1324,7 +1350,7 @@ private fun AppIconRow(vm: HfwViewModel) {
             val pagerState = androidx.compose.foundation.pager.rememberPagerState(initialPage = backgrounds.indexOf(bg)) { backgrounds.size }
             // The strip is the source of the background; the text style is a separate choice that any background takes.
             androidx.compose.runtime.LaunchedEffect(pagerState) {
-                androidx.compose.runtime.snapshotFlow { pagerState.currentPage }.collect { page -> bg = backgrounds[page] }
+                androidx.compose.runtime.snapshotFlow { pagerState.currentPage }.collect { page -> bgId = backgrounds[page].id }
             }
             val scope = androidx.compose.runtime.rememberCoroutineScope()
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1413,3 +1439,6 @@ private fun AppIconRow(vm: HfwViewModel) {
         )
     }
 }
+
+/** The switches in the Hiding defaults sheet: one per place an app can be hidden from. */
+private const val HIDE_DEFAULT_COUNT = 9

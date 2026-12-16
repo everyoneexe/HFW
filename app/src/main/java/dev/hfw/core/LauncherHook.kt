@@ -50,9 +50,11 @@ object LauncherHook {
     internal fun install(classLoader: ClassLoader, hookBackend: HookBackend): Boolean {
         synchronized(Runtime.lifecycleLock) {
             Runtime.backend = hookBackend
-            Runtime.acceptingReload = false
+            Runtime.retired = false
             Runtime.onReloadTimeout = { triggerAbortRecoveryAsync() }
             stopEngineLocked()
+            Work.start()
+            Runtime.acceptingReload = false
         }
         Callers.invalidate()
         Notifier.reset()
@@ -85,6 +87,7 @@ object LauncherHook {
         HealthLog.event(if (h.ok) "hooks installed (SDK ${android.os.Build.VERSION.SDK_INT}, API ${Runtime.apiVersion})" else "hooks installed with failures: ${HealthLog.hooksJson()}")
         HealthLog.markLoaded()
         Work.execute { StateStore.pruneOrphanedIcons() }
+        Coordinator.flushPendingWork()
         return h.ok
     }
 
@@ -945,9 +948,9 @@ object LauncherHook {
 
     // ---- hot reload lifecycle (API 102) ----------------------------------------------------------------------------
 
-    private fun stopEngineLocked() {
+    private fun stopEngineLocked(graceful: Boolean = false) {
         PackageEvents.stop()
-        Work.stop()
+        if (graceful) Work.quiesce() else Work.stop()
     }
 
     internal fun updateBackend(hookBackend: HookBackend) {
@@ -996,10 +999,9 @@ object LauncherHook {
             Thread({
                 try {
                     synchronized(Runtime.lifecycleLock) {
-                        if (Runtime.acceptingReload && System.nanoTime() - Runtime.reloadStartNanos > Runtime.RELOAD_TIMEOUT_NANOS) {
+                        if (!Runtime.retired && Runtime.acceptingReload && System.nanoTime() - Runtime.reloadStartNanos > Runtime.RELOAD_TIMEOUT_NANOS) {
                             HealthLog.event("hot reload preparation timed out; restoring lifecycle")
-                            System.getProperties().remove(RESUMER_KEY)
-                            System.getProperties().remove(RETIRER_KEY)
+                            // Keep both callbacks: a late replacement must still retire this generation, or resume it on failure.
                             markReloadFailed()
                             resumeLocked()
                         }
@@ -1017,6 +1019,7 @@ object LauncherHook {
 
     fun prepareForHotReload(): Boolean {
         synchronized(Runtime.lifecycleLock) {
+            if (Runtime.retired) return false
             Runtime.acceptingReload = true
             Runtime.reloadStartNanos = System.nanoTime()
             val props = System.getProperties()
@@ -1024,23 +1027,46 @@ object LauncherHook {
                 props[RELOAD_STATE_KEY] = "reloading"
                 props.remove(RELOAD_OK_AT_KEY)
             }
-            props[RESUMER_KEY] = Runnable { synchronized(Runtime.lifecycleLock) { resumeLocked() } }
+            props[RESUMER_KEY] = Runnable {
+                synchronized(Runtime.lifecycleLock) {
+                    Runtime.retired = false
+                    resumeLocked()
+                }
+            }
             props[RETIRER_KEY] = Runnable { synchronized(Runtime.lifecycleLock) { retireLocked() } }
             Callers.invalidate()
             Notifier.reset()
-            stopEngineLocked()
-            val cachePrepared = try {
-                ModuleCache.prepareForHotReload()
-            } catch (_: Throwable) {
-                false
+            synchronized(Coordinator.stateMutationLock) {
+                stopEngineLocked(graceful = true)
+                val drained = Work.awaitIdle(2_000)
+                if (drained) Work.stop()
+                if (!drained) {
+                    HealthLog.event("hot reload aborted: previous background work did not stop in time")
+                    synchronized(props) {
+                        props.remove(RESUMER_KEY)
+                        props.remove(RETIRER_KEY)
+                    }
+                    markReloadFailed()
+                    resumeLocked()
+                    return false
+                }
+                val cachePrepared = try {
+                    ModuleCache.prepareForHotReload()
+                } catch (_: Throwable) {
+                    false
+                }
+                if (!cachePrepared) {
+                    runCatching { ModuleCache.resumeAfterHotReload() }
+                    synchronized(props) {
+                        props.remove(RESUMER_KEY)
+                        props.remove(RETIRER_KEY)
+                    }
+                    markReloadFailed()
+                    resumeLocked()
+                    return false
+                }
+                return true
             }
-            if (!cachePrepared) {
-                runCatching { ModuleCache.resumeAfterHotReload() }
-                markReloadFailed()
-                resumeLocked()
-                return false
-            }
-            return true
         }
     }
 
@@ -1052,15 +1078,39 @@ object LauncherHook {
 
     /** The old generation after a successful reload: stop everything it owns; the new generation takes over. */
     private fun retireLocked() {
-        Runtime.acceptingReload = false
+        // Retired callbacks must never accept manager IPC or schedule work again, including after the old timeout.
+        Runtime.retired = true
+        Runtime.acceptingReload = true
+        Notifier.reset()
         stopEngineLocked()
         ModuleCache.prepareForHotReload()
+        // An update authenticated just before retirement may already own this lock. Let it finish before the new
+        // generation loads its snapshot; later updates see acceptingReload=true and are rejected.
+        synchronized(Coordinator.stateMutationLock) { }
     }
 
     private fun resumeLocked() {
-        Runtime.acceptingReload = false
+        if (Runtime.retired) return
+        // Snapshot pending show notifications before reset clears them.
+        val pendingSnapshot = Notifier.snapshotPending()
+        Work.start()
+        ModuleCache.resumeAfterHotReload()
         Callers.invalidate()
         Notifier.reset()
-        ModuleCache.resumeAfterHotReload()
+        Runtime.acceptingReload = false
+        Runtime.contextOf(null)?.let(PackageEvents::ensureRegisteredAsync)
+        Coordinator.flushPendingWork()
+        // Repost show/change notifications that were queued before the aborted reload.
+        if (pendingSnapshot.isNotEmpty()) {
+            val be = Runtime.be()
+            val impl = Runtime.impl()
+            if (impl != null) {
+                val user = android.os.Process.myUserHandle()
+                val handles = Notifier.userHandles(impl, user)
+                val byId = LinkedHashMap<Int, UserHandle>()
+                for (h in handles) byId[userIdOf(h, be)] = h
+                Notifier.repostPending(impl, pendingSnapshot, byId)
+            }
+        }
     }
 }

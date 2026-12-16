@@ -11,6 +11,7 @@ import android.os.UserHandle
 import dev.hfw.Identity
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The single package-event source in system_server. One receiver (all users) feeds:
@@ -27,6 +28,7 @@ internal object PackageEvents {
     private var registered = false
 
     private val scheduled = AtomicBoolean(false)
+    private val registrationGeneration = AtomicLong()
     private var thread: HandlerThread? = null
     private var receiver: BroadcastReceiver? = null
     private var registeredOn: Context? = null
@@ -34,16 +36,17 @@ internal object PackageEvents {
     fun ensureRegisteredAsync(context: Context) {
         if (Runtime.isReloadPending() || registered) return
         if (!scheduled.compareAndSet(false, true)) return
+        val generation = registrationGeneration.get()
         try {
             Thread({
                 val token = Binder.clearCallingIdentity()
                 try {
-                    register(context)
+                    register(context, generation)
                 } catch (t: Throwable) {
                     HealthLog.event("package event registration failed", t)
                 } finally {
                     Binder.restoreCallingIdentity(token)
-                    if (!registered) scheduled.set(false)
+                    if (generation == registrationGeneration.get() && !registered) scheduled.set(false)
                 }
             }, "hfw-events-init").apply { isDaemon = true }.start()
         } catch (t: Throwable) {
@@ -52,9 +55,9 @@ internal object PackageEvents {
         }
     }
 
-    @Synchronized
-    private fun register(context: Context) {
-        if (registered || Runtime.isReloadPending()) return
+    private fun register(context: Context, generation: Long) {
+        // Never hold the registration lock across Runtime.isReloadPending(): hot reload takes locks in the other order.
+        if (generation != registrationGeneration.get() || registered || Runtime.isReloadPending()) return
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
@@ -76,10 +79,11 @@ internal object PackageEvents {
             }
         }
         val be = Runtime.be()
+        var registeredAllUsers = false
         try {
             val all = be.getStaticObjectField(UserHandle::class.java, "ALL") as UserHandle
             be.callMethod(context, "registerReceiverAsUser", rcv, all, filter, null, handler)
-            allUsers = true
+            registeredAllUsers = true
         } catch (t: Throwable) {
             // A user-scoped receiver still invalidates, but is not enough to cache caller roles.
             HealthLog.event("registerReceiverAsUser failed; roles will not be cached", t)
@@ -91,10 +95,25 @@ internal object PackageEvents {
                 return
             }
         }
-        thread = ht
-        receiver = rcv
-        registeredOn = context
-        registered = true
+        val committed = synchronized(this) {
+            if (generation == registrationGeneration.get() && !registered) {
+                thread = ht
+                receiver = rcv
+                registeredOn = context
+                allUsers = registeredAllUsers
+                registered = true
+                true
+            } else {
+                false
+            }
+        }
+        if (!committed) {
+            // stop() won the race before this receiver became visible; clean up our own resources.
+            runCatching { context.unregisterReceiver(rcv) }
+            ht.quitSafely()
+            return
+        }
+        if (generation != registrationGeneration.get() || !registered) return
         HealthLog.event("package events registered (allUsers=$allUsers)")
         // The icon probe runs now, while the system boots, not after BOOT_COMPLETED: the SELinux module is applied before system_server starts.
         Coordinator.ensureBootProbeAsync(context)
@@ -124,7 +143,7 @@ internal object PackageEvents {
             val userId = if (uid >= 0) uid / 100_000 else 0
             val snap = StateStore.snapshot
             if ((snap.icons[userId]?.get(pkg)?.iconRev ?: 0L) > 0L || (snap.apps[pkg]?.iconRev ?: 0L) > 0L) {
-                Coordinator.reapplyOverlay(pkg, userId)
+                if (!Coordinator.reapplyOverlay(pkg, userId)) HealthLog.event("overlay reapply deferred for $pkg (user $userId)")
             }
         } else if (pkg != Identity.PACKAGE && intent.action == Intent.ACTION_PACKAGE_CHANGED) {
             // An app that enables another launcher alias (a different icon resource) loses the overlay bound to the old one.
@@ -173,30 +192,40 @@ internal object PackageEvents {
         val forAll = intent.getBooleanExtra("android.intent.extra.REMOVED_FOR_ALL_USERS", false)
         val uid = intent.getIntExtra(Intent.EXTRA_UID, -1)
         val userId = if (uid >= 0) uid / 100000 else 0
-        val upd = StateStore.forget(pkg, if (forAll) null else userId) ?: return
-        if (forAll) {
-            runCatching { File(File(StateStore.dir, "icons"), "$pkg.png").delete() }
-            if (upd.overlayRemove.isNotEmpty()) Coordinator.removeOverlays(upd.overlayRemove)
-            for ((uid, p) in upd.overlayRemoveUsers) Coordinator.removeOverlays(setOf(p), uid)
-        } else if (upd.overlayRemoveUsers.isNotEmpty()) {
-            Coordinator.removeOverlays(setOf(pkg), userId)
+        synchronized(Coordinator.stateMutationLock) {
+            val upd = StateStore.forget(pkg, if (forAll) null else userId) ?: return
+            var overlayQueued = true
+            if (forAll) {
+                runCatching { File(File(StateStore.dir, "icons"), "$pkg.png").delete() }
+                if (upd.overlayRemove.isNotEmpty()) overlayQueued = Coordinator.removeOverlays(upd.overlayRemove) && overlayQueued
+                for ((uid, p) in upd.overlayRemoveUsers) overlayQueued = Coordinator.removeOverlays(setOf(p), uid) && overlayQueued
+            } else {
+                if (upd.overlayRemove.isNotEmpty()) overlayQueued = Coordinator.removeOverlays(upd.overlayRemove) && overlayQueued
+                if (upd.overlayRemoveUsers.any { (uid, _) -> uid == userId }) {
+                    overlayQueued = Coordinator.removeOverlays(setOf(pkg), userId) && overlayQueued
+                }
+            }
+            HealthLog.event("package state cleaned up $pkg (allUsers=$forAll, user=$userId, overlayQueued=$overlayQueued)")
         }
-        HealthLog.event("cleaned up $pkg (allUsers=$forAll, user=$userId)")
     }
 
-    @Synchronized
     fun stop() {
-        val ctx = registeredOn
-        val rcv = receiver
+        val resources = synchronized(this) {
+            registrationGeneration.incrementAndGet()
+            val current = Triple(registeredOn, receiver, thread)
+            thread = null
+            receiver = null
+            registeredOn = null
+            allUsers = false
+            registered = false
+            scheduled.set(false)
+            current
+        }
+        val (ctx, rcv, ht) = resources
+        // Binder/looper calls stay outside the lock so an in-flight registration cannot deadlock hot reload.
         if (ctx != null && rcv != null) runCatching { ctx.unregisterReceiver(rcv) }
-        thread?.quitSafely()
-        thread = null
+        ht?.quitSafely()
         handler = null
         rebindPending.clear()
-        receiver = null
-        registeredOn = null
-        allUsers = false
-        registered = false
-        scheduled.set(false)
     }
 }

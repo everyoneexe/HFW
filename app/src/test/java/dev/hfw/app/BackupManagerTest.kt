@@ -121,6 +121,66 @@ class BackupManagerTest {
         assertEquals(ExportFailure.ICON_TOO_LARGE, result.failure)
     }
 
+    @Test fun exportFailsWhenAnActiveIconFileIsMissing() = withDirs(1) { (dir) ->
+        val src = RuleStore(dir)
+        assertTrue(src.apply(listOf(Op.Icon("com.missing", 5L)), "com.missing" to byteArrayOf(1, 2, 3)))
+        assertTrue(File(dir, "icons/com.missing.png").delete())
+
+        val result = BackupManager.exportZip(src, ByteArrayOutputStream())
+        assertEquals(ExportFailure.IO, result.failure)
+    }
+
+    @Test fun exportFailsWhenAnActiveProfileIconFileIsMissing() = withDirs(1) { (dir) ->
+        val src = RuleStore(dir)
+        assertTrue(src.apply(listOf(Op.Icon("com.profile", 5L, user = 10)), "10:com.profile" to byteArrayOf(1, 2, 3)))
+        assertTrue(File(dir, "icons/10_com.profile.png").delete())
+
+        val result = BackupManager.exportZip(src, ByteArrayOutputStream())
+        assertEquals(ExportFailure.IO, result.failure)
+    }
+
+    @Test fun exportStopsAtTheTotalByteBudgetBeforeReadingEveryIcon() = withDirs(1) { (dir) ->
+        val src = RuleStore(dir)
+        val bytes = ByteArray(dev.hfw.state.Limits.MAX_ICON_BYTES)
+        repeat(28) { index ->
+            val pkg = "com.big.$index"
+            assertTrue(src.apply(listOf(Op.Icon(pkg, index + 1L)), pkg to bytes))
+        }
+
+        val result = BackupManager.exportZip(src, ByteArrayOutputStream())
+        assertEquals(ExportFailure.TOO_LARGE, result.failure)
+    }
+
+    @Test fun smallUnknownZipEntriesRemainBoundedAndCompatible() = withDirs(1) { (dir) ->
+        val store = RuleStore(dir)
+        val rules = dev.hfw.state.StateCodec.encodeText(neutralState()).toByteArray()
+        val zip = zipOf("rules.json" to rules, "unknown.bin" to ByteArray(128))
+        assertTrue(BackupManager.importZip(store, ByteArrayInputStream(zip)) { true }.ok)
+    }
+
+    @Test fun unknownZipEntriesCannotBypassTheTotalDecompressionBudget() = withDirs(1) { (dir) ->
+        val store = RuleStore(dir)
+        val rules = dev.hfw.state.StateCodec.encodeText(neutralState()).toByteArray()
+        val zip = zipOf("rules.json" to rules, "unknown.bin" to ByteArray(BackupManager.MAX_TOTAL_BYTES + 1))
+        assertEquals(
+            ImportFailure.TOO_LARGE,
+            BackupManager.importZip(store, ByteArrayInputStream(zip)) { true }.failure,
+        )
+    }
+
+    @Test fun oversizedIconsAreRejectedBeforeTheirRemainderIsDrained() = withDirs(1) { (dir) ->
+        val store = RuleStore(dir)
+        val rules = dev.hfw.state.StateCodec.encodeText(neutralState()).toByteArray()
+        val zip = zipOf(
+            "rules.json" to rules,
+            "icons/com.app.png" to ByteArray(dev.hfw.state.Limits.MAX_ICON_BYTES + 1),
+        )
+        assertEquals(
+            ImportFailure.TOO_LARGE,
+            BackupManager.importZip(store, ByteArrayInputStream(zip)) { true }.failure,
+        )
+    }
+
     @Test fun wipeLocalLeavesTheSameNeutralStateAsTheHook() = withDirs(1) { (dir) ->
         val store = RuleStore(dir)
         assertTrue(store.apply(listOf(Op.Hide(0, "com.h", true), Op.Name("com.n", "N"), Op.Icon("com.n", 3L)), "com.n" to byteArrayOf(1, 2, 3)))

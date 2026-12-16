@@ -133,6 +133,25 @@ class RuleStoreTest {
         }
     }
 
+    @Test fun failedWriteAfterBackupRecoveryDoesNotDestroyTheValidBackup() {
+        val dir = Files.createTempDirectory("hfw-rules-backup-recovery").toFile()
+        try {
+            File(dir, "rules.json").writeText("{ broken")
+            File(dir, "rules.json.bak").writeText(
+                """{"schema":1,"apps":{"com.good":{"l":"Good"}},"pending":[]}""",
+            )
+            val store = RuleStore(dir)
+            assertEquals("Good", store.state.apps["com.good"]?.label)
+            assertTrue(File(dir, "rules.json.tmp").mkdir())
+
+            assertFalse(store.apply(listOf(Op.Name("com.new", "New"))))
+            val backup = StateCodec.decodeText(File(dir, "rules.json.bak").readText(), strict = true)
+            assertEquals("Good", backup?.apps?.get("com.good")?.label)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun staleOversizedReplaceIsRebuiltFromCurrentRules() {
         val dir = Files.createTempDirectory("hfw-recover-replace").toFile()
         try {

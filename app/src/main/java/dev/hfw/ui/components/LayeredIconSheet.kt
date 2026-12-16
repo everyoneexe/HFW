@@ -101,9 +101,16 @@ fun ChangeIconSheet(
     onReset: () -> Unit,
     onDismiss: () -> Unit,
     needsModuleBanner: Boolean = false,
+    legacyScopeBanner: Boolean = false,
+    legacyHookActive: Boolean = false,
     onSetupModule: () -> Unit = {},
 ) {
-    SheetShell(onDismiss, fixedHeight = true) { ChangeIconPages(app, packs, current, onApply, onReset, onDismiss, needsModuleBanner, onSetupModule) }
+    SheetShell(onDismiss, fixedHeight = true) {
+        ChangeIconPages(
+            app, packs, current, onApply, onReset, onDismiss,
+            needsModuleBanner, legacyScopeBanner, legacyHookActive, onSetupModule,
+        )
+    }
 }
 
 private const val ICON_MAIN = 0
@@ -122,6 +129,8 @@ fun ChangeIconPages(
     onReset: () -> Unit,
     onDismiss: () -> Unit,
     needsModuleBanner: Boolean = false,
+    legacyScopeBanner: Boolean = false,
+    legacyHookActive: Boolean = false,
     onSetupModule: () -> Unit = {},
 ) {
     val pkg = app.pkg
@@ -256,6 +265,20 @@ fun ChangeIconPages(
                             )
                             TextButton(onClick = { onDismiss(); onSetupModule() }) { Text(stringResource(R.string.icon_banner_setup)) }
                         }
+                    }
+                }
+                if (legacyScopeBanner && !legacyHookActive) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = scheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.icon_banner_legacy_scope),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        )
                     }
                 }
                 Surface(shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {

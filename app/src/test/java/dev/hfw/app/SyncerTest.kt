@@ -3,8 +3,10 @@ package dev.hfw.app
 import dev.hfw.Identity
 import dev.hfw.TestStates
 import dev.hfw.core.RequestAssembler
+import dev.hfw.state.AppRule
 import dev.hfw.state.Canonical
 import dev.hfw.state.Limits
+import dev.hfw.state.Op
 import dev.hfw.state.OpCodec
 import dev.hfw.state.Reducer
 import dev.hfw.state.Request
@@ -133,6 +135,24 @@ class SyncerTest {
         assertEquals(before, store.hash())
         assertEquals(pending, store.pendingCount)
         assertTrue(hook.state.apps.isEmpty())
+        assertEquals(Syncer.Link.REJECTED, syncer.link.value)
+    }
+
+    @Test fun rejectedHashReplaceKeepsLocalStateForRetry() = withStore { store, hook, syncer ->
+        hook.state = StateData(apps = mapOf("com.app" to AppRule(label = "Remote")))
+        assertTrue(store.apply(listOf(Op.Name("com.app", "Local"))))
+        while (true) {
+            val batch = store.batch(Limits.MAX_OPS, Limits.IPC_CHUNK_CHARS)
+            if (batch.isEmpty()) break
+            assertTrue(store.ack(batch))
+        }
+        hook.nextResult = HookClient.UpdateResult.Rejected
+
+        runBlocking { syncer.sync() }
+        assertEquals("Local", store.state.apps["com.app"]?.label)
+        assertEquals(0, syncer.reverted.value)
+        assertEquals(0, store.pendingCount)
+        assertFalse(store.everSynced)
         assertEquals(Syncer.Link.REJECTED, syncer.link.value)
     }
 

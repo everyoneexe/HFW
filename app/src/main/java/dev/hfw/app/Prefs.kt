@@ -137,6 +137,11 @@ class Prefs(ctx: Context) {
         get() = sp.getString("playHides", "")!!.lines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to (it[1] == "1") } }.toMap()
         set(v) = sp.edit().putString("playHides", v.entries.joinToString("\n") { "${it.key}\t${if (it.value) "1" else "0"}" }).apply()
 
+    /** Backend gate only; no UI is wired yet. Offline unless explicitly enabled by a future settings control. */
+    var onlineCategories: Boolean
+        get() = sp.getBoolean("onlineCategories", false)
+        set(v) = sp.edit().putBoolean("onlineCategories", v).apply()
+
     var showSystemApps: Boolean
         get() = sp.getBoolean("showSystemApps", false)
         set(v) = sp.edit().putBoolean("showSystemApps", v).apply()

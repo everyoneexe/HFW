@@ -14,7 +14,7 @@
     <string name="hero_active_sub_icons">Names and icons are ready</string>
     <string name="hero_partial">Some hooks are inactive</string>
     <string name="hero_partial_sub">Check the hook status in LSPosed/Vector logs</string>
-    <string name="hero_legacy_scope_sub">Add your launcher to HFW\'s scope and restart it</string>
+    <string name="hero_legacy_scope_sub">Add launcher scope, then restart it</string>
     <string name="home_legacy_icons_inactive">Custom icons are waiting for the launcher hook</string>
     <string name="status_selinux">SELinux rule module</string>
     <string name="tile_hidden">Hidden apps</string>
@@ -27,6 +27,7 @@
     <string name="activity_icon">Changed icon of %1$s</string>
     <string name="activity_reset">Reset %1$s</string>
     <string name="search_hint">Search apps</string>
+    <string name="search_clear">Clear search</string>
     <string name="filter_all">All</string>
     <string name="filter_icon">Icon changed</string>
     <string name="filter_renamed">Renamed</string>
@@ -35,7 +36,8 @@
         <item quantity="one">%d app</item>
         <item quantity="other">%d apps</item>
     </plurals>
-    <string name="apps_empty">No apps match your search or filters</string>
+    <string name="apps_empty">No apps match your filters</string>
+    <string name="apps_loading">Loading apps…</string>
     <string name="sort_title">Sort</string>
     <string name="sort_changed_first">Changed first</string>
     <string name="sort_name_asc">Name A–Z</string>
@@ -199,7 +201,7 @@
     <string name="lang_system">System</string>
     <string name="set_icon_size">Icon resolution</string>
     <string name="set_refresh">Refresh launchers now</string>
-    <string name="set_refresh_sub">Notify launchers about every customized app and rebuild icon overlays</string>
+    <string name="set_refresh_sub">Refresh all customized apps</string>
     <string name="set_auto_modules">Hide Xposed modules</string>
     <string name="set_auto_modules_sub">Hide detected modules automatically</string>
     <string name="set_auto_clones">Hide cloned apps</string>
@@ -221,7 +223,6 @@
     <string name="update_allow_install">Allow HFW to install updates, then tap again</string>
     <string name="cat_scanning">Sorting apps into categories… %1$d / %2$d</string>
     <string name="cat_scan_failed">Could not reach Google Play. Android\'s own categories are used.</string>
-    <string name="search_clear">Clear search</string>
     <string name="network_access">Network access</string>
     <string name="network_access_sub">Off by default. When on, HFW may contact only GitHub (updates) and Google Play (app categories). Nothing is sent to anyone else.</string>
     <string name="update_idle">Installed: %1$s</string>
@@ -236,6 +237,15 @@
     <string name="cat_images">Photos &amp; images</string>
     <string name="cat_maps">Maps &amp; navigation</string>
     <string name="cat_news">News</string>
+    <string name="cat_games_sub">Games and game launchers</string>
+    <string name="cat_social_sub">Social networks, messengers and communication</string>
+    <string name="cat_productivity_sub">Office, notes, files and other tools</string>
+    <string name="cat_audio_sub">Music, podcasts and audio players</string>
+    <string name="cat_video_sub">Video players and streaming</string>
+    <string name="cat_images_sub">Gallery, cameras and photo editors</string>
+    <string name="cat_maps_sub">Maps, navigation and transit</string>
+    <string name="cat_news_sub">News and magazines</string>
+    <string name="set_hide_defaults_sub">%1$d of %2$d on</string>
     <string name="profile_main">Main profile</string>
     <string name="profile_work">Work profile</string>
     <string name="profile_clone">Clone</string>
@@ -324,7 +334,7 @@
     <string name="scope_suggestions">Suggestions</string>
     <string name="scope_suggestions_sub">App suggestions</string>
     <string name="scope_search">Search</string>
-    <string name="scope_search_sub">System settings and launcher search apps</string>
+    <string name="scope_search_sub">App info and other results in system settings and launcher search</string>
     <string name="scope_shortcut_configs">Shortcut setup</string>
     <string name="scope_shortcut_configs_sub">Shortcut and widget configuration screens</string>
     <string name="scope_shortcuts">Shortcuts</string>
@@ -350,7 +360,7 @@
     <string name="reset_all_profiles">All profiles</string>
     <string name="group_remove">Remove</string>
     <string name="remove_title">Remove module</string>
-    <string name="remove_sub">Undo everything and delete all module data</string>
+    <string name="remove_sub">Reset apps and delete module data</string>
     <string name="remove_sub_done">Already removed, finish the steps and reboot</string>
     <string name="remove_confirm_title">Remove the module?</string>
     <string name="remove_confirm_body">This puts every icon, name and hidden app back to normal and deletes all the module\'s data on this phone: your hide rules, names, icons and settings. Make a backup first if you may want them again.</string>
@@ -379,7 +389,7 @@
     <string name="remove_steps_note">Until the reboot the module stays loaded but does nothing, and it will not save or change anything.</string>
     <string name="group_backup">Backup</string>
     <string name="backup_export">Back up</string>
-    <string name="backup_export_sub">Save names, icons and hide rules to a file</string>
+    <string name="backup_export_sub">Save names, icons and hide rules</string>
     <string name="backup_import">Restore</string>
     <string name="backup_import_sub">Load a backup file</string>
     <string name="backup_import_title">Restore backup?</string>
@@ -454,7 +464,7 @@
     <string name="home_icons_inactive">Custom icons are not active</string>
     <string name="icon_status_verified">Applied</string>
     <string name="icon_status_waiting">Waiting for the module</string>
-    <string name="icon_status_legacy_scope">Waiting for the launcher to report</string>
+    <string name="icon_status_legacy_scope">Launcher scope required</string>
     <string name="icon_status_legacy_active">Launcher hook active</string>
     <string name="icon_banner_legacy_scope">Android 13 and below: add your launcher to the module scope and restart it. Apps you customize do not need to be scoped.</string>
     <string name="icon_banner_need_module">Custom icons need the SELinux module</string>

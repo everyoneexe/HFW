@@ -303,7 +303,8 @@ class Diff(
                         (old.apps[p]?.iconRev ?: 0L) > 0L
                     val resetRemoved = beforeRule != null && beforeRule.iconRev <= 0L && afterRule == null &&
                         (new.apps[p]?.iconRev ?: 0L) > 0L
-                    if ((beforeRule?.iconRev ?: 0L) != (afterRule?.iconRev ?: 0L) || inheritedReset) iconUsers.add(u to p)
+                    val overlayChanged = (afterRule?.iconRev ?: 0L) > 0L && beforeRule?.overlayRev != afterRule?.overlayRev
+                    if ((beforeRule?.iconRev ?: 0L) != (afterRule?.iconRev ?: 0L) || inheritedReset || overlayChanged) iconUsers.add(u to p)
                     if (resetRemoved) {
                         iconUsers.add(u to p)
                         inheritedGlobalChanges += p
@@ -315,7 +316,10 @@ class Diff(
             icons += inheritedGlobalChanges
             for (p in old.apps.keys + new.apps.keys) {
                 if (old.apps[p]?.label != new.apps[p]?.label) names.add(p)
-                if ((old.apps[p]?.iconRev ?: 0L) != (new.apps[p]?.iconRev ?: 0L)) icons.add(p)
+                val aIcon = old.apps[p]
+                val bIcon = new.apps[p]
+                val overlayChanged = (bIcon?.iconRev ?: 0L) > 0L && aIcon?.overlayRev != bIcon?.overlayRev
+                if ((aIcon?.iconRev ?: 0L) != (bIcon?.iconRev ?: 0L) || overlayChanged) icons.add(p)
             }
             // Only flags that can flip LAUNCHER or WIDGETS visibility need the "every detected module may flip" pass. The other
             // default scopes (shortcuts, shortcut configs, chooser, share targets, notifications) are applied when they are queried;

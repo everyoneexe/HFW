@@ -93,7 +93,13 @@ fun AppIcon(
             } else null
             (custom ?: sv.catalog.original(app.key, px))?.asImageBitmap()
         }
-        if (fresh != null) { IconCache.cache.put(cacheKey, fresh); bmp = fresh }
+        if (fresh != null) {
+            IconCache.cache.put(cacheKey, fresh)
+            bmp = fresh
+        } else {
+            // Keep the previous image only while loading. A failed reset/reload must not show it forever.
+            bmp = null
+        }
     }
     val shape = SystemIconShape
     Box(
