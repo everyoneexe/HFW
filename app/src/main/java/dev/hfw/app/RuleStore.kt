@@ -116,7 +116,16 @@ class RuleStore(private val dir: File) {
         // Remember every icon file that is overwritten: a failure halfway (or while saving the rules) must leave the old icons as they were.
         val previous = LinkedHashMap<File, ByteArray?>()
         fun rollback() {
-            for ((f, old) in previous) runCatching { if (old == null) f.delete() else DurableFiles.writeAtomically(f.path, old) }
+            for ((f, old) in previous) {
+                val ok = runCatching {
+                    if (old == null) f.delete() else { DurableFiles.writeAtomically(f.path, old); true }
+                }.getOrDefault(false)
+                if (ok != true) {
+                    // Rollback failed (disk full): delete the mismatched file so the provider
+                    // falls back to the original icon instead of showing wrong bytes.
+                    runCatching { f.delete() }
+                }
+            }
         }
         for ((k, bytes) in allIcons) {
             val f = iconFileForKey(k)
@@ -388,8 +397,12 @@ class RuleStore(private val dir: File) {
             dir.mkdirs()
             val rf = rulesFile()
             // A recovered corrupt/newer primary must not overwrite the valid backup before the next durable write.
-            if (rf.isFile && StateCodec.decodeText(rf.readText(), strict = false) != null) {
-                DurableFiles.writeAtomically(rulesBackupFile().path, rf.readBytes())
+            // Read the file once and reuse the bytes for both validation and backup to halve I/O.
+            if (rf.isFile) {
+                val existing = runCatching { rf.readBytes() }.getOrNull()
+                if (existing != null && StateCodec.decodeText(String(existing, Charsets.UTF_8), strict = false) != null) {
+                    DurableFiles.writeAtomically(rulesBackupFile().path, existing)
+                }
             }
             // The authoritative state and queue now share one atomic file. pending.json is only a downgrade mirror.
             DurableFiles.writeAtomically(rf.path, combined)

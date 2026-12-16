@@ -528,7 +528,10 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         val present = r.entries.map { it.pkg }.toSet()
         val s = store.state
         // Secondary-profile headless packages are invisible to AppCatalog/isInstalledHere; keep packages with secondary-profile rules.
+        // Also keep packages that exist only in a secondary profile's catalog entry (even with only a global rule).
         val secondaryProfilePkgs = HashSet<String>().apply {
+            // Packages that have entries in secondary profiles' catalog
+            for (e in r.entries) if (e.userId != ownUser) add(e.pkg)
             for ((uid, m) in s.labels) if (uid != ownUser) addAll(m.keys)
             for ((uid, m) in s.icons) {
                 if (uid != ownUser) {
@@ -1423,9 +1426,12 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Overlay building happens asynchronously in system_server: poll its ledger for a few seconds. */
+    private var overlayWatchJob: Job? = null
     private fun watchOverlay() {
         if (!Caps.iconOverlay) return
-        viewModelScope.launch { repeat(6) { delay(1500); syncer.refreshOverlays() } }
+        // Cancel any previous watcher so rapid icon changes don't stack unbounded polling coroutines.
+        overlayWatchJob?.cancel()
+        overlayWatchJob = viewModelScope.launch { repeat(6) { delay(1500); syncer.refreshOverlays() } }
     }
 
     fun requestSync() = syncer.syncAsync()

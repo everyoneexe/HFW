@@ -121,7 +121,14 @@ class LegacyIconProvider : ContentProvider() {
         }
         synchronized(accessLock) {
             decisions[uid] = Decision(access, now, callerPackages, launcherPackage)
-            if (decisions.size > 64) decisions.entries.removeAll { now - it.value.at >= ACCESS_CACHE_MS }
+            if (decisions.size > 64) {
+                decisions.entries.removeAll { now - it.value.at >= ACCESS_CACHE_MS }
+                // Hard cap: if TTL pruning didn't help, evict the oldest entries.
+                if (decisions.size > 128) {
+                    val oldest = decisions.entries.sortedBy { it.value.at }.take(decisions.size - 64)
+                    for (e in oldest) decisions.remove(e.key)
+                }
+            }
         }
         return Decision(access, now, callerPackages, launcherPackage)
     }
