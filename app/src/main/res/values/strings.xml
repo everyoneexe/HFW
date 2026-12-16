@@ -454,7 +454,7 @@
     <string name="cp_val_down">Darker</string>
     <string name="custom_apply">Apply</string>
     <string name="module_open">Open with root manager</string>
-    <string name=”module_open_failed”>No root manager could open the file. Use “Save module file” instead.</string>
+    <string name="module_open_failed">No root manager could open the file. Use “Save module file” instead.</string>
 
     <string name="icon_health_working">Working · tested %1$s</string>
     <string name="icon_health_missing">Not installed. Custom icons need it.</string>
