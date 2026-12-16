@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val dark = resolveDarkTheme(vm.themeMode)
+            val dark = resolveDarkTheme(vm.shownThemeMode)
             if (android.os.Build.VERSION.SDK_INT < 33) {
                 val startLanguage = remember { vm.languageTag }
                 LaunchedEffect(vm.languageTag) { if (vm.languageTag != startLanguage) recreate() }
@@ -42,8 +42,8 @@ class MainActivity : ComponentActivity() {
                 onDispose { }
             }
             HfwTheme(
-                themeMode = vm.themeMode,
-                dynamicColor = vm.dynamicColor,
+                themeMode = vm.shownThemeMode,
+                dynamicColor = vm.shownDynamicColor,
                 amoled = vm.amoled,
                 palette = vm.palette,
                 customColor = vm.customColor,

@@ -952,10 +952,24 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** True on a fresh install until the setup wizard is finished or skipped. Installs that already have rules never see it. */
-    var setupPending by mutableStateOf(!prefs.setupDone && store.isPristine()); private set
+    var setupPending by mutableStateOf(SETUP_DEMO || (!prefs.setupDone && store.isPristine())); private set
+
+    // Demo only: the wizard shows theme choices without saving them.
+    private var demoThemeMode by mutableStateOf<ThemeMode?>(if (SETUP_DEMO) ThemeMode.SYSTEM else null)
+    private var demoDynamicColor by mutableStateOf<Boolean?>(if (SETUP_DEMO) true else null)
+    val shownThemeMode: ThemeMode get() = demoThemeMode ?: themeMode
+    val shownDynamicColor: Boolean get() = demoDynamicColor ?: dynamicColor
+    fun chooseSetupTheme(mode: ThemeMode) { if (SETUP_DEMO) demoThemeMode = mode else themeMode = mode }
+    fun chooseSetupDynamic(on: Boolean) { if (SETUP_DEMO) demoDynamicColor = on else dynamicColor = on }
+    private fun endSetupDemo() {
+        demoThemeMode = null
+        demoDynamicColor = null
+        setupPending = false
+    }
 
     /** Leaves the wizard without applying anything that was not already applied live (theme). */
     fun skipSetup() {
+        if (SETUP_DEMO) { endSetupDemo(); return }
         viewModelScope.launch {
             withContext(Dispatchers.IO) { prefs.setupDone = true }
             setupPending = false
@@ -973,6 +987,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
      * "setup done" flag is already on disk by then.
      */
     fun completeSetup(c: SetupChoices) {
+        if (SETUP_DEMO) { endSetupDemo(); return }
         viewModelScope.launch {
             withContext(Dispatchers.IO) { prefs.setupDone = true }
             if (c.network != networkAccess) chooseNetworkAccess(c.network)
@@ -1577,3 +1592,9 @@ class SetupChoices(
     val hideSelf: Boolean,
     val icon: dev.hfw.data.AppIcon?,
 )
+
+/**
+ * Demo mode of the setup wizard, while it is being designed: it opens on every launch, starts from first-install
+ * defaults and writes nothing (no settings, no hide rules, no icon switch, no "done" flag). Set to false to ship.
+ */
+const val SETUP_DEMO = true

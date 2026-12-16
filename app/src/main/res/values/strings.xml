@@ -496,6 +496,7 @@
     <string name="icon_details_detail">Detail: %1$s</string>
 
     <!-- Setup wizard -->
+    <string name="wiz_demo_note">Demo mode: nothing you choose here is saved or applied.</string>
     <string name="wiz_back">Back</string>
     <string name="wiz_skip">Skip setup</string>
     <string name="wiz_next">Continue</string>

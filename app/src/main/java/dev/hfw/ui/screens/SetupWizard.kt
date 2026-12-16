@@ -82,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.hfw.HfwViewModel
 import dev.hfw.R
+import dev.hfw.SETUP_DEMO
 import dev.hfw.SetupChoices
 import dev.hfw.app.Syncer
 import dev.hfw.data.AppIcons
@@ -90,6 +91,7 @@ import dev.hfw.data.IconHealth
 import dev.hfw.data.IconMark
 import dev.hfw.data.ThemeMode
 import dev.hfw.state.HideCategory
+import dev.hfw.state.StateData
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -106,12 +108,14 @@ fun SetupWizard(vm: HfwViewModel) {
     var index by rememberSaveable { mutableIntStateOf(0) }
     var netAnswer by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var advancing by remember { mutableStateOf(false) }
-    var hideModules by rememberSaveable { mutableStateOf(vm.autoHideModules) }
-    var hideClones by rememberSaveable { mutableStateOf(vm.autoHideClones) }
-    var categories by rememberSaveable { mutableIntStateOf(vm.autoHideCategories and HideCategory.CATEGORIES) }
+    // In demo mode every page starts from what a fresh install has, not from the current settings.
+    val baseIcon = if (SETUP_DEMO) AppIcons.default else vm.appIcon
+    var hideModules by rememberSaveable { mutableStateOf(if (SETUP_DEMO) StateData().autoHide else vm.autoHideModules) }
+    var hideClones by rememberSaveable { mutableStateOf(if (SETUP_DEMO) StateData().autoHideClone else vm.autoHideClones) }
+    var categories by rememberSaveable { mutableIntStateOf(if (SETUP_DEMO) 0 else vm.autoHideCategories and HideCategory.CATEGORIES) }
     var hideSelf by rememberSaveable { mutableStateOf(false) }
-    var bgId by rememberSaveable { mutableStateOf(vm.appIcon.background.id) }
-    var markName by rememberSaveable { mutableStateOf(vm.appIcon.mark.name) }
+    var bgId by rememberSaveable { mutableStateOf(baseIcon.background.id) }
+    var markName by rememberSaveable { mutableStateOf(baseIcon.mark.name) }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val reduce = vm.reduceMotion
@@ -131,12 +135,20 @@ fun SetupWizard(vm: HfwViewModel) {
         hideClones = hideClones,
         categories = categories,
         hideSelf = hideSelf,
-        icon = pickedIcon().takeIf { it.id != vm.appIcon.id },
+        icon = pickedIcon().takeIf { it.id != baseIcon.id },
     )
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
             val progress by animateFloatAsState((safeIndex + 1f) / steps.size, tween(if (reduce) 0 else 300), label = "wizard-progress")
+            if (SETUP_DEMO) {
+                Text(
+                    stringResource(R.string.wiz_demo_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp),
+                )
+            }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -173,7 +185,7 @@ fun SetupWizard(vm: HfwViewModel) {
                 label = "wizard-page",
             ) { i ->
                 when (steps[i]) {
-                    Step.WELCOME -> WelcomePage(vm) { go(i + 1) }
+                    Step.WELCOME -> WelcomePage(vm, baseIcon) { go(i + 1) }
                     Step.NETWORK -> NetworkPage(
                         answer = netAnswer,
                         onAnswer = { yes ->
@@ -203,6 +215,7 @@ fun SetupWizard(vm: HfwViewModel) {
                     )
                     Step.LOOK -> LookPage(
                         vm = vm,
+                        baseIconId = baseIcon.id,
                         bgId = bgId,
                         markName = markName,
                         onBackground = { bgId = it },
@@ -249,7 +262,7 @@ private fun Page(
 }
 
 @Composable
-private fun WelcomePage(vm: HfwViewModel, onNext: () -> Unit) {
+private fun WelcomePage(vm: HfwViewModel, icon: dev.hfw.data.AppIcon, onNext: () -> Unit) {
     Page(
         title = stringResource(R.string.wiz_welcome_title),
         subtitle = stringResource(R.string.wiz_welcome_sub),
@@ -257,7 +270,7 @@ private fun WelcomePage(vm: HfwViewModel, onNext: () -> Unit) {
         onPrimary = onNext,
     ) {
         Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-            HfwIconPreview(vm.appIcon.bg, vm.appIcon.mark, 112)
+            HfwIconPreview(icon.bg, icon.mark, 112)
         }
         when (vm.link) {
             Syncer.Link.ONLINE -> StatusBanner(true, stringResource(R.string.wiz_status_ok))
@@ -406,6 +419,7 @@ private fun HidePage(
 @Composable
 private fun LookPage(
     vm: HfwViewModel,
+    baseIconId: String,
     bgId: String,
     markName: String,
     onBackground: (String) -> Unit,
@@ -431,9 +445,9 @@ private fun LookPage(
                     ThemeMode.LIGHT -> R.string.theme_light
                     ThemeMode.DARK -> R.string.theme_dark
                 }
-                Pill(Modifier.weight(1f), vm.themeMode == mode, stringResource(label)) {
+                Pill(Modifier.weight(1f), vm.shownThemeMode == mode, stringResource(label)) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    vm.themeMode = mode
+                    vm.chooseSetupTheme(mode)
                 }
             }
         }
@@ -441,8 +455,8 @@ private fun LookPage(
             SwitchCard(
                 stringResource(R.string.set_dynamic),
                 stringResource(R.string.set_dynamic_sub),
-                vm.dynamicColor,
-            ) { vm.dynamicColor = it }
+                vm.shownDynamicColor,
+            ) { vm.chooseSetupDynamic(it) }
         }
         Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
             HfwIconPreview(bg.color, mark, 112)
@@ -482,7 +496,7 @@ private fun LookPage(
                 }
             }
         }
-        if (picked.id != vm.appIcon.id) {
+        if (picked.id != baseIconId) {
             Text(
                 stringResource(R.string.wiz_look_icon_note),
                 style = MaterialTheme.typography.bodySmall,
