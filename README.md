@@ -1,7 +1,7 @@
 <div align="center">
   <h1>HFW</h1>
   <p>Rename, restyle and hide any app — without touching its APK.</p>
-  <p>An Xposed module for LSPosed and Vector that hooks <code>system_server</code> (and, on older Android, the launcher) to change how apps appear everywhere: names, icons, and visibility across every user profile.</p>
+  <p>An Xposed module for LSPosed / Vector. Hooks <code>system_server</code> to change app names, icons and visibility across all user profiles.</p>
   <p>
     <a href="https://github.com/everyoneexe/HFW/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/everyoneexe/HFW/build.yml?branch=main&label=build&logo=github" alt="Build"></a>
     <a href="https://github.com/everyoneexe/HFW/releases/latest"><img src="https://img.shields.io/github/v/release/everyoneexe/HFW?label=release" alt="Release"></a>
@@ -46,7 +46,7 @@ Each app can follow the global defaults or use a custom mask:
 |---|---|
 | **Launcher** | Removes the app from launchers and `LauncherApps` queries |
 | **Suggestions** | Hides from launcher / system app suggestions |
-| **Search** | Hides from Settings search and known launcher search apps (Settings Intelligence, Samsung Finder, Xiaomi, OPPO/realme/OnePlus, Nothing, Google). Other ROMs: add the package to `/data/system/hfw/search_callers.txt` |
+| **Search** | Hides from Settings search and known search apps. Other ROMs: add the package to `/data/system/hfw/search_callers.txt` |
 | **Shortcuts** | Hides pinned and dynamic shortcuts |
 | **Shortcut configs** | Hides shortcut-creation screens from the widget / shortcut picker |
 | **Intent chooser** | Hides from "Open with" dialogs |
@@ -61,18 +61,18 @@ The icon screen adapts to the Android version:
 - **Android 14 +** — Three rows: foreground, background (color or image) and an optional themed-icon silhouette. Layered adaptive icons keep all three layers. Install the SELinux module first.
 - **Android 8 – 13** — Gallery picker and reset. Add the launcher to HFW's module scope and restart it.
 
-On Android 14 +, the per-app icon screen includes a pack picker that auto-suggests the best match (or today's date for calendars) and shows the full pack in a searchable grid. On every version, Settings → Icon packs offers a one-tap bulk apply that matches all apps at once.
+On 14 +, the per-app screen has a pack picker with auto-suggestions. On all versions, Settings → Icon packs can bulk-apply to every app at once.
 
-HFW's own icon is built from **25 background colors × 3 text styles** (opal gradient, black, white) = 75 combinations. The choice switches a manifest `activity-alias`, so it works on every Android version without the SELinux module.
+HFW's own icon: **25 backgrounds × 3 text styles** = 75 combinations. Works on every Android version, no module needed.
 
 For image sizes, layers and edge cases, see the **[icon guide](docs/ICONS.md)**.
 
 ## Privacy & network
 
 - **Network is off by default.** Turn it on in HFW → Settings → "Network access". While off, the app makes zero network requests.
-- When on, the app can reach only **GitHub** (update check + download) and **Google Play** (app categories). Every other host is blocked by the [network security config](app/src/main/res/xml/network_security_config.xml).
-- The optional update check queries the GitHub Releases API once a day. A downloaded APK is verified by size and SHA-256 before being handed to the system installer.
-- Google Play category lookups send package names of installed apps to `play.google.com` when category-based hiding is enabled.
+- When on, only **GitHub** (updates) and **Google Play** (app categories) are reachable. All other hosts are blocked.
+- Update check: GitHub Releases API, once a day. Downloads are verified by size and SHA-256.
+- Category lookups send package names to `play.google.com` when category hiding is on.
 - **Nothing about your rules, names or icons is ever sent anywhere.**
 
 ## Requirements
@@ -96,7 +96,7 @@ For image sizes, layers and edge cases, see the **[icon guide](docs/ICONS.md)**.
 > Do not just uninstall. On Android 14 +, custom icons are system overlays and stay until unregistered.
 
 1. *(Optional)* **Settings → Back up** to keep your rules.
-2. **Settings → Remove module.** Icons, names and hidden apps revert; module data in `/data/system/hfw/` is deleted. The module stays loaded but inert until the next boot.
+2. **Settings → Remove module.** Everything reverts and module data is deleted. Takes effect fully after reboot.
 3. Remove the SELinux module from your root manager, if installed.
 4. Disable HFW in LSPosed / Vector, or uninstall the app.
 5. Reboot.
@@ -125,7 +125,7 @@ Requires **JDK 21** and **Android SDK (Platform 37)**.
 
 **SELinux module:** edit `sepolicy-module/`, then run `scripts/pack-sepolicy.sh` to rebuild `app/src/main/assets/hfw_sepolicy.zip`.
 
-**Icon catalog:** edit `BACKGROUNDS` in `scripts/gen_icons.py`, then run `python3 scripts/gen_icons.py`. It rewrites the manifest aliases, adaptive-icon XMLs and `AppIcons.kt`. IDs and alias names must never change once released; colors may.
+**Icon catalog:** edit `BACKGROUNDS` in `scripts/gen_icons.py`, then run `python3 scripts/gen_icons.py`. IDs and alias names are stable; colors can change.
 
 ## Translations
 
@@ -133,8 +133,8 @@ Community translations are hosted on [Crowdin](https://crowdin.com/project/every
 
 ## Credits
 
-- Letterforms in the app icon are derived from the H, F and W glyphs of [Madimi One](https://fonts.google.com/specimen/Madimi+One) by Taurai Valerie Mtake and Mirko Velimirovic, licensed under SIL OFL-1.1. The glyphs were converted to vector paths and adapted for the icon.
-- The launcher-icon picker follows the approach of [Morphe Manager](https://github.com/MorpheApp/morphe-manager) (GPL-3.0): one adaptive icon + one `activity-alias` per variant, switched by enabling one and disabling the rest. HFW's icons and artwork are original.
+- App icon letterforms from [Madimi One](https://fonts.google.com/specimen/Madimi+One) (SIL OFL-1.1).
+- Icon-picker approach inspired by [Morphe Manager](https://github.com/MorpheApp/morphe-manager) (GPL-3.0). HFW's icons and artwork are original.
 
 ## License
 
