@@ -28,8 +28,7 @@ HFW sits between the system and the launcher. It never modifies an APK, so app d
 | Capability | Android | How it works |
 |---|---|---|
 | **Rename apps** | 8 + | Hooks `PackageManager` and `LauncherApps` to return custom labels. Global or per-profile. |
-| **Change icons** | 8 – 13 | Hooks the launcher process (must be in HFW's module scope) to swap icons at load time. |
-| | 14 + | Fabricated resource overlays registered through `OverlayManagerService`. Requires a small SELinux module. Per-profile support. |
+| **Change icons** | 8 + | 8 – 13: launcher-process hooks (launcher must be in HFW's scope). 14 +: fabricated resource overlays via `OverlayManagerService` (SELinux module required, per-profile). |
 | **Hide apps** | 11 + | Removes apps from up to 9 system surfaces. Per-profile, per-scope. |
 | **Icon packs** | 8 + | Reads ADW / Nova / Apex / Go / Lawnchair packs and applies their icons with adaptive layers. |
 | **Backup & restore** | 8 + | Exports everything (rules, labels, icons) to a single `.zip`. |
