@@ -951,6 +951,45 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         if (on) checkForUpdate()
     }
 
+    /** True on a fresh install until the setup wizard is finished or skipped. Installs that already have rules never see it. */
+    var setupPending by mutableStateOf(!prefs.setupDone && store.isPristine()); private set
+
+    /** Leaves the wizard without applying anything that was not already applied live (theme). */
+    fun skipSetup() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { prefs.setupDone = true }
+            setupPending = false
+        }
+    }
+
+    /** How many apps these auto-hide choices would hide, from Android's own categories (Google Play data refines it later). */
+    fun previewHideCount(modules: Boolean, clones: Boolean, categories: Int): Int {
+        val auto = StateData(autoHide = modules, autoHideClone = clones, autoHideCategories = categories)
+        return entries.count { it.pkg != Identity.PACKAGE && auto.shouldHide(it.pkg, it.userId, it.isModule, it.categoryMask) }
+    }
+
+    /**
+     * Applies the wizard's choices in one go. The launcher icon goes last because switching it restarts the app, and the
+     * "setup done" flag is already on disk by then.
+     */
+    fun completeSetup(c: SetupChoices) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { prefs.setupDone = true }
+            if (c.network != networkAccess) chooseNetworkAccess(c.network)
+            if (Caps.hide) {
+                val ownUser = android.os.Process.myUid() / 100_000
+                val ops = ArrayList<Op>()
+                ops.add(Op.Auto(c.hideModules, c.hideClones, autoHideCategories = withSystemBit(c.categories)))
+                if (c.hideSelf) ops.add(Op.Hide(ownUser, Identity.PACKAGE, true))
+                withContext(Dispatchers.IO) { apply(ops) }
+            }
+            setupPending = false
+            if (Caps.hide && dev.hfw.state.HideCategory.active(c.categories)) scanCategories()
+            val icon = c.icon
+            if (icon != null && icon.id != appIcon.id) setAppIcon(icon)
+        }
+    }
+
     /** One request to GitHub; from the button it runs whenever asked, on its own only when allowed and not more than once a day. */
     fun checkForUpdate(auto: Boolean = false) {
         if (!prefs.networkAccess) return
@@ -1528,3 +1567,13 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 private const val PACK_BATCH = 20
+
+/** What the setup wizard collected. [icon] is null when the launcher icon stays as it is. */
+class SetupChoices(
+    val network: Boolean,
+    val hideModules: Boolean,
+    val hideClones: Boolean,
+    val categories: Int,
+    val hideSelf: Boolean,
+    val icon: dev.hfw.data.AppIcon?,
+)

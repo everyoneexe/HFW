@@ -494,4 +494,45 @@
     <string name="icon_details_boot">Boot: %1$d</string>
     <string name="icon_details_tested">Tested: %1$s</string>
     <string name="icon_details_detail">Detail: %1$s</string>
+
+    <!-- Setup wizard -->
+    <string name="wiz_back">Back</string>
+    <string name="wiz_skip">Skip setup</string>
+    <string name="wiz_next">Continue</string>
+    <string name="wiz_finish">Finish</string>
+    <string name="wiz_welcome_title">Let\'s set up HFW</string>
+    <string name="wiz_welcome_sub">A few quick choices. Everything can be changed later in Settings.</string>
+    <string name="wiz_status_ok">Module connected</string>
+    <string name="wiz_status_checking">Checking the module…</string>
+    <string name="wiz_status_off">Module not reachable. Turn HFW on in LSPosed with System framework in its scope, then restart.</string>
+    <string name="wiz_net_title">Use the internet?</string>
+    <string name="wiz_net_sub">Only Google Play (app categories) and GitHub (updates). Nothing is sent anywhere else.</string>
+    <string name="wiz_net_yes">Allow</string>
+    <string name="wiz_net_yes_sub">Exact app categories from Google Play. Update checks are a separate switch in Settings.</string>
+    <string name="wiz_net_no">Not now</string>
+    <string name="wiz_net_no_sub">Categories use Android\'s own data. Nothing leaves your phone.</string>
+    <string name="wiz_icons_title">Icons for other apps</string>
+    <string name="wiz_icons_sub">Optional. Skip it if you only want to hide apps.</string>
+    <string name="wiz_icons_legacy_head">Add these to HFW\'s scope in LSPosed, then restart them.</string>
+    <string name="wiz_icons_launcher">Your launcher</string>
+    <string name="wiz_icons_settings">Settings</string>
+    <string name="wiz_icons_third">To see a custom icon inside a third-party app, add that app to the scope too.</string>
+    <string name="wiz_icons_launcher_ok">The launcher is reporting to HFW</string>
+    <string name="wiz_icons_launcher_wait">Waiting for the launcher to report</string>
+    <string name="wiz_icons_modern">Custom icons use HFW\'s bundled SELinux module. Install it from Settings when you want to use icons.</string>
+    <string name="wiz_icons_modern_ok">The icon module is working</string>
+    <string name="wiz_icons_modern_wait">The icon module is not detected yet</string>
+    <string name="wiz_hide_title">What should HFW hide?</string>
+    <string name="wiz_hide_sub">Choose what hides on its own. You can still hide single apps by hand.</string>
+    <string name="wiz_hide_count">About %1$d apps would be hidden</string>
+    <string name="wiz_hide_count_none">Nothing would be hidden yet</string>
+    <string name="wiz_hide_net_note">Categories get more exact once Google Play answers.</string>
+    <string name="wiz_look_title">Make it yours</string>
+    <string name="wiz_look_sub">Theme and launcher icon.</string>
+    <string name="wiz_look_icon_note">The icon changes when you finish. HFW restarts once.</string>
+    <string name="wiz_done_title">You\'re all set</string>
+    <string name="wiz_done_sub">HFW is ready. One last option.</string>
+    <string name="wiz_hide_self">Hide HFW</string>
+    <string name="wiz_hide_self_sub">Take HFW off your launcher.</string>
+    <string name="wiz_hide_self_note">Safe to use: the module protects the framework and no hide rule reaches it.</string>
 </resources>

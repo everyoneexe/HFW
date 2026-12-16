@@ -120,6 +120,13 @@ class Prefs(ctx: Context) {
     var networkAccess: Boolean
         get() = sp.getBoolean("networkAccess", false)
         set(v) = sp.edit().putBoolean("networkAccess", v).apply()
+    /**
+     * True once the setup wizard was finished or skipped. Written synchronously: switching the launcher icon at the end of
+     * the wizard restarts the app, and an asynchronous write could be lost with the process.
+     */
+    var setupDone: Boolean
+        get() = sp.getBoolean("setupDone", false)
+        set(v) { sp.edit().putBoolean("setupDone", v).commit() }
     /** Ask GitHub once a day whether a newer release exists (see [UpdateChecker]). Off until the person turns it on. */
     var updateCheck: Boolean
         get() = sp.getBoolean("updateCheck", false)

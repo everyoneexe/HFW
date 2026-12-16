@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import android.content.Context
 import dev.hfw.app.Services
 import dev.hfw.ui.HfwApp
+import dev.hfw.ui.screens.SetupWizard
 import dev.hfw.ui.theme.HfwTheme
 import dev.hfw.ui.theme.resolveDarkTheme
 
@@ -49,7 +50,7 @@ class MainActivity : ComponentActivity() {
                 reduceMotion = vm.reduceMotion,
                 uiScale = vm.uiScale,
             ) {
-                HfwApp(vm)
+                if (vm.setupPending) SetupWizard(vm) else HfwApp(vm)
             }
         }
     }

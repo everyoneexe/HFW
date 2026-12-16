@@ -1283,7 +1283,7 @@ private fun IconMark.stops(): List<Int> = when (this) {
 
 /** The launcher icon drawn like a launcher shows it: the middle 72 dp of the 108 dp layers, cut to a circle. */
 @Composable
-private fun HfwIconPreview(bg: Int, mark: IconMark, sizeDp: Int, modifier: Modifier = Modifier) {
+internal fun HfwIconPreview(bg: Int, mark: IconMark, sizeDp: Int, modifier: Modifier = Modifier) {
     val glyph = remember { androidx.compose.ui.graphics.vector.PathParser().parsePathString(dev.hfw.ui.components.HfwGlyph.PATH).toPath() }
     val mod = modifier
         .size(sizeDp.dp)
