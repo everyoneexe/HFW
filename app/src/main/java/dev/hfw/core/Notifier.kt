@@ -330,7 +330,9 @@ internal object Notifier {
             group = p.pkgs.take(GROUP_SIZE)
             if (group.isEmpty()) { p.scheduled = false; p.intent = false; return }
             p.pkgs.removeAll(group.toSet())
+            // Consume the intent flag atomically: once true, every group sends the broadcast.
             intent = p.intent
+            // Keep intent=true for subsequent groups so they also broadcast; only clear when the queue drains (above).
             p.since = android.os.SystemClock.uptimeMillis()
         }
         deliverChanged(impl, profile, group)

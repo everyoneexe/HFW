@@ -181,40 +181,40 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var hideSelfWarning: Boolean get() = _hideSelfWarning; set(v) { _hideSelfWarning = v; prefs.hideSelfWarning = v }
 
     var autoHideModules: Boolean
-        get() = store.state.autoHide.also { changes }
+        get() { changes; return store.state.autoHide }
         set(v) { apply(listOf(Op.Auto(v, null))) }
     var autoHideClones: Boolean
-        get() = store.state.autoHideClone.also { changes }
+        get() { changes; return store.state.autoHideClone }
         set(v) { apply(listOf(Op.Auto(null, v))) }
     var hideIntentChooser: Boolean
-        get() = store.state.hideIntentChooser.also { changes }
+        get() { changes; return store.state.hideIntentChooser }
         set(v) { apply(listOf(Op.Auto(null, null, hideIntentChooser = v))) }
     var hideShortcuts: Boolean
-        get() = store.state.hideShortcuts.also { changes }
+        get() { changes; return store.state.hideShortcuts }
         set(v) { apply(listOf(Op.Auto(null, null, hideShortcuts = v))) }
     var hideShortcutConfigs: Boolean
-        get() = store.state.hideShortcutConfigs.also { changes }
+        get() { changes; return store.state.hideShortcutConfigs }
         set(v) { apply(listOf(Op.Auto(null, null, hideShortcutConfigs = v))) }
     var hideShareTargets: Boolean
-        get() = store.state.hideShareTargets.also { changes }
+        get() { changes; return store.state.hideShareTargets }
         set(v) { apply(listOf(Op.Auto(null, null, hideShareTargets = v))) }
     var hideWidgets: Boolean
-        get() = store.state.hideWidgets.also { changes }
+        get() { changes; return store.state.hideWidgets }
         set(v) { apply(listOf(Op.Auto(null, null, hideWidgets = v))) }
     var hideNotifications: Boolean
-        get() = store.state.hideNotifications.also { changes }
+        get() { changes; return store.state.hideNotifications }
         set(v) { apply(listOf(Op.Auto(null, null, hideNotifications = v))) }
     var hideLauncher: Boolean
-        get() = store.state.hideLauncher.also { changes }
+        get() { changes; return store.state.hideLauncher }
         set(v) { apply(listOf(Op.Auto(null, null, hideLauncher = v))) }
     var hideSuggestions: Boolean
-        get() = store.state.hideSuggestions.also { changes }
+        get() { changes; return store.state.hideSuggestions }
         set(v) { apply(listOf(Op.Auto(null, null, hideSuggestions = v))) }
     var hideSearch: Boolean
-        get() = store.state.hideSearch.also { changes }
+        get() { changes; return store.state.hideSearch }
         set(v) { apply(listOf(Op.Auto(null, null, hideSearch = v))) }
     var autoHideCategories: Int
-        get() = store.state.autoHideCategories.also { changes }
+        get() { changes; return store.state.autoHideCategories }
         set(v) { apply(listOf(Op.Auto(null, null, autoHideCategories = withSystemBit(v)))); scanCategories() }
 
     /** Category hiding reaches built-in system apps only while "Show system apps" is on; the hook reads that from this bit. */

@@ -178,7 +178,7 @@ class RuleStore(private val dir: File) {
 
     /** Commits state and acknowledgment in one file. Legacy oversized stores are encoded without the new size rejection. */
     fun ack(sent: List<Op>): Boolean = synchronized(lock) {
-        val next = queue.filterNot { q -> sent.any { it === q } }
+        val next = queue.filterNot { q -> sent.any { it == q } }
         val root = StateCodec.toJson(state, includeRuntime = false)
         root.put("pending", OpCodec.encodeOps(next))
         val bytes = root.toString().toByteArray(Charsets.UTF_8)

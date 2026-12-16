@@ -142,12 +142,28 @@ internal object NameHooks {
             snap.apps[pi.packageName]?.changedAt ?: 0L,
             snap.icons[userId]?.get(pi.packageName)?.changedAt ?: 0L,
         )
-        // The raised lastUpdateTime is only a cache hint for launchers; everyone else keeps seeing the real install time.
-        if (changedAt > pi.lastUpdateTime && Callers.isLauncher(Binder.getCallingUid())) {
-            pi.lastUpdateTime = changedAt
+        val needsTime = changedAt > pi.lastUpdateTime && Callers.isLauncher(Binder.getCallingUid())
+        val rewrittenAi = pi.applicationInfo?.let { rewriteApp(it) }
+        // Nothing to change: return the original to avoid an unnecessary allocation.
+        if (!needsTime && (rewrittenAi == null || rewrittenAi === pi.applicationInfo)) return pi
+        // Copy before mutation: OEM ROMs may cache the framework's PackageInfo object.
+        return PackageInfo().also { copy ->
+            copy.packageName = pi.packageName
+            copy.versionName = pi.versionName
+            @Suppress("DEPRECATION") copy.versionCode = pi.versionCode
+            if (android.os.Build.VERSION.SDK_INT >= 28) copy.longVersionCode = pi.longVersionCode
+            copy.firstInstallTime = pi.firstInstallTime
+            copy.lastUpdateTime = if (needsTime) changedAt else pi.lastUpdateTime
+            copy.applicationInfo = rewrittenAi ?: pi.applicationInfo
+            copy.activities = pi.activities
+            copy.receivers = pi.receivers
+            copy.services = pi.services
+            copy.providers = pi.providers
+            copy.permissions = pi.permissions
+            copy.requestedPermissions = pi.requestedPermissions
+            copy.signatures = @Suppress("DEPRECATION") pi.signatures
+            if (android.os.Build.VERSION.SDK_INT >= 28) copy.signingInfo = pi.signingInfo
         }
-        pi.applicationInfo?.let { pi.applicationInfo = rewriteApp(it) }
-        return pi
     }
 
     /** Activity-specific labels are left alone; only those matching the app's own apply. */
