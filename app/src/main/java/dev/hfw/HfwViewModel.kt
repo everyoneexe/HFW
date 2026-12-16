@@ -961,9 +961,28 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     val shownDynamicColor: Boolean get() = demoDynamicColor ?: dynamicColor
     fun chooseSetupTheme(mode: ThemeMode) { if (SETUP_DEMO) demoThemeMode = mode else themeMode = mode }
     fun chooseSetupDynamic(on: Boolean) { if (SETUP_DEMO) demoDynamicColor = on else dynamicColor = on }
+    private var demoPalette by mutableStateOf<Int?>(if (SETUP_DEMO) 0 else null)
+    private var demoCustomColor by mutableStateOf<Int?>(if (SETUP_DEMO) 0xFF4F7CAC.toInt() else null)
+    private var demoAmoled by mutableStateOf<Boolean?>(if (SETUP_DEMO) true else null)
+    val shownPalette: Int get() = demoPalette ?: palette
+    val shownCustomColor: Int get() = demoCustomColor ?: customColor
+    val shownAmoled: Boolean get() = demoAmoled ?: amoled
+    /** Like the Settings palette row: picking a palette turns the system colours off. */
+    fun chooseSetupPalette(index: Int) {
+        if (SETUP_DEMO) { demoPalette = index; demoDynamicColor = false } else { palette = index; dynamicColor = false }
+    }
+    fun chooseSetupCustom(color: Int) {
+        val custom = dev.hfw.ui.theme.Palettes.CUSTOM
+        if (SETUP_DEMO) { demoCustomColor = color; demoPalette = custom; demoDynamicColor = false }
+        else { customColor = color; palette = custom; dynamicColor = false }
+    }
+    fun chooseSetupAmoled(on: Boolean) { if (SETUP_DEMO) demoAmoled = on else amoled = on }
     private fun endSetupDemo() {
         demoThemeMode = null
         demoDynamicColor = null
+        demoPalette = null
+        demoCustomColor = null
+        demoAmoled = null
         setupPending = false
     }
 

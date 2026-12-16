@@ -44,9 +44,9 @@ class MainActivity : ComponentActivity() {
             HfwTheme(
                 themeMode = vm.shownThemeMode,
                 dynamicColor = vm.shownDynamicColor,
-                amoled = vm.amoled,
-                palette = vm.palette,
-                customColor = vm.customColor,
+                amoled = vm.shownAmoled,
+                palette = vm.shownPalette,
+                customColor = vm.shownCustomColor,
                 reduceMotion = vm.reduceMotion,
                 uiScale = vm.uiScale,
             ) {

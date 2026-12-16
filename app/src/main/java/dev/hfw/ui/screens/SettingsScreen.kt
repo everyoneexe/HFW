@@ -1195,7 +1195,7 @@ private fun PaletteRow(vm: HfwViewModel) {
 }
 
 @Composable
-private fun Swatch(
+internal fun Swatch(
     color: Color,
     selected: Boolean,
     enabled: Boolean,
@@ -1262,7 +1262,7 @@ private fun PickerSheet(
 }
 
 @Composable
-private fun ThemeColorSheet(initial: Int, onDismiss: () -> Unit, onApply: (Int) -> Unit) {
+internal fun ThemeColorSheet(initial: Int, onDismiss: () -> Unit, onApply: (Int) -> Unit) {
     var color by remember { mutableStateOf(initial) }
     var hexValid by remember { mutableStateOf(true) }
     PickerSheet(
