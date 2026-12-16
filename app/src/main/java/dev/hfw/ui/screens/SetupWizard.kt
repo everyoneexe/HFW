@@ -335,10 +335,18 @@ private class HandGlyphs(
     val heightPx: Float,
 )
 
-/** Glyph outlines of [text] in the system "cursive" face, shrunk to fit [maxPx]; the contour lengths drive the pen. */
-private fun buildGlyphs(text: String, maxPx: Float, sizePx: Float, padPx: Float): HandGlyphs {
+/**
+ * The handwriting face: Sacramento (SIL Open Font License, shipped in assets/fonts together with its licence text).
+ * If the file is missing the system "cursive" face is used instead, so the wizard still works.
+ */
+private fun handwritingTypeface(ctx: android.content.Context): android.graphics.Typeface =
+    runCatching { android.graphics.Typeface.createFromAsset(ctx.assets, "fonts/Sacramento-Regular.ttf") }.getOrNull()
+        ?: android.graphics.Typeface.create("cursive", android.graphics.Typeface.NORMAL)
+
+/** Glyph outlines of [text] in [face], shrunk to fit [maxPx]; the contour lengths drive the pen. */
+private fun buildGlyphs(text: String, face: android.graphics.Typeface, maxPx: Float, sizePx: Float, padPx: Float): HandGlyphs {
     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    paint.typeface = android.graphics.Typeface.create("cursive", android.graphics.Typeface.NORMAL)
+    paint.typeface = face
     paint.textSize = sizePx
     val room = (maxPx - 2 * padPx).coerceAtLeast(1f)
     var width = paint.measureText(text)
@@ -366,7 +374,7 @@ private fun HandwrittenTitle(
     text: String,
     animate: Boolean,
     modifier: Modifier = Modifier,
-    size: TextUnit = 52.sp,
+    size: TextUnit = 64.sp,
     color: Color = MaterialTheme.colorScheme.primary,
 ) {
     if (!text.all { it.code < 0x250 || !it.isLetter() }) {
@@ -384,8 +392,10 @@ private fun HandwrittenTitle(
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val maxPx = with(density) { maxWidth.toPx() }
         val sizePx = with(density) { size.toPx() }
-        val strokePx = with(density) { 2.dp.toPx() }
-        val glyphs = remember(text, maxPx, sizePx) { buildGlyphs(text, maxPx, sizePx, strokePx * 2) }
+        val strokePx = with(density) { 1.5f.dp.toPx() }
+        val ctx = LocalContext.current
+        val face = remember { handwritingTypeface(ctx) }
+        val glyphs = remember(text, face, maxPx, sizePx) { buildGlyphs(text, face, maxPx, sizePx, strokePx * 2) }
         val progress = remember { Animatable(if (animate) 0f else 1f) }
         LaunchedEffect(Unit) {
             if (progress.value < 1f) progress.animateTo(1f, tween(1300, easing = LinearEasing))
