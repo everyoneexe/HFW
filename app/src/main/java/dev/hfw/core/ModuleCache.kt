@@ -212,9 +212,16 @@ object ModuleCache {
         // transient I/O error cannot persist a module as "not a module" across boots.
         val detected = scanModule(packageName, resolvedAppInfo, context, userHandle, backend) ?: return false
         if (apkModuleCache.size >= MAX_CACHE_ENTRIES) {
-            // Evict non-module entries first so detected modules stay cached for getDetectedModulePackages()
+            // Evict non-module entries first so detected modules stay cached for getDetectedModulePackages().
             apkModuleCache.entries.removeIf { !it.value }
-            if (apkModuleCache.size >= MAX_CACHE_ENTRIES) apkModuleCache.clear()
+            if (apkModuleCache.size >= MAX_CACHE_ENTRIES) {
+                // Still full (all modules): evict the oldest quarter rather than clearing everything,
+                // so the next calls don't all trigger full APK scans at once.
+                val evictCount = apkModuleCache.size / 4
+                val iter = apkModuleCache.entries.iterator()
+                var removed = 0
+                while (iter.hasNext() && removed < evictCount) { iter.next(); iter.remove(); removed++ }
+            }
         }
         apkModuleCache[cacheKey] = detected
         pkgVerdictCache[packageName] = detected

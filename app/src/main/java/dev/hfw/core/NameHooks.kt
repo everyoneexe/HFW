@@ -142,12 +142,23 @@ internal object NameHooks {
             snap.apps[pi.packageName]?.changedAt ?: 0L,
             snap.icons[userId]?.get(pi.packageName)?.changedAt ?: 0L,
         )
-        // The raised lastUpdateTime is only a cache hint for launchers; everyone else keeps seeing the real install time.
-        if (changedAt > pi.lastUpdateTime && Callers.isLauncher(Binder.getCallingUid())) {
-            pi.lastUpdateTime = changedAt
+        val needsTime = changedAt > pi.lastUpdateTime && Callers.isLauncher(Binder.getCallingUid())
+        val rewrittenAi = pi.applicationInfo?.let { rewriteApp(it) }
+        // Nothing to change: return the original to avoid an unnecessary allocation.
+        if (!needsTime && (rewrittenAi == null || rewrittenAi === pi.applicationInfo)) return pi
+        // Deep-copy via Parcel so every field (including requestedPermissionsFlags, splitNames,
+        // sharedUserId, etc.) is preserved. OEM ROMs may cache the framework's PackageInfo object.
+        val parcel = android.os.Parcel.obtain()
+        return try {
+            pi.writeToParcel(parcel, 0)
+            parcel.setDataPosition(0)
+            PackageInfo.CREATOR.createFromParcel(parcel).also { copy ->
+                if (needsTime) copy.lastUpdateTime = changedAt
+                if (rewrittenAi != null) copy.applicationInfo = rewrittenAi
+            }
+        } finally {
+            parcel.recycle()
         }
-        pi.applicationInfo?.let { pi.applicationInfo = rewriteApp(it) }
-        return pi
     }
 
     /** Activity-specific labels are left alone; only those matching the app's own apply. */

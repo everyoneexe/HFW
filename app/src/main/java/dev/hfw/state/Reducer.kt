@@ -194,6 +194,8 @@ object Reducer {
             }
         }
 
+        // Prune expired tombstones first so they don't push the count over the limit
+        // when the final state (after pruning) would actually fit.
         pruneTombstones(apps, now)
         for (m in icons.values) pruneIconTombstones(m, apps, now)
         icons.values.removeAll { it.isEmpty() }

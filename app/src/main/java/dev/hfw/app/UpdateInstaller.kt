@@ -38,6 +38,8 @@ object UpdateInstaller {
 
     /** Returns the downloaded file, or null when anything is off (host, size, checksum, network). [onProgress] gets 0..100. */
     fun download(ctx: Context, asset: ApkAsset, keepGoing: () -> Boolean = { true }, onProgress: (Int) -> Unit): File? {
+        // Reject early: downloading up to 200 MiB only to discard it is wasteful.
+        if (asset.sha256 == null) return null
         val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val tmp = File(dir, "hfw-update.apk.part")
@@ -90,7 +92,9 @@ object UpdateInstaller {
                 }
                 if (total != asset.size) return null
                 val hex = md.digest().joinToString("") { "%02x".format(it) }
-                if (asset.sha256 != null && !hex.equals(asset.sha256, ignoreCase = true)) return null
+                // Always require a digest: without one an attacker who controls a same-host redirect
+                // (e.g. another GitHub repo) could substitute a different APK.
+                if (asset.sha256 == null || !hex.equals(asset.sha256, ignoreCase = true)) return null
                 if (!tmp.renameTo(out)) return null
                 out
             } finally {

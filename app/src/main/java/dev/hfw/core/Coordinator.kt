@@ -485,10 +485,6 @@ internal object Coordinator {
                 return@execute
             }
             val be = Runtime.be()
-            val snap = StateStore.snapshot
-            val userRule = snap.icons[userId]?.get(pkg)
-            val globalRule = snap.apps[pkg]
-            if ((userRule?.iconRev ?: 0L) <= 0L && (globalRule?.iconRev ?: 0L) <= 0L) return@execute
 
             val handles = if (impl != null) Notifier.userHandles(impl, null) else emptyList()
             val byId = LinkedHashMap<Int, UserHandle>()
@@ -496,6 +492,12 @@ internal object Coordinator {
             val profile = byId[userId] ?: (runCatching { be.callStaticMethod(UserHandle::class.java, "of", userId) as? UserHandle }.getOrNull()) ?: return@execute
 
             overlayLock.withLock {
+                // Read the snapshot inside the lock so a concurrent Ipc.update cannot change the
+                // iconRev between the read and the overlay build.
+                val snap = StateStore.snapshot
+                val userRule = snap.icons[userId]?.get(pkg)
+                val globalRule = snap.apps[pkg]
+                if ((userRule?.iconRev ?: 0L) <= 0L && (globalRule?.iconRev ?: 0L) <= 0L) return@withLock
                 overlays.beginRound()
                 if ((userRule?.iconRev ?: 0L) > 0L) {
                     val out = overlays.apply(ctx, pkg, listOf(profile), userId)

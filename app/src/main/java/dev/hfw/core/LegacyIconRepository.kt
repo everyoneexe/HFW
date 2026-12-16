@@ -25,6 +25,9 @@ internal object LegacyIconRepository {
 
     private val provider = Uri.parse("content://${Identity.LEGACY_PROVIDER_AUTHORITY}")
     private val observerUri = Uri.parse(Identity.LEGACY_PROVIDER_URI)
+    // No entryRemoved/recycle: BitmapDrawable retains the bitmap for drawing, so recycling an
+    // evicted entry can crash a launcher that still holds the returned drawable. GC reclaims
+    // unreferenced bitmaps (including native pixels on API 26+).
     private val cache = LruCache<String, Entry>(64)
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     // The heartbeat is a synchronous provider call into HFW: it must never block the launcher's main thread.

@@ -74,9 +74,14 @@ internal object SearchCallers {
         try {
             val ctx = Runtime.contextOf(null) ?: return false
             val names = ctx.packageManager.getPackagesForUid(uid) ?: return false
+            val extraWasFresh = now - extraCheckedAt < FILE_CHECK_MS && extraStamp != -1L
             val wanted = BUILTIN + extraPackages(now)
+            val extraIsFresh = now - extraCheckedAt < FILE_CHECK_MS && extraStamp != -1L
             val yes = names.any { it in wanted }
-            verdicts[uid] = Verdict(yes, now + TTL_MS)
+            // If the extra file needed a refresh but tryLock lost (contended), the verdict uses
+            // a potentially stale snapshot. Cache it with a short TTL so it is rechecked promptly.
+            val ttl = if (extraWasFresh || extraIsFresh) TTL_MS else 1_000L
+            verdicts[uid] = Verdict(yes, now + ttl)
             return yes
         } catch (t: Throwable) {
             return false
@@ -112,22 +117,32 @@ internal object SearchCallers {
         }
     }
 
+    private val extraLock = java.util.concurrent.locks.ReentrantLock()
+
     private fun extraPackages(now: Long): Set<String> {
         if (now - extraCheckedAt < FILE_CHECK_MS && extraStamp != -1L) return extra
-        extraCheckedAt = now
+        // Try-lock: if another thread is already reading the file, return the last known set
+        // instead of blocking this Binder thread.
+        if (!extraLock.tryLock()) return extra
         try {
-            val f = File(EXTRA_FILE)
-            val stamp = if (f.exists()) f.lastModified() else 0L
-            if (stamp != extraStamp) {
-                extra = if (stamp == 0L) emptySet() else parse(f.readLines())
-                extraStamp = stamp
-                verdicts.clear() // a changed list must apply now, not after the TTL
+            // Re-check under lock: another thread may have refreshed while we waited.
+            if (now - extraCheckedAt < FILE_CHECK_MS && extraStamp != -1L) return extra
+            extraCheckedAt = now
+            try {
+                val f = File(EXTRA_FILE)
+                val stamp = if (f.exists()) f.lastModified() else 0L
+                if (stamp != extraStamp) {
+                    extra = if (stamp == 0L) emptySet() else parse(f.readLines())
+                    extraStamp = stamp
+                    verdicts.clear()
+                }
+            } catch (_: Throwable) {
+                if (extraStamp == -1L) extraStamp = 0L
             }
-        } catch (_: Throwable) {
-            // Unreadable: keep the last good set and its stamp, so a file that is gone afterwards is still noticed and clears it.
-            if (extraStamp == -1L) extraStamp = 0L // nothing loaded yet: do not retry on every call
+            return extra
+        } finally {
+            extraLock.unlock()
         }
-        return extra
     }
 
     /** One package name per line; `#` starts a comment; blank lines are ignored. */

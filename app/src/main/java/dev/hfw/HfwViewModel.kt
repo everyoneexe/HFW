@@ -181,40 +181,40 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var hideSelfWarning: Boolean get() = _hideSelfWarning; set(v) { _hideSelfWarning = v; prefs.hideSelfWarning = v }
 
     var autoHideModules: Boolean
-        get() = store.state.autoHide.also { changes }
+        get() { changes; return store.state.autoHide }
         set(v) { apply(listOf(Op.Auto(v, null))) }
     var autoHideClones: Boolean
-        get() = store.state.autoHideClone.also { changes }
+        get() { changes; return store.state.autoHideClone }
         set(v) { apply(listOf(Op.Auto(null, v))) }
     var hideIntentChooser: Boolean
-        get() = store.state.hideIntentChooser.also { changes }
+        get() { changes; return store.state.hideIntentChooser }
         set(v) { apply(listOf(Op.Auto(null, null, hideIntentChooser = v))) }
     var hideShortcuts: Boolean
-        get() = store.state.hideShortcuts.also { changes }
+        get() { changes; return store.state.hideShortcuts }
         set(v) { apply(listOf(Op.Auto(null, null, hideShortcuts = v))) }
     var hideShortcutConfigs: Boolean
-        get() = store.state.hideShortcutConfigs.also { changes }
+        get() { changes; return store.state.hideShortcutConfigs }
         set(v) { apply(listOf(Op.Auto(null, null, hideShortcutConfigs = v))) }
     var hideShareTargets: Boolean
-        get() = store.state.hideShareTargets.also { changes }
+        get() { changes; return store.state.hideShareTargets }
         set(v) { apply(listOf(Op.Auto(null, null, hideShareTargets = v))) }
     var hideWidgets: Boolean
-        get() = store.state.hideWidgets.also { changes }
+        get() { changes; return store.state.hideWidgets }
         set(v) { apply(listOf(Op.Auto(null, null, hideWidgets = v))) }
     var hideNotifications: Boolean
-        get() = store.state.hideNotifications.also { changes }
+        get() { changes; return store.state.hideNotifications }
         set(v) { apply(listOf(Op.Auto(null, null, hideNotifications = v))) }
     var hideLauncher: Boolean
-        get() = store.state.hideLauncher.also { changes }
+        get() { changes; return store.state.hideLauncher }
         set(v) { apply(listOf(Op.Auto(null, null, hideLauncher = v))) }
     var hideSuggestions: Boolean
-        get() = store.state.hideSuggestions.also { changes }
+        get() { changes; return store.state.hideSuggestions }
         set(v) { apply(listOf(Op.Auto(null, null, hideSuggestions = v))) }
     var hideSearch: Boolean
-        get() = store.state.hideSearch.also { changes }
+        get() { changes; return store.state.hideSearch }
         set(v) { apply(listOf(Op.Auto(null, null, hideSearch = v))) }
     var autoHideCategories: Int
-        get() = store.state.autoHideCategories.also { changes }
+        get() { changes; return store.state.autoHideCategories }
         set(v) { apply(listOf(Op.Auto(null, null, autoHideCategories = withSystemBit(v)))); scanCategories() }
 
     /** Category hiding reaches built-in system apps only while "Show system apps" is on; the hook reads that from this bit. */
@@ -325,7 +325,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.changes.collect {
                 changes = it
-                rebuild()
+                scheduleRebuild()
                 pending = store.pendingCount
                 updateLegacyIconHealth()
                 syncSystemCategories()
@@ -344,8 +344,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch { syncer.hookApi.collect { hookApi = it; updateUpdateState() } }
         viewModelScope.launch { syncer.reload.collect { reloadState = it; updateUpdateState() } }
-        viewModelScope.launch { syncer.hookApps.collect { rebuild(); updateIconHealth() } }
-        viewModelScope.launch { syncer.hookUserApps.collect { rebuild(); updateIconHealth() } }
+        viewModelScope.launch { syncer.hookApps.collect { scheduleRebuild(); updateIconHealth() } }
+        viewModelScope.launch { syncer.hookUserApps.collect { scheduleRebuild(); updateIconHealth() } }
         viewModelScope.launch { syncer.overlayBlocked.collect { overlayBlocked = it; updateIconHealth() } }
         viewModelScope.launch { syncer.overlayLast.collect { overlayLast = it; updateIconHealth() } }
         viewModelScope.launch { syncer.iconProbe.collect { iconProbe = it; updateIconHealth() } }
@@ -528,7 +528,10 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         val present = r.entries.map { it.pkg }.toSet()
         val s = store.state
         // Secondary-profile headless packages are invisible to AppCatalog/isInstalledHere; keep packages with secondary-profile rules.
+        // Also keep packages that exist only in a secondary profile's catalog entry (even with only a global rule).
         val secondaryProfilePkgs = HashSet<String>().apply {
+            // Packages that have entries in secondary profiles' catalog
+            for (e in r.entries) if (e.userId != ownUser) add(e.pkg)
             for ((uid, m) in s.labels) if (uid != ownUser) addAll(m.keys)
             for ((uid, m) in s.icons) {
                 if (uid != ownUser) {
@@ -547,6 +550,17 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             s.hideScopes[ownUser]?.keys.orEmpty()
         val stale = known.filter { it !in present && it !in secondaryProfilePkgs && !sv.catalog.isInstalledHere(it) }
         if (stale.isNotEmpty()) store.apply(stale.map { Op.Forget(it) })
+    }
+
+    private var rebuildJob: Job? = null
+
+    /** Coalesces rapid-fire flow emissions into a single rebuild, avoiding redundant list allocations. */
+    private fun scheduleRebuild() {
+        rebuildJob?.cancel()
+        rebuildJob = viewModelScope.launch {
+            delay(50)
+            rebuild()
+        }
     }
 
     private fun rebuild() {
@@ -980,6 +994,12 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 _messages.trySend(R.string.update_no_apk)
                 return@launch
             }
+            if (asset.sha256 == null) {
+                // The release has an APK but no verifiable digest: offer the release page instead of downloading unverified bytes.
+                appUpdate = available
+                _messages.trySend(R.string.update_no_digest)
+                return@launch
+            }
             appUpdate = AppUpdate.Downloading(0)
             val file = withContext(Dispatchers.IO) {
                 dev.hfw.app.UpdateInstaller.download(ctx, asset, keepGoing = { isActive && prefs.networkAccess }) { p ->
@@ -1146,7 +1166,12 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             // Apps switched off in the list are left exactly as they are, so they are neither planned nor taken back.
             val stale = tags.keys - plan.matches.map { it.key }.toSet() - plan.excluded.map { it.key }.toSet()
             // The plan may be old: an icon chosen by hand since then must not be overwritten.
-            val handPicked = apps.filter { it.iconChanged && "${it.userId}:${it.pkg}" !in tags }.mapTo(HashSet()) { "${it.userId}:${it.pkg}" }
+            // Read the store directly instead of the debounced `apps` list so a recent hand-pick is not missed.
+            val currentState = store.state
+            val handPicked = entries.filter { e ->
+                val rev = currentState.iconRuleOf(e.pkg, e.userId)?.iconRev ?: 0L
+                rev > 0L && "${e.userId}:${e.pkg}" !in tags
+            }.mapTo(HashSet()) { "${it.userId}:${it.pkg}" }
             for (chunk in plan.matches.filter { it.key !in handPicked }.chunked(PACK_BATCH)) {
                 val ops = ArrayList<Op>()
                 val icons = ArrayList<Pair<String, ByteArray>>()
@@ -1412,9 +1437,12 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Overlay building happens asynchronously in system_server: poll its ledger for a few seconds. */
+    private var overlayWatchJob: Job? = null
     private fun watchOverlay() {
         if (!Caps.iconOverlay) return
-        viewModelScope.launch { repeat(6) { delay(1500); syncer.refreshOverlays() } }
+        // Cancel any previous watcher so rapid icon changes don't stack unbounded polling coroutines.
+        overlayWatchJob?.cancel()
+        overlayWatchJob = viewModelScope.launch { repeat(6) { delay(1500); syncer.refreshOverlays() } }
     }
 
     fun requestSync() = syncer.syncAsync()

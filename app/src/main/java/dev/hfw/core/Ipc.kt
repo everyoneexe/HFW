@@ -229,8 +229,13 @@ internal object Ipc {
     private fun update(param: HookParam, payload: String, user: UserHandle?, maxChars: Int = Limits.MAX_PAYLOAD_CHARS) {
         synchronized(Coordinator.stateMutationLock) {
             if (!Runtime.canAcceptStateUpdate(StateStore.wiped)) {
-                HealthLog.event("update rejected: reload pending or module removed")
-                HealthLog.event("update rejected: the module was removed, reboot to finish")
+                val reason = when {
+                    StateStore.wiped -> "module removed"
+                    Runtime.retired -> "hook retired"
+                    Runtime.acceptingReload -> "hot-reload in progress"
+                    else -> "unknown"
+                }
+                HealthLog.event("update rejected: $reason")
                 reject(param)
                 return
             }
