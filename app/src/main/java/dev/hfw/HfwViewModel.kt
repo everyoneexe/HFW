@@ -325,7 +325,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.changes.collect {
                 changes = it
-                rebuild()
+                scheduleRebuild()
                 pending = store.pendingCount
                 updateLegacyIconHealth()
                 syncSystemCategories()
@@ -344,8 +344,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch { syncer.hookApi.collect { hookApi = it; updateUpdateState() } }
         viewModelScope.launch { syncer.reload.collect { reloadState = it; updateUpdateState() } }
-        viewModelScope.launch { syncer.hookApps.collect { rebuild(); updateIconHealth() } }
-        viewModelScope.launch { syncer.hookUserApps.collect { rebuild(); updateIconHealth() } }
+        viewModelScope.launch { syncer.hookApps.collect { scheduleRebuild(); updateIconHealth() } }
+        viewModelScope.launch { syncer.hookUserApps.collect { scheduleRebuild(); updateIconHealth() } }
         viewModelScope.launch { syncer.overlayBlocked.collect { overlayBlocked = it; updateIconHealth() } }
         viewModelScope.launch { syncer.overlayLast.collect { overlayLast = it; updateIconHealth() } }
         viewModelScope.launch { syncer.iconProbe.collect { iconProbe = it; updateIconHealth() } }
@@ -547,6 +547,17 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             s.hideScopes[ownUser]?.keys.orEmpty()
         val stale = known.filter { it !in present && it !in secondaryProfilePkgs && !sv.catalog.isInstalledHere(it) }
         if (stale.isNotEmpty()) store.apply(stale.map { Op.Forget(it) })
+    }
+
+    private var rebuildJob: Job? = null
+
+    /** Coalesces rapid-fire flow emissions into a single rebuild, avoiding redundant list allocations. */
+    private fun scheduleRebuild() {
+        rebuildJob?.cancel()
+        rebuildJob = viewModelScope.launch {
+            delay(50)
+            rebuild()
+        }
     }
 
     private fun rebuild() {

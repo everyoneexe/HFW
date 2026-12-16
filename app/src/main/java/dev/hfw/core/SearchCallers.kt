@@ -112,22 +112,29 @@ internal object SearchCallers {
         }
     }
 
+    private val extraLock = Any()
+
     private fun extraPackages(now: Long): Set<String> {
         if (now - extraCheckedAt < FILE_CHECK_MS && extraStamp != -1L) return extra
-        extraCheckedAt = now
-        try {
-            val f = File(EXTRA_FILE)
-            val stamp = if (f.exists()) f.lastModified() else 0L
-            if (stamp != extraStamp) {
-                extra = if (stamp == 0L) emptySet() else parse(f.readLines())
-                extraStamp = stamp
-                verdicts.clear() // a changed list must apply now, not after the TTL
+        // Serialize file reads so two concurrent Binder threads cannot write stale content
+        // after a newer read.
+        synchronized(extraLock) {
+            // Re-check under lock: another thread may have refreshed while we waited.
+            if (now - extraCheckedAt < FILE_CHECK_MS && extraStamp != -1L) return extra
+            extraCheckedAt = now
+            try {
+                val f = File(EXTRA_FILE)
+                val stamp = if (f.exists()) f.lastModified() else 0L
+                if (stamp != extraStamp) {
+                    extra = if (stamp == 0L) emptySet() else parse(f.readLines())
+                    extraStamp = stamp
+                    verdicts.clear() // a changed list must apply now, not after the TTL
+                }
+            } catch (_: Throwable) {
+                if (extraStamp == -1L) extraStamp = 0L
             }
-        } catch (_: Throwable) {
-            // Unreadable: keep the last good set and its stamp, so a file that is gone afterwards is still noticed and clears it.
-            if (extraStamp == -1L) extraStamp = 0L // nothing loaded yet: do not retry on every call
+            return extra
         }
-        return extra
     }
 
     /** One package name per line; `#` starts a comment; blank lines are ignored. */

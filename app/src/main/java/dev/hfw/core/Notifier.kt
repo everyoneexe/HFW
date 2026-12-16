@@ -374,7 +374,10 @@ internal object Notifier {
                 }
             }
             val cutoff = android.os.SystemClock.uptimeMillis() - UNCONFIRMED_TTL_MS
-            unconfirmed.entries.removeIf { it.value < cutoff }
+            // Snapshot expired keys and their timestamps, then CAS-remove each so a concurrent
+            // changed() that updated the timestamp after the snapshot is not removed.
+            val expired = unconfirmed.entries.mapNotNull { e -> if (e.value < cutoff) e.key to e.value else null }
+            for ((key, ts) in expired) unconfirmed.remove(key, ts)
             // Resets may intentionally leave no current rule at all. Retry those too, while the package is still installed.
             val pending = unconfirmed.keys.filter { (id, pkg) ->
                 id == userId && installedIn(ctx, pkg, userId) &&

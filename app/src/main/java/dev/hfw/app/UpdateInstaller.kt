@@ -90,7 +90,9 @@ object UpdateInstaller {
                 }
                 if (total != asset.size) return null
                 val hex = md.digest().joinToString("") { "%02x".format(it) }
-                if (asset.sha256 != null && !hex.equals(asset.sha256, ignoreCase = true)) return null
+                // Always require a digest: without one an attacker who controls a same-host redirect
+                // (e.g. another GitHub repo) could substitute a different APK.
+                if (asset.sha256 == null || !hex.equals(asset.sha256, ignoreCase = true)) return null
                 if (!tmp.renameTo(out)) return null
                 out
             } finally {

@@ -166,7 +166,9 @@ internal object Callers {
         if (appId < Process.FIRST_APPLICATION_UID) return false
         val age = SystemClock.uptimeMillis() - homeAt
         // Stale after a package event; but never more often than once a second. Without events: every 10 s.
-        if (homeAt == 0L || (homeStale && age > 1_000) || age > 10_000 || (appId !in homeAppIds && age > 1_000 && !PackageEvents.allUsers)) refreshHome()
+        // Before PackageEvents registers (early boot), suppress PM queries for every unknown UID:
+        // fall back to the existing cache (which may be empty) rather than querying PM per-UID per-second.
+        if (homeAt == 0L || (homeStale && age > 1_000) || age > 10_000 || (appId !in homeAppIds && age > 1_000 && PackageEvents.allUsers)) refreshHome()
         return appId in homeAppIds
     }
 
