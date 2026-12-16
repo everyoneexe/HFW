@@ -30,7 +30,7 @@ HFW sits between the system and the launcher. It never modifies an APK, so app d
 | **Rename apps** | 8 + | Hooks `PackageManager` and `LauncherApps` to return custom labels. Global or per-profile. |
 | **Change icons** | 8 + | 8 – 13: launcher-process hooks (launcher must be in HFW's scope). 14 +: fabricated resource overlays via `OverlayManagerService` (SELinux module required, per-profile). |
 | **Hide apps** | 11 + | Removes apps from up to 9 system surfaces. Per-profile, per-scope. |
-| **Icon packs** | 8 + | Bulk-applies icons from installed packs (ADW / Nova / Apex / Go / Lawnchair). 14 +: per-app pack picker with adaptive layers. 8 – 13: bulk apply from Settings. |
+| **Icon packs** | 8 + | Bulk-apply from Settings on all versions. 14 +: per-app picker with adaptive layers. Supports ADW, Nova, Apex, Go and Lawnchair packs. |
 | **Backup & restore** | 8 + | Exports everything (rules, labels, icons) to a single `.zip`. |
 
 Supported profiles: **Main**, **Work**, **Clone** and **Private Space**.
@@ -61,7 +61,7 @@ The icon screen adapts to the Android version:
 - **Android 14 +** — Three rows: foreground, background (color or image) and an optional themed-icon silhouette. Layered adaptive icons keep all three layers. Install the SELinux module first.
 - **Android 8 – 13** — Gallery picker and reset. Add the launcher to HFW's module scope and restart it.
 
-On Android 14 +, the per-app icon screen has a pack picker that auto-suggests the pack's icon for the target app (or today's date for a calendar) and shows the rest in a searchable grid. On all versions, Settings offers a bulk-apply workflow that matches every app to its pack icon at once.
+On Android 14 +, the per-app icon screen includes a pack picker that auto-suggests the best match (or today's date for calendars) and shows the full pack in a searchable grid. On every version, Settings → Icon packs offers a one-tap bulk apply that matches all apps at once.
 
 HFW's own icon is built from **25 background colors × 3 text styles** (opal gradient, black, white) = 75 combinations. The choice switches a manifest `activity-alias`, so it works on every Android version without the SELinux module.
 
@@ -69,7 +69,7 @@ For image sizes, layers and edge cases, see the **[icon guide](docs/ICONS.md)**.
 
 ## Privacy & network
 
-- **Network is off by default.** Turn it on in HFW's own Settings screen (gear icon → "Network access"). While off, the app makes zero network requests.
+- **Network is off by default.** Turn it on in HFW → Settings → "Network access". While off, the app makes zero network requests.
 - When on, the app can reach only **GitHub** (update check + download) and **Google Play** (app categories). Every other host is blocked by the [network security config](app/src/main/res/xml/network_security_config.xml).
 - The optional update check queries the GitHub Releases API once a day. A downloaded APK is verified by size and SHA-256 before being handed to the system installer.
 - Google Play category lookups send package names of installed apps to `play.google.com` when category-based hiding is enabled.
