@@ -30,13 +30,13 @@ HFW sits between the system and the launcher. It never modifies an APK, so app d
 | **Rename apps** | 8 + | Hooks `PackageManager` and `LauncherApps` to return custom labels. Global or per-profile. |
 | **Change icons** | 8 + | 8 – 13: launcher-process hooks (launcher must be in HFW's scope). 14 +: fabricated resource overlays via `OverlayManagerService` (SELinux module required, per-profile). |
 | **Hide apps** | 11 + | Removes apps from up to 9 system surfaces. Per-profile, per-scope. |
-| **Icon packs** | 8 + | Bulk-apply from Settings on all versions. 14 +: per-app picker with adaptive layers. Supports ADW, Nova, Apex, Go and Lawnchair packs. |
+| **Icon packs** | 8 + | Bulk apply from Settings. On 14 +: per-app picker with adaptive layers. Supports ADW, Nova, Apex, Go and Lawnchair packs. |
 | **Backup & restore** | 8 + | Exports everything (rules, labels, icons) to a single `.zip`. |
 
 Supported profiles: **Main**, **Work**, **Clone** and **Private Space**.
 
 > [!NOTE]
-> **HFW is not a detection bypass.** It hides apps from user-facing system surfaces (launcher, share sheet, shortcuts, widgets, notifications). It does **not** hide packages from other apps, banking checks, Play Integrity or root detectors.
+> **HFW is not a detection bypass.** It hides apps from user-facing system surfaces (launcher, share sheet, shortcuts, widgets, notifications). It does **not** hide packages from other apps, banking-app checks, Play Integrity or root detectors.
 
 ## Hide scopes
 
@@ -58,7 +58,7 @@ Each app can follow the global defaults or use a custom mask:
 
 The icon screen adapts to the Android version:
 
-- **Android 14 +** — Three rows: foreground, background (color or image) and an optional themed-icon silhouette. Layered adaptive icons keep all three layers. Install the SELinux module first.
+- **Android 14 +** — Three rows: foreground, background (color or image) and an optional themed-icon silhouette. Adaptive icons keep all three layers. Install the SELinux module first.
 - **Android 8 – 13** — Gallery picker and reset. Add the launcher to HFW's module scope and restart it.
 
 On 14 +, the per-app screen has a pack picker with auto-suggestions. On all versions, Settings → Icon packs can bulk-apply to every app at once.
@@ -96,7 +96,7 @@ For image sizes, layers and edge cases, see the **[icon guide](docs/ICONS.md)**.
 > Do not just uninstall. On Android 14 +, custom icons are system overlays and stay until unregistered.
 
 1. *(Optional)* **Settings → Back up** to keep your rules.
-2. **Settings → Remove module.** Everything reverts and module data is deleted. Takes effect fully after reboot.
+2. **Settings → Remove module.** Everything reverts and module data is deleted. Fully takes effect after reboot.
 3. Remove the SELinux module from your root manager, if installed.
 4. Disable HFW in LSPosed / Vector, or uninstall the app.
 5. Reboot.
@@ -105,7 +105,7 @@ For image sizes, layers and edge cases, see the **[icon guide](docs/ICONS.md)**.
 
 | Root manager | How to disable modules |
 |---|---|
-| **KernelSU** | Press Volume Down 3 + times during boot |
+| **KernelSU** | Press Volume Down 3+ times during boot |
 | **Magisk** | Boot into Safe Mode, or create `/data/adb/modules/<id>/disable` |
 | **APatch** | Trigger Safe Mode via the power key during boot |
 
