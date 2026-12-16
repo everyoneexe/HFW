@@ -196,10 +196,16 @@ internal object PackageEvents {
             val upd = StateStore.forget(pkg, if (forAll) null else userId) ?: return
             var overlayQueued = true
             if (forAll) {
-                // Delete the base icon and all adaptive layer files (fg, bg, mono, fgc).
+                // Delete the base icon and adaptive layer files, guarding against name collisions.
+                // "com.example.fg.png" could be a layer of "com.example" OR the base icon of "com.example.fg".
                 val iconDir = File(StateStore.dir, "icons")
-                for (suffix in listOf("", ".fg", ".bg", ".mono", ".fgc")) {
-                    runCatching { File(iconDir, "$pkg$suffix.png").delete() }
+                val activeRules = StateStore.snapshot.apps.keys
+                runCatching { File(iconDir, "$pkg.png").delete() }
+                for (suffix in listOf(".fg", ".bg", ".mono", ".fgc")) {
+                    val candidatePkg = "$pkg$suffix" // package name that would own this file as its base icon
+                    if (candidatePkg !in activeRules) {
+                        runCatching { File(iconDir, "$candidatePkg.png").delete() }
+                    }
                 }
                 if (upd.overlayRemove.isNotEmpty()) overlayQueued = Coordinator.removeOverlays(upd.overlayRemove) && overlayQueued
                 for ((uid, p) in upd.overlayRemoveUsers) overlayQueued = Coordinator.removeOverlays(setOf(p), uid) && overlayQueued

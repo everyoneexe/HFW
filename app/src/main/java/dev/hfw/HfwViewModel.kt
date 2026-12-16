@@ -994,6 +994,12 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 _messages.trySend(R.string.update_no_apk)
                 return@launch
             }
+            if (asset.sha256 == null) {
+                // The release has an APK but no verifiable digest: offer the release page instead of downloading unverified bytes.
+                appUpdate = available
+                _messages.trySend(R.string.update_no_digest)
+                return@launch
+            }
             appUpdate = AppUpdate.Downloading(0)
             val file = withContext(Dispatchers.IO) {
                 dev.hfw.app.UpdateInstaller.download(ctx, asset, keepGoing = { isActive && prefs.networkAccess }) { p ->

@@ -115,13 +115,16 @@ class RuleStore(private val dir: File) {
         val allIcons = if (icon != null) extraIcons + icon else extraIcons
         // Remember every icon file that is overwritten: a failure halfway (or while saving the rules) must leave the old icons as they were.
         val previous = LinkedHashMap<File, ByteArray?>()
+        val replaced = HashSet<File>() // files whose new content was successfully written
         fun rollback() {
             for ((f, old) in previous) {
+                // Only touch files that were actually replaced; an unreplaced file still holds valid data.
+                if (f !in replaced) continue
                 val ok = runCatching {
                     if (old == null) f.delete() else { DurableFiles.writeAtomically(f.path, old); true }
                 }.getOrDefault(false)
                 if (ok != true) {
-                    // Rollback failed (disk full): delete the mismatched file so the provider
+                    // Rollback itself failed (disk full): delete the mismatched file so the provider
                     // falls back to the original icon instead of showing wrong bytes.
                     runCatching { f.delete() }
                 }
@@ -130,7 +133,7 @@ class RuleStore(private val dir: File) {
         for ((k, bytes) in allIcons) {
             val f = iconFileForKey(k)
             if (f !in previous) previous[f] = try { if (f.isFile) f.readBytes() else null } catch (_: Throwable) { rollback(); return false }
-            try { DurableFiles.writeAtomically(f.path, bytes) } catch (_: Throwable) { rollback(); return false }
+            try { DurableFiles.writeAtomically(f.path, bytes); replaced.add(f) } catch (_: Throwable) { rollback(); return false }
         }
         val next = local(reduced.data)
         var q = PendingQueue.coalesce(queue + ops)

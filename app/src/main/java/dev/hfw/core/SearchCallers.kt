@@ -74,9 +74,14 @@ internal object SearchCallers {
         try {
             val ctx = Runtime.contextOf(null) ?: return false
             val names = ctx.packageManager.getPackagesForUid(uid) ?: return false
+            val extraWasFresh = now - extraCheckedAt < FILE_CHECK_MS && extraStamp != -1L
             val wanted = BUILTIN + extraPackages(now)
+            val extraIsFresh = now - extraCheckedAt < FILE_CHECK_MS && extraStamp != -1L
             val yes = names.any { it in wanted }
-            verdicts[uid] = Verdict(yes, now + TTL_MS)
+            // If the extra file needed a refresh but tryLock lost (contended), the verdict uses
+            // a potentially stale snapshot. Cache it with a short TTL so it is rechecked promptly.
+            val ttl = if (extraWasFresh || extraIsFresh) TTL_MS else 1_000L
+            verdicts[uid] = Verdict(yes, now + ttl)
             return yes
         } catch (t: Throwable) {
             return false

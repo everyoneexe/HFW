@@ -167,10 +167,9 @@ internal object Callers {
         val age = SystemClock.uptimeMillis() - homeAt
         // Stale after a package event; but never more often than once a second. Without events: every 10 s.
         // Refresh when: (a) never loaded, (b) stale from a package event (1s cooldown),
-        // (c) periodic refresh (10s), (d) unknown UID after all users registered (10s cooldown).
-        // Before PackageEvents registers, unknown UIDs fall back to the existing cache.
-        val unknownNeedsRefresh = appId !in homeAppIds && PackageEvents.allUsers && age > 10_000
-        if (homeAt == 0L || (homeStale && age > 1_000) || age > 10_000 || unknownNeedsRefresh) refreshHome()
+        // (c) periodic refresh (10s), (d) unknown UID with a 1s cooldown (regardless of allUsers,
+        // so a new HOME app is detected promptly even before PackageEvents registers).
+        if (homeAt == 0L || (homeStale && age > 1_000) || age > 10_000 || (appId !in homeAppIds && age > 1_000)) refreshHome()
         return appId in homeAppIds
     }
 

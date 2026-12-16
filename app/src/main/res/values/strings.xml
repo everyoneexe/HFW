@@ -220,6 +220,7 @@
     <string name="update_downloading">Downloading… %1$d%%</string>
     <string name="update_network_off">Turn on network access to check for updates</string>
     <string name="update_no_apk">This release has no APK attached</string>
+    <string name="update_no_digest">Cannot verify this download — open the release page instead</string>
     <string name="update_allow_install">Allow HFW to install updates, then tap again</string>
     <string name="cat_scanning">Sorting apps into categories… %1$d / %2$d</string>
     <string name="cat_scan_failed">Could not reach Google Play. Android\'s own categories are used.</string>
