@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import dev.hfw.ui.components.ChoiceSegments
 import dev.hfw.ui.components.LocalSegments
 import dev.hfw.ui.components.SegmentCounter
 import dev.hfw.ui.components.segmentShape
@@ -1003,15 +1004,7 @@ private fun ChoiceRow(
     RowCard {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
             Text(text = title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                options.forEachIndexed { index, label ->
-                    SegmentedButton(
-                        selected = index == selected,
-                        onClick = { onSelect(index) },
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                    ) { Text(label, maxLines = 1) }
-                }
-            }
+            ChoiceSegments(options, selected, onSelect, Modifier.padding(top = 10.dp))
             if (footnote != null) {
                 Text(
                     text = footnote,

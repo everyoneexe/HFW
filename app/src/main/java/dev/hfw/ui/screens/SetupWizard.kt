@@ -1,7 +1,16 @@
 package dev.hfw.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.FilledTonalButton
+import dev.hfw.ui.components.ChoiceSegments
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
@@ -9,17 +18,12 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -119,7 +123,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.runtime.State
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.compositeOver
 import dev.hfw.ui.theme.Palettes
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -198,7 +201,37 @@ fun SetupWizard(vm: HfwViewModel) {
     fun next(from: Int) {
         if (from >= last) closing = true else go(from + 1)
     }
-    BackHandler(enabled = safeIndex > 0 && !closing) { go(safeIndex - 1) }
+    // Pages move like the main tabs: the pager glides to the target page, and back drags it with the finger.
+    val pagerState = rememberPagerState(initialPage = safeIndex) { steps.size }
+    var fastSettle by remember { mutableStateOf(false) }
+    LaunchedEffect(safeIndex) {
+        val spec = if (reduce) {
+            snap<Float>()
+        } else if (fastSettle) {
+            tween<Float>(240, easing = LinearOutSlowInEasing)
+        } else {
+            tween<Float>(420, easing = FastOutSlowInEasing)
+        }
+        fastSettle = false
+        pagerState.animateScrollToPage(safeIndex, animationSpec = spec)
+    }
+    PredictiveBackHandler(enabled = safeIndex > 0 && !closing) { progress ->
+        val start = safeIndex
+        try {
+            progress.collect { event ->
+                val size = pagerState.layoutInfo.pageSize + pagerState.layoutInfo.pageSpacing
+                val current = (pagerState.currentPage + pagerState.currentPageOffsetFraction) * size
+                val target = (start - event.progress) * size
+                pagerState.scroll { scrollBy(target - current) }
+            }
+            fastSettle = true
+            go(start - 1)
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                pagerState.animateScrollToPage(start, animationSpec = tween<Float>(200, easing = LinearOutSlowInEasing))
+            }
+        }
+    }
     BackHandler(enabled = closing) { }
 
     fun pickedIcon() = AppIcons.of(AppIcons.backgrounds.first { it.id == bgId }, IconMark.valueOf(markName))
@@ -218,9 +251,8 @@ fun SetupWizard(vm: HfwViewModel) {
                 // The opening and the closing screen are mostly empty: two soft shapes fill them. Gone on every other page.
                 WizardBackdrop(visible = closing || steps.getOrElse(safeIndex) { Step.LOOK } == Step.INTRO)
                 if (closing) {
-                    val picked = pickedIcon()
                     val hidden = if (Caps.hide) vm.previewHideCount(hideModules, hideClones, categories) else 0
-                    ClosingScreen(icon = picked, hiddenCount = hidden) { vm.completeSetup(choices()) }
+                    ClosingScreen(hiddenCount = hidden) { vm.completeSetup(choices()) }
                 } else {
                     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
                         Row(
@@ -243,26 +275,16 @@ fun SetupWizard(vm: HfwViewModel) {
                                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                             ) { Text(stringResource(R.string.wiz_skip)) }
                         }
-                        AnimatedContent(
-                            targetState = safeIndex,
+                        HorizontalPager(
+                            state = pagerState,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            transitionSpec = {
-                                if (reduce) {
-                                    fadeIn(tween(1)) togetherWith fadeOut(tween(1))
-                                } else {
-                                    // A whole page slides: forward the next one comes in from the right, back from the left.
-                                    val dir = if (targetState > initialState) 1 else -1
-                                    slideInHorizontally(tween(340, easing = FastOutSlowInEasing)) { it * dir } togetherWith
-                                        slideOutHorizontally(tween(340, easing = FastOutSlowInEasing)) { -it * dir }
-                                }
-                            },
-                            label = "wizard-page",
+                            userScrollEnabled = false,
+                            key = { it },
                         ) { i ->
                             when (steps.getOrElse(i) { Step.LOOK }) {
                                 Step.INTRO -> IntroPage(animate = !welcomePlayed && !reduce) { next(i) }
                                 Step.STATUS -> StatusPage(vm, primary = stringResource(if (i == last) R.string.wiz_finish else R.string.wiz_next)) { next(i) }
                                 Step.NET -> NetworkPage(
-                                    answer = netAnswer,
                                     onAnswer = { yes ->
                                         if (!advancing) {
                                             netAnswer = yes
@@ -597,69 +619,59 @@ private fun StatusPage(vm: HfwViewModel, primary: String, onNext: () -> Unit) {
         primary = primary,
         onPrimary = onNext,
     ) {
-        Reveal(0) {
-            Text(
-                stringResource(R.string.wiz_status_device, device, android.os.Build.VERSION.RELEASE),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Reveal(1) {
-            when (vm.link) {
-                Syncer.Link.ONLINE -> StatusRow(Icons.Rounded.Extension, stringResource(R.string.wiz_status_ok), stringResource(R.string.wiz_status_ok_detail), true)
-                Syncer.Link.UNKNOWN -> StatusRow(Icons.Rounded.Extension, stringResource(R.string.wiz_status_checking), null, null)
-                else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    StatusRow(Icons.Rounded.Extension, stringResource(R.string.wiz_status_off_title), stringResource(R.string.wiz_status_off), false)
-                    TextButton(onClick = { vm.requestSync() }) { Text(stringResource(R.string.wiz_status_recheck)) }
-                }
+        Text(
+            stringResource(R.string.wiz_status_device, device, android.os.Build.VERSION.RELEASE),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        when (vm.link) {
+            Syncer.Link.ONLINE -> StatusRow(Icons.Rounded.Extension, stringResource(R.string.wiz_status_ok), stringResource(R.string.wiz_status_ok_detail), true)
+            Syncer.Link.UNKNOWN -> StatusRow(Icons.Rounded.Extension, stringResource(R.string.wiz_status_checking), null, null)
+            else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                StatusRow(Icons.Rounded.Extension, stringResource(R.string.wiz_status_off_title), stringResource(R.string.wiz_status_off), false)
+                TextButton(onClick = { vm.requestSync() }) { Text(stringResource(R.string.wiz_status_recheck)) }
             }
         }
-        Reveal(2) {
-            if (Caps.hide) {
-                StatusRow(Icons.Rounded.VisibilityOff, stringResource(R.string.wiz_status_hide_ok), stringResource(R.string.wiz_status_hide_ok_detail), true)
-            } else {
-                StatusRow(Icons.Rounded.VisibilityOff, stringResource(R.string.wiz_status_hide_no), stringResource(R.string.wiz_status_hide_no_detail), false)
-            }
-        }
-        Reveal(3) {
-            if (Caps.legacyIconHooks) {
-                // Android 8-13: the launcher and Settings draw the icons, so they must be in the module's scope.
-                val reporting = vm.legacyLauncherActive(ownUser)
-                StatusRow(
-                    Icons.Rounded.Image,
-                    stringResource(if (reporting) R.string.wiz_icons_launcher_ok else R.string.wiz_icons_launcher_wait),
-                    stringResource(if (reporting) R.string.wiz_status_icons_ok_detail else R.string.wiz_status_icons_legacy_detail),
-                    if (reporting) true else null,
-                )
-            } else {
-                val working = vm.iconHealth == IconHealth.WORKING
-                StatusRow(
-                    Icons.Rounded.Image,
-                    stringResource(if (working) R.string.wiz_icons_modern_ok else R.string.wiz_icons_modern_wait),
-                    stringResource(if (working) R.string.wiz_status_icons_ok_detail else R.string.wiz_icons_modern),
-                    if (working) true else null,
-                )
-            }
+        if (Caps.hide) {
+            StatusRow(Icons.Rounded.VisibilityOff, stringResource(R.string.wiz_status_hide_ok), stringResource(R.string.wiz_status_hide_ok_detail), true)
+        } else {
+            StatusRow(Icons.Rounded.VisibilityOff, stringResource(R.string.wiz_status_hide_no), stringResource(R.string.wiz_status_hide_no_detail), false)
         }
         if (Caps.legacyIconHooks) {
-            Reveal(4) {
-                val packages = stringArrayResource(R.array.xposed_scope).filter { it != "system" }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.wiz_status_scope), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        packages.forEach { pkg ->
-                            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                                Text(
-                                    pkg,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                )
-                            }
+            // Android 8-13: the launcher and Settings draw the icons, so they must be in the module's scope.
+            val reporting = vm.legacyLauncherActive(ownUser)
+            StatusRow(
+                Icons.Rounded.Image,
+                stringResource(if (reporting) R.string.wiz_icons_launcher_ok else R.string.wiz_icons_launcher_wait),
+                stringResource(if (reporting) R.string.wiz_status_icons_ok_detail else R.string.wiz_status_icons_legacy_detail),
+                if (reporting) true else null,
+            )
+        } else {
+            val working = vm.iconHealth == IconHealth.WORKING
+            StatusRow(
+                Icons.Rounded.Image,
+                stringResource(if (working) R.string.wiz_icons_modern_ok else R.string.wiz_icons_modern_wait),
+                stringResource(if (working) R.string.wiz_status_icons_ok_detail else R.string.wiz_icons_modern),
+                if (working) true else null,
+            )
+        }
+        if (Caps.legacyIconHooks) {
+            val packages = stringArrayResource(R.array.xposed_scope).filter { it != "system" }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.wiz_status_scope), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    packages.forEach { pkg ->
+                        Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                            Text(
+                                pkg,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
                         }
                     }
-                    Text(stringResource(R.string.wiz_icons_third), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                Text(stringResource(R.string.wiz_icons_third), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -697,26 +709,26 @@ private fun StatusRow(icon: ImageVector, title: String, detail: String?, state: 
     }
 }
 
-/** The internet question: small, with two plain answers. There is no default, the page moves on when one is chosen. */
+/** The internet question: two filled buttons in different colours. There is no default, the page moves on when one is tapped. */
 @Composable
-private fun NetworkPage(answer: Boolean?, onAnswer: (Boolean) -> Unit) {
+private fun NetworkPage(onAnswer: (Boolean) -> Unit) {
     Page(
         title = stringResource(R.string.wiz_net_title),
         subtitle = stringResource(R.string.wiz_net_sub),
         primary = null,
         onPrimary = {},
     ) {
-        Reveal(0) {
-            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(72.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Public, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(36.dp))
-                }
+        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(72.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Public, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(36.dp))
             }
         }
-        Reveal(1) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Pill(Modifier.weight(1f), answer == true, stringResource(R.string.wiz_net_yes)) { onAnswer(true) }
-                Pill(Modifier.weight(1f), answer == false, stringResource(R.string.wiz_net_no)) { onAnswer(false) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { onAnswer(true) }, modifier = Modifier.weight(1f).height(52.dp)) {
+                Text(stringResource(R.string.wiz_net_yes), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            }
+            FilledTonalButton(onClick = { onAnswer(false) }, modifier = Modifier.weight(1f).height(52.dp)) {
+                Text(stringResource(R.string.wiz_net_no), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -778,82 +790,75 @@ private fun HidePage(
         primary = primary,
         onPrimary = onNext,
     ) {
-        Reveal(0) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    shownTotal.toString(),
-                    style = MaterialTheme.typography.displayLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    LocalContext.current.resources.getQuantityString(R.plurals.wiz_hide_label, total),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    stringResource(if (network) R.string.wiz_hide_approx_net else R.string.wiz_hide_approx),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                shownTotal.toString(),
+                style = MaterialTheme.typography.displayLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                LocalContext.current.resources.getQuantityString(R.plurals.wiz_hide_label, total),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                stringResource(if (network) R.string.wiz_hide_approx_net else R.string.wiz_hide_approx),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 2.dp),
+            )
         }
-        Reveal(1) {
-            HideTile(
-                icon = Icons.Rounded.Extension,
-                label = stringResource(R.string.set_auto_modules),
-                sub = plural(R.plurals.wiz_apps, moduleCount),
-                selected = modules,
-                compact = false,
-                modifier = Modifier.fillMaxWidth().alpha(if (moduleCount == 0) 0.6f else 1f),
-            ) { tap { onModules(!modules) } }
-        }
-        Reveal(2) {
-            HideTile(
-                icon = Icons.Rounded.ContentCopy,
-                label = stringResource(R.string.set_auto_clones),
-                sub = plural(R.plurals.wiz_apps, cloneCount),
-                selected = clones,
-                compact = false,
-                modifier = Modifier.fillMaxWidth().alpha(if (cloneCount == 0) 0.6f else 1f),
-            ) { tap { onClones(!clones) } }
-        }
+        HideTile(
+            icon = Icons.Rounded.Extension,
+            label = stringResource(R.string.set_auto_modules),
+            sub = plural(R.plurals.wiz_apps, moduleCount),
+            selected = modules,
+            compact = false,
+            modifier = Modifier.fillMaxWidth(),
+            dim = moduleCount == 0,
+        ) { tap { onModules(!modules) } }
+        HideTile(
+            icon = Icons.Rounded.ContentCopy,
+            label = stringResource(R.string.set_auto_clones),
+            sub = plural(R.plurals.wiz_apps, cloneCount),
+            selected = clones,
+            compact = false,
+            modifier = Modifier.fillMaxWidth(),
+            dim = cloneCount == 0,
+        ) { tap { onClones(!clones) } }
         CATEGORY_TILES.withIndex().chunked(2).forEachIndexed { row, pair ->
-            Reveal(3 + row) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    pair.forEach { (i, tile) ->
-                        HideTile(
-                            icon = tile.icon,
-                            label = stringResource(tile.label),
-                            sub = plural(R.plurals.wiz_apps, categoryCounts[i]),
-                            selected = (categories and tile.bit) != 0,
-                            compact = true,
-                            modifier = Modifier.weight(1f).fillMaxHeight().alpha(if (categoryCounts[i] == 0) 0.6f else 1f),
-                        ) { tap { onCategories(categories xor tile.bit) } }
-                    }
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                pair.forEach { (i, tile) ->
+                    HideTile(
+                        icon = tile.icon,
+                        label = stringResource(tile.label),
+                        sub = plural(R.plurals.wiz_apps, categoryCounts[i]),
+                        selected = (categories and tile.bit) != 0,
+                        compact = true,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        dim = categoryCounts[i] == 0,
+                    ) { tap { onCategories(categories xor tile.bit) } }
                 }
             }
         }
         if (Caps.hide) {
-            Reveal(7) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HideTile(
-                        icon = Icons.Rounded.VisibilityOff,
-                        label = stringResource(R.string.wiz_hide_self),
-                        sub = stringResource(R.string.wiz_hide_self_sub),
-                        selected = hideSelf,
-                        compact = false,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { tap { onHideSelf(!hideSelf) } }
-                    Text(
-                        stringResource(R.string.wiz_hide_self_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                HideTile(
+                    icon = Icons.Rounded.VisibilityOff,
+                    label = stringResource(R.string.wiz_hide_self),
+                    sub = stringResource(R.string.wiz_hide_self_sub),
+                    selected = hideSelf,
+                    compact = false,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { tap { onHideSelf(!hideSelf) } }
+                Text(
+                    stringResource(R.string.wiz_hide_self_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
             }
         }
     }
@@ -889,120 +894,109 @@ private fun LookPage(
         primary = primary,
         onPrimary = onPrimary,
     ) {
-        Reveal(0) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.set_theme), style = MaterialTheme.typography.titleSmall)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ThemeMode.entries.forEach { mode ->
-                        val label = when (mode) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.set_theme), style = MaterialTheme.typography.titleSmall)
+            ChoiceSegments(
+                options = ThemeMode.entries.map {
+                    stringResource(
+                        when (it) {
                             ThemeMode.SYSTEM -> R.string.theme_system
                             ThemeMode.LIGHT -> R.string.theme_light
                             ThemeMode.DARK -> R.string.theme_dark
-                        }
-                        Pill(Modifier.weight(1f), vm.shownThemeMode == mode, stringResource(label)) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            vm.chooseSetupTheme(mode)
-                        }
-                    }
-                }
-            }
+                        },
+                    )
+                },
+                selected = vm.shownThemeMode.ordinal,
+                onSelect = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    vm.chooseSetupTheme(ThemeMode.entries[it])
+                },
+            )
         }
         if (android.os.Build.VERSION.SDK_INT >= 31) {
-            Reveal(1) {
-                SwitchCard(
-                    stringResource(R.string.set_dynamic),
-                    stringResource(R.string.set_dynamic_sub),
-                    vm.shownDynamicColor,
-                ) { vm.chooseSetupDynamic(it) }
-            }
+            SwitchCard(
+                stringResource(R.string.set_dynamic),
+                stringResource(R.string.set_dynamic_sub),
+                vm.shownDynamicColor,
+            ) { vm.chooseSetupDynamic(it) }
         }
-        Reveal(2) {
-            AnimatedVisibility(
-                visible = palettesInUse,
-                enter = expandVertically(tween(300), expandFrom = Alignment.Top) + fadeIn(tween(250)),
-                exit = shrinkVertically(tween(250)) + fadeOut(tween(150)),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.set_palette), style = MaterialTheme.typography.titleSmall)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Palettes.list.forEachIndexed { i, p ->
-                            Swatch(Palettes.swatch(p), vm.shownPalette == i, true, stringResource(p.nameRes)) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                vm.chooseSetupPalette(i)
-                            }
-                        }
-                        Swatch(
-                            color = Palettes.swatch(Palettes.fromColor(vm.shownCustomColor)),
-                            selected = vm.shownPalette == Palettes.CUSTOM,
-                            enabled = true,
-                            description = stringResource(R.string.set_palette_custom),
-                            icon = Icons.Rounded.Edit,
-                        ) { showCustom = true }
-                    }
-                }
-            }
-        }
-        Reveal(3) {
-            AnimatedVisibility(
-                visible = dark,
-                enter = expandVertically(tween(300), expandFrom = Alignment.Top) + fadeIn(tween(250)),
-                exit = shrinkVertically(tween(250)) + fadeOut(tween(150)),
-            ) {
-                SwitchCard(stringResource(R.string.set_amoled), stringResource(R.string.set_amoled_sub), vm.shownAmoled) {
-                    vm.chooseSetupAmoled(it)
-                }
-            }
-        }
-        Reveal(4) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HfwIconPreview(bg.color, mark, 112)
-                Text(
-                    picked.name(ctx),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-        Reveal(5) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp)) {
-                items(AppIcons.backgrounds, key = { it.id }) { b ->
-                    val on = b.id == bgId
-                    val name = stringResource(b.nameRes)
-                    Box(
-                        Modifier
-                            .clip(CircleShape)
-                            .border(if (on) 3.dp else 0.dp, if (on) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
-                            .padding(3.dp)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onBackground(b.id)
-                            }
-                            .semantics {
-                                contentDescription = name
-                                selected = on
-                            },
-                    ) { HfwIconPreview(b.color, mark, 48) }
-                }
-            }
-        }
-        Reveal(6) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IconMark.entries.forEach { m ->
-                        Pill(Modifier.weight(1f), m == mark, stringResource(m.labelRes)) {
+        AnimatedVisibility(
+            visible = palettesInUse,
+            enter = expandVertically(tween(300), expandFrom = Alignment.Top) + fadeIn(tween(250)),
+            exit = shrinkVertically(tween(250)) + fadeOut(tween(150)),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.set_palette), style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Palettes.list.forEachIndexed { i, p ->
+                        Swatch(Palettes.swatch(p), vm.shownPalette == i, true, stringResource(p.nameRes)) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onMark(m.name)
+                            vm.chooseSetupPalette(i)
                         }
                     }
+                    Swatch(
+                        color = Palettes.swatch(Palettes.fromColor(vm.shownCustomColor)),
+                        selected = vm.shownPalette == Palettes.CUSTOM,
+                        enabled = true,
+                        description = stringResource(R.string.set_palette_custom),
+                        icon = Icons.Rounded.Edit,
+                    ) { showCustom = true }
                 }
-                if (picked.id != baseIconId) {
-                    Text(
-                        stringResource(R.string.wiz_look_icon_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            }
+        }
+        AnimatedVisibility(
+            visible = dark,
+            enter = expandVertically(tween(300), expandFrom = Alignment.Top) + fadeIn(tween(250)),
+            exit = shrinkVertically(tween(250)) + fadeOut(tween(150)),
+        ) {
+            SwitchCard(stringResource(R.string.set_amoled), stringResource(R.string.set_amoled_sub), vm.shownAmoled) {
+                vm.chooseSetupAmoled(it)
+            }
+        }
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            HfwIconPreview(bg.color, mark, 112)
+            Text(
+                picked.name(ctx),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp)) {
+            items(AppIcons.backgrounds, key = { it.id }) { b ->
+                val on = b.id == bgId
+                val name = stringResource(b.nameRes)
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .border(if (on) 3.dp else 0.dp, if (on) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
+                        .padding(3.dp)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onBackground(b.id)
+                        }
+                        .semantics {
+                            contentDescription = name
+                            selected = on
+                        },
+                ) { HfwIconPreview(b.color, mark, 48) }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChoiceSegments(
+                options = IconMark.entries.map { stringResource(it.labelRes) },
+                selected = mark.ordinal,
+                onSelect = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onMark(IconMark.entries[it].name)
+                },
+            )
+            if (picked.id != baseIconId) {
+                Text(
+                    stringResource(R.string.wiz_look_icon_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -1016,44 +1010,44 @@ private fun LookPage(
 }
 
 /**
- * The mirror of the intro: the chosen icon pops in, "all set" writes itself, a one-line summary fades in, then the
- * choices are applied (the icon switch restarts the app, so it must not cut the animation short).
+ * The mirror of the intro, without the logo: "all set" writes itself exactly where "Welcome" was (same three slots, same
+ * padding), a one-line summary fades in where the tagline was, then the choices are applied (the icon switch restarts
+ * the app, so it must not cut the animation short).
  */
 @Composable
-private fun ClosingScreen(icon: AppIcon, hiddenCount: Int, onDone: () -> Unit) {
+private fun ClosingScreen(hiddenCount: Int, onDone: () -> Unit) {
     val reduce = LocalWizardReduce.current
-    val scale = remember { Animatable(if (reduce) 1f else 0.4f) }
     var showSummary by remember { mutableStateOf(reduce) }
     LaunchedEffect(Unit) {
         if (reduce) {
             onDone()
             return@LaunchedEffect
         }
-        launch { scale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow)) }
         delay(1500)
         showSummary = true
         delay(1000)
         onDone()
     }
+    // The intro has a 56dp bar above its page and 56dp of bottom padding; the same margins keep the title on the same spot.
     Column(
-        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).padding(horizontal = 24.dp),
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).padding(start = 24.dp, end = 24.dp, top = 56.dp, bottom = 56.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
-        Box(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }) { HfwIconPreview(icon.bg, icon.mark, 120) }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.weight(1f))
         HandwrittenTitle(stringResource(R.string.wiz_closing_title), animate = !reduce)
-        AnimatedVisibility(
-            visible = showSummary && hiddenCount > 0,
-            enter = expandVertically(tween(300), expandFrom = Alignment.Top) + fadeIn(tween(300)),
-        ) {
-            Text(
-                plural(R.plurals.wiz_closing_summary, hiddenCount),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 12.dp),
-            )
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            AnimatedVisibility(
+                visible = showSummary && hiddenCount > 0,
+                enter = expandVertically(tween(300), expandFrom = Alignment.Top) + fadeIn(tween(300)),
+            ) {
+                Text(
+                    plural(R.plurals.wiz_closing_summary, hiddenCount),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+            }
         }
     }
 }
@@ -1061,20 +1055,35 @@ private fun ClosingScreen(icon: AppIcon, hiddenCount: Int, onDone: () -> Unit) {
 // Pieces
 
 /**
- * The fill of a selectable box: the surface colour, with a light wash of the theme colour when selected. Text keeps its
- * normal colours on it, so it stays readable in every theme; the solid border and the check badge carry the "selected"
- * sign. Unselected boxes have no outline.
+ * The fill of a selectable box: the surface colour, flowing into the theme's container colour when selected, like the
+ * highlight of the bottom bar. No outline and no size change; the content colours follow the fill.
  */
 @Composable
 private fun selectableFill(selected: Boolean): Color {
     val scheme = MaterialTheme.colorScheme
-    val target = if (selected) scheme.primary.copy(alpha = 0.12f).compositeOver(scheme.surfaceContainerHigh) else scheme.surfaceContainerHigh
-    val fill by animateColorAsState(target, label = "selectable-fill")
+    val fill by animateColorAsState(
+        if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
+        tween(280),
+        label = "selectable-fill",
+    )
     return fill
 }
+
+@Composable
+private fun selectableContent(selected: Boolean): Color {
+    val scheme = MaterialTheme.colorScheme
+    val color by animateColorAsState(
+        if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+        tween(280),
+        label = "selectable-content",
+    )
+    return color
+}
+
 /**
  * A hide choice as a box: icon, name and what it would hide. [compact] stacks it for the two-column grid, otherwise it
- * is one wide row. The chosen box gets a gradient border and a filled check badge.
+ * is one wide row. The chosen box fills with the container colour and its badge turns into a check. [dim] fades the
+ * content of a box that would hide nothing.
  */
 @Composable
 private fun HideTile(
@@ -1084,48 +1093,47 @@ private fun HideTile(
     selected: Boolean,
     compact: Boolean,
     modifier: Modifier = Modifier,
+    dim: Boolean = false,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val container = selectableFill(selected)
-    val scale by animateFloatAsState(if (selected) 1.02f else 1f, spring(Spring.DampingRatioMediumBouncy), label = "tile-scale")
+    val fg = selectableContent(selected)
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(22.dp),
-        color = container,
-        contentColor = scheme.onSurface,
-        border = if (selected) BorderStroke(2.dp, scheme.primary) else null,
-        modifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale }.semantics { this.selected = selected },
+        color = selectableFill(selected),
+        contentColor = fg,
+        modifier = modifier.semantics { this.selected = selected },
     ) {
+        val badgeColor by animateColorAsState(if (selected) scheme.primary else scheme.surfaceContainerHighest, tween(280), label = "tile-badge")
+        val badgeIcon by animateColorAsState(if (selected) scheme.onPrimary else scheme.onSurfaceVariant, tween(280), label = "tile-badge-icon")
         val badge: @Composable () -> Unit = {
-            Box(
-                Modifier.size(44.dp).clip(CircleShape).then(
-                    if (selected) Modifier.background(scheme.primary) else Modifier.background(scheme.surfaceContainerHighest),
-                ),
-                contentAlignment = Alignment.Center,
-            ) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(badgeColor), contentAlignment = Alignment.Center) {
                 Icon(
                     if (selected) Icons.Rounded.Check else icon,
                     contentDescription = null,
-                    tint = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                    tint = badgeIcon,
                     modifier = Modifier.size(24.dp),
                 )
             }
         }
-        if (compact) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                badge()
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        val subColor = fg.copy(alpha = 0.72f)
+        Box(Modifier.alpha(if (dim) 0.55f else 1f)) {
+            if (compact) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    badge()
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(sub, style = MaterialTheme.typography.bodySmall, color = subColor)
+                    }
                 }
-            }
-        } else {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                badge()
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            } else {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    badge()
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(sub, style = MaterialTheme.typography.bodySmall, color = subColor)
+                    }
                 }
             }
         }
@@ -1147,23 +1155,6 @@ private fun SwitchCard(title: String, body: String, checked: Boolean, onChange: 
                 Text(body, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             }
             Switch(checked = checked, onCheckedChange = null)
-        }
-    }
-}
-
-@Composable
-private fun Pill(modifier: Modifier, selected: Boolean, label: String, onClick: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = selectableFill(selected),
-        contentColor = scheme.onSurface,
-        border = if (selected) BorderStroke(2.dp, scheme.primary) else null,
-        modifier = modifier.semantics { this.selected = selected },
-    ) {
-        Box(Modifier.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
         }
     }
 }
