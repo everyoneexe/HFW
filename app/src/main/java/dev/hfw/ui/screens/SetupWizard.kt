@@ -444,7 +444,7 @@ private fun HandwrittenTitle(
     text: String,
     animate: Boolean,
     modifier: Modifier = Modifier,
-    size: TextUnit = 44.sp,
+    fontSize: TextUnit = 44.sp,
     color: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     if (!text.all { it.code < 0x250 || !it.isLetter() }) {
@@ -461,7 +461,7 @@ private fun HandwrittenTitle(
     val density = LocalDensity.current
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val maxPx = with(density) { maxWidth.toPx() }
-        val sizePx = with(density) { size.toPx() }
+        val sizePx = with(density) { fontSize.toPx() }
         val padPx = with(density) { 4.dp.toPx() }
         val ctx = LocalContext.current
         val face = remember { handwritingTypeface(ctx) }
@@ -483,7 +483,7 @@ private fun HandwrittenTitle(
                     val q = ((t - i) / overlap).coerceIn(0f, 1f)
                     if (q > 0f && letter.right > letter.left) {
                         native.save()
-                        native.clipRect(letter.left, 0f, letter.left + (letter.right - letter.left) * q, size.height)
+                        native.clipRect(letter.left, 0f, letter.left + (letter.right - letter.left) * q, glyphs.heightPx)
                         fillPaint.alpha = (255 * min(1f, q * 3f)).toInt()
                         native.drawPath(letter.path, fillPaint)
                         native.restore()
@@ -1104,3 +1104,19 @@ private fun SwitchCard(title: String, body: String, checked: Boolean, onChange: 
     }
 }
 
+@Composable
+private fun Pill(modifier: Modifier, selected: Boolean, label: String, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = selectableFill(selected),
+        contentColor = scheme.onSurface,
+        border = if (selected) BorderStroke(2.dp, scheme.primary) else null,
+        modifier = modifier.semantics { this.selected = selected },
+    ) {
+        Box(Modifier.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+        }
+    }
+}
