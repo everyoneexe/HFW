@@ -379,15 +379,18 @@ internal object Notifier {
             val expired = unconfirmed.entries.mapNotNull { e -> if (e.value < cutoff) e.key to e.value else null }
             for ((key, ts) in expired) unconfirmed.remove(key, ts)
             // Resets may intentionally leave no current rule at all. Retry those too, while the package is still installed.
-            // Use deliverHideShow instead of deliverChanged: a package that was shown via onPackageAdded
-            // but the launcher lost it needs onPackageAdded again, not just onPackageChanged.
+            // On Android 11+ use deliverHideShow so a lost onPackageAdded is retried correctly.
+            // On Android 8-10 hiding is unsupported: deliverHideShow would evaluate stored hide
+            // rules and send removal callbacks for packages that are actually visible, so fall back
+            // to deliverChanged which only sends onPackageChanged.
             val pending = unconfirmed.keys.filter { (id, pkg) ->
                 id == userId && installedIn(ctx, pkg, userId) &&
                     (!hideSupported || !snap.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be)))
             }.map { it.second }
             if (pending.isNotEmpty()) {
                 HealthLog.event("re-announcing ${pending.size} unconfirmed change(s) for user $userId")
-                deliverHideShow(impl, profile, pending)
+                if (hideSupported) deliverHideShow(impl, profile, pending)
+                else deliverChanged(impl, profile, pending)
             }
         }
     }
@@ -471,6 +474,13 @@ internal object Notifier {
         val emptySlice = if (hidden.isNotEmpty()) runCatching {
             be.callStaticMethod(Class.forName("android.content.pm.ParceledListSlice"), "emptyList")
         }.getOrNull() else null
+        // Register shown packages for retry BEFORE dispatching callbacks so a concurrent
+        // confirm() from LauncherHook does not get overwritten. putIfAbsent preserves the
+        // original timestamp: a retry that re-delivers must not renew its own TTL.
+        if (shown.isNotEmpty()) {
+            val now = android.os.SystemClock.uptimeMillis()
+            for (pkg in shown) unconfirmed.putIfAbsent(userId to pkg, now)
+        }
         forEachListener(impl, profile, "onPackageChanged") { listener ->
             if (hidden.isNotEmpty()) {
                 for (pkg in hidden) {
@@ -489,11 +499,6 @@ internal object Notifier {
                 runCatching { be.callMethod(listener, "onPackagesAvailable", profile, shown.toTypedArray(), false) }
                     .onFailure { HealthLog.event("onPackagesAvailable failed: ${it.message}") }
             }
-        }
-        // Track shown packages so pulse() can retry them with onPackageAdded if the launcher never confirms.
-        if (shown.isNotEmpty()) {
-            val now = android.os.SystemClock.uptimeMillis()
-            for (pkg in shown) unconfirmed[userId to pkg] = now
         }
     }
 
