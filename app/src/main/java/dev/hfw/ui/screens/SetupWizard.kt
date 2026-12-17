@@ -995,19 +995,25 @@ private fun ClosingScreen(hiddenCount: Int, onDone: () -> Unit) {
         Spacer(Modifier.weight(1f))
         HandwrittenTitle(stringResource(R.string.wiz_closing_title), animate = !reduce)
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-            AnimatedVisibility(
-                visible = showSummary && hiddenCount > 0,
-                enter = expandVertically(tween(300), expandFrom = Alignment.Top) + fadeIn(tween(300)),
-            ) {
-                Text(
-                    plural(R.plurals.wiz_closing_summary, hiddenCount),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                )
-            }
+            ClosingSummary(visible = showSummary && hiddenCount > 0, hiddenCount = hiddenCount)
         }
+    }
+}
+
+// Its own function: inside the Column above, AnimatedVisibility would resolve to the ColumnScope variant and fail.
+@Composable
+private fun ClosingSummary(visible: Boolean, hiddenCount: Int) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(tween(300), expandFrom = Alignment.Top) + fadeIn(tween(300)),
+    ) {
+        Text(
+            plural(R.plurals.wiz_closing_summary, hiddenCount),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        )
     }
 }
 // ---------------------------------------------------------------------------------------------------------------
