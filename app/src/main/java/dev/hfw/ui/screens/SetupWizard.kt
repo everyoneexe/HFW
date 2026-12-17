@@ -118,6 +118,20 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.compositeOver
 import dev.hfw.ui.theme.Palettes
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.PathParser
+import dev.hfw.ui.components.HfwGlyph
 import dev.hfw.HfwViewModel
 import dev.hfw.R
 import dev.hfw.SETUP_DEMO
@@ -137,22 +151,38 @@ import kotlinx.coroutines.launch
 
 private enum class Step { INTRO, CHECK, LOOK, HIDE }
 
+// The wizard keeps the look of the logo whatever theme is chosen: its opal gradient (pink, purple, blue) marks selections,
+// buttons and the background. Light or dark and the surfaces still follow the theme.
+private val BrandPink = Color(AppIcons.OPAL[0])
+private val BrandPurple = Color(AppIcons.OPAL[1])
+private val BrandBlue = Color(AppIcons.OPAL[2])
+private val BrandBrush = Brush.linearGradient(listOf(BrandBlue, BrandPurple, BrandPink))
+
 /** True when the person asked the system for less motion: every animation in the wizard is then skipped. */
 private val LocalWizardReduce = compositionLocalOf { false }
 
 /**
- * First-run setup: an intro, a quick check, the look (theme, icon, internet) and what to hide. One decision per page;
- * nothing is required and "Skip setup" leaves everything at its defaults. Hiding choices, the network switch and the
- * launcher icon are applied together at the end, after a short closing animation; the theme is applied live so the
- * wizard shows what it does. Only the intro and the closing screen use the handwritten title.
+ * First-run setup: an intro, the look (theme, icon), what to hide, and a closing screen. A quick check of the module
+ * only joins in when something is wrong. One decision per page; nothing is required and "Skip setup" leaves everything
+ * at its defaults. Hiding choices, the network switch and the launcher icon are applied together at the end, after a
+ * short closing animation; the theme is applied live so the wizard shows what it does. Only the intro and the closing
+ * screen use the handwritten title. Pages slide sideways over one shared background.
  */
 @Composable
 fun SetupWizard(vm: HfwViewModel) {
-    val steps = remember { Step.entries.filter { it != Step.HIDE || Caps.hide } }
     var index by rememberSaveable { mutableIntStateOf(0) }
+    // Decided once when the intro is left, so the page list does not shift while the wizard is used.
+    var checkNeeded by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var netAnswer by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var welcomePlayed by rememberSaveable { mutableStateOf(false) }
     var closing by rememberSaveable { mutableStateOf(false) }
+    val steps = Step.entries.filter {
+        when (it) {
+            Step.CHECK -> checkNeeded == true
+            Step.HIDE -> Caps.hide
+            else -> true
+        }
+    }
     // In demo mode every page starts from what a fresh install has, not from the current settings.
     val baseIcon = if (SETUP_DEMO) AppIcons.default else vm.appIcon
     val network = netAnswer ?: (!SETUP_DEMO && vm.networkAccess)
@@ -166,9 +196,16 @@ fun SetupWizard(vm: HfwViewModel) {
     val last = steps.lastIndex
     val safeIndex = index.coerceIn(0, last)
 
+    fun needsCheck(): Boolean {
+        val ownUser = android.os.Process.myUid() / 100_000
+        return vm.link != Syncer.Link.ONLINE || (Caps.legacyIconHooks && !vm.legacyLauncherActive(ownUser))
+    }
     fun go(to: Int) {
-        if (safeIndex == 0) welcomePlayed = true
-        index = to.coerceIn(0, last)
+        if (safeIndex == 0) {
+            welcomePlayed = true
+            if (checkNeeded == null) checkNeeded = needsCheck()
+        }
+        index = to.coerceAtLeast(0)
     }
     BackHandler(enabled = safeIndex > 0 && !closing) { go(safeIndex - 1) }
     BackHandler(enabled = closing) { }
@@ -186,84 +223,85 @@ fun SetupWizard(vm: HfwViewModel) {
 
     CompositionLocalProvider(LocalWizardReduce provides reduce) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            if (closing) {
-                val picked = pickedIcon()
-                val hidden = if (Caps.hide) vm.previewHideCount(hideModules, hideClones, categories) else 0
-                ClosingScreen(icon = picked, hiddenCount = hidden) { vm.completeSetup(choices()) }
-            } else {
-                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
-                    val progress by animateFloatAsState(safeIndex.toFloat() / last.coerceAtLeast(1), tween(if (reduce) 0 else 300), label = "wizard-progress")
-                    if (SETUP_DEMO) {
-                        Text(
-                            stringResource(R.string.wiz_demo_note),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp),
-                        )
-                    }
-                    // The intro stands alone, like the closing screen: no bar, no back button.
-                    if (safeIndex > 0) {
+            Box(Modifier.fillMaxSize()) {
+                WizardBackground()
+                if (closing) {
+                    val picked = pickedIcon()
+                    val hidden = if (Caps.hide) vm.previewHideCount(hideModules, hideClones, categories) else 0
+                    ClosingScreen(icon = picked, hiddenCount = hidden) { vm.completeSetup(choices()) }
+                } else {
+                    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
+                        if (SETUP_DEMO) {
+                            Text(
+                                stringResource(R.string.wiz_demo_note),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp),
+                            )
+                        }
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconButton(onClick = { go(safeIndex - 1) }) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.wiz_back))
-                            }
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp).clip(RoundedCornerShape(50)),
-                            )
-                            TextButton(onClick = { vm.skipSetup() }) { Text(stringResource(R.string.wiz_skip)) }
-                        }
-                    }
-                    AnimatedContent(
-                        targetState = safeIndex,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        transitionSpec = {
-                            if (reduce) {
-                                fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+                            if (safeIndex > 0) {
+                                IconButton(onClick = { go(safeIndex - 1) }) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.wiz_back))
+                                }
                             } else {
-                                val dir = if (targetState > initialState) 1 else -1
-                                (slideInHorizontally(tween(280)) { it / 4 * dir } + fadeIn(tween(220))) togetherWith
-                                    (slideOutHorizontally(tween(280)) { -it / 4 * dir } + fadeOut(tween(140)))
+                                Spacer(Modifier.size(48.dp))
                             }
-                        },
-                        label = "wizard-page",
-                    ) { i ->
-                        when (steps[i]) {
-                            Step.INTRO -> IntroPage(
-                                icon = baseIcon,
-                                animate = !welcomePlayed && !reduce,
-                                onStart = { go(i + 1) },
-                                onSkip = { vm.skipSetup() },
-                            )
-                            Step.CHECK -> CheckPage(vm) { go(i + 1) }
-                            Step.LOOK -> LookPage(
-                                vm = vm,
-                                baseIconId = baseIcon.id,
-                                bgId = bgId,
-                                markName = markName,
-                                network = network,
-                                onNetwork = { netAnswer = it },
-                                onBackground = { bgId = it },
-                                onMark = { markName = it },
-                                primary = stringResource(if (i == last) R.string.wiz_finish else R.string.wiz_next),
-                                onPrimary = { if (i == last) closing = true else go(i + 1) },
-                            )
-                            Step.HIDE -> HidePage(
-                                vm = vm,
-                                network = network,
-                                modules = hideModules,
-                                clones = hideClones,
-                                categories = categories,
-                                hideSelf = hideSelf,
-                                onModules = { hideModules = it },
-                                onClones = { hideClones = it },
-                                onCategories = { categories = it },
-                                onHideSelf = { hideSelf = it },
-                                onFinish = { closing = true },
-                            )
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                // Dots for the pages after the intro.
+                                if (safeIndex > 0) StepDots(count = last, current = safeIndex - 1)
+                            }
+                            TextButton(
+                                onClick = { vm.skipSetup() },
+                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+                            ) { Text(stringResource(R.string.wiz_skip)) }
+                        }
+                        AnimatedContent(
+                            targetState = safeIndex,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            transitionSpec = {
+                                if (reduce) {
+                                    fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+                                } else {
+                                    // A whole page slides: forward the next one comes in from the right, back from the left.
+                                    val dir = if (targetState > initialState) 1 else -1
+                                    slideInHorizontally(tween(340, easing = FastOutSlowInEasing)) { it * dir } togetherWith
+                                        slideOutHorizontally(tween(340, easing = FastOutSlowInEasing)) { -it * dir }
+                                }
+                            },
+                            label = "wizard-page",
+                        ) { i ->
+                            when (steps.getOrElse(i) { Step.LOOK }) {
+                                Step.INTRO -> IntroPage(animate = !welcomePlayed && !reduce) { go(i + 1) }
+                                Step.CHECK -> CheckPage(vm) { go(i + 1) }
+                                Step.LOOK -> LookPage(
+                                    vm = vm,
+                                    baseIconId = baseIcon.id,
+                                    bgId = bgId,
+                                    markName = markName,
+                                    onBackground = { bgId = it },
+                                    onMark = { markName = it },
+                                    primary = stringResource(if (i == last) R.string.wiz_finish else R.string.wiz_next),
+                                    onPrimary = { if (i == last) closing = true else go(i + 1) },
+                                )
+                                Step.HIDE -> HidePage(
+                                    vm = vm,
+                                    network = network,
+                                    modules = hideModules,
+                                    clones = hideClones,
+                                    categories = categories,
+                                    hideSelf = hideSelf,
+                                    onNetwork = { netAnswer = it },
+                                    onModules = { hideModules = it },
+                                    onClones = { hideClones = it },
+                                    onCategories = { categories = it },
+                                    onHideSelf = { hideSelf = it },
+                                    onFinish = { closing = true },
+                                )
+                            }
                         }
                     }
                 }
@@ -272,7 +310,93 @@ fun SetupWizard(vm: HfwViewModel) {
     }
 }
 
-/** Title, one line of explanation, the page's content and one big button at the bottom. */
+/** A few soft blobs in the logo colours that drift slowly behind every page; still when motion is reduced. */
+@Composable
+private fun WizardBackground() {
+    val reduce = LocalWizardReduce.current
+    val transition = rememberInfiniteTransition(label = "wizard-background")
+    val drift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(18000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "wizard-drift",
+    )
+    val p = if (reduce) 0.5f else drift
+    val alpha = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) 0.22f else 0.16f
+    Canvas(Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        fun blob(color: Color, cx: Float, cy: Float, radius: Float) {
+            val center = Offset(cx, cy)
+            drawCircle(
+                brush = Brush.radialGradient(listOf(color.copy(alpha = alpha), Color.Transparent), center = center, radius = radius),
+                radius = radius,
+                center = center,
+            )
+        }
+        blob(BrandBlue, w * (0.85f - 0.15f * p), h * (0.12f + 0.06f * p), w * 0.75f)
+        blob(BrandPurple, w * (0.10f + 0.12f * p), h * (0.55f - 0.10f * p), w * 0.70f)
+        blob(BrandPink, w * (0.75f - 0.20f * p), h * (0.92f - 0.07f * p), w * 0.80f)
+    }
+}
+
+/** Progress as dots: the current one stretches into a small bar. */
+@Composable
+private fun StepDots(count: Int, current: Int) {
+    val idle = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        repeat(count) { i ->
+            val on = i == current
+            val width by animateDpAsState(if (on) 22.dp else 8.dp, tween(250), label = "dot-width")
+            Box(
+                Modifier.height(8.dp).width(width).clip(CircleShape).then(
+                    if (on) Modifier.background(BrandBrush) else Modifier.background(idle),
+                ),
+            )
+        }
+    }
+}
+
+/** The one button of a page: a small pill in the logo gradient. */
+@Composable
+private fun BrandButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = Color.Transparent,
+        contentColor = Color.White,
+        modifier = modifier.widthIn(min = 180.dp),
+    ) {
+        Box(Modifier.background(BrandBrush).padding(horizontal = 32.dp, vertical = 13.dp), contentAlignment = Alignment.Center) {
+            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/** The HFW lettering of the launcher icon on its own, in the opal gradient, without the round background. */
+@Composable
+private fun HfwGlyphLogo(widthDp: Int) {
+    val glyph = remember { PathParser().parsePathString(HfwGlyph.PATH).toPath() }
+    val k = widthDp / 72f
+    Canvas(Modifier.size(widthDp.dp, (40f * k).dp)) {
+        val unit = size.width / 72f
+        withTransform({
+            // The lettering sits around the middle (54, 54) of the 72 unit window that starts at (18, 18).
+            translate(0f, size.height / 2f - 36f * unit)
+            scale(unit, unit, Offset.Zero)
+            translate(-18f, -18f)
+        }) {
+            val brush = Brush.linearGradient(
+                colors = AppIcons.OPAL.map { Color(it) },
+                start = Offset(24f, 64f),
+                end = Offset(84f, 43f),
+            )
+            drawPath(glyph, brush, style = Fill)
+        }
+    }
+}
+
+/** Title, one line of explanation, the page's content and one small button at the bottom. */
 @Composable
 private fun Page(
     title: String,
@@ -291,39 +415,33 @@ private fun Page(
             Spacer(Modifier.height(4.dp))
             content()
         }
-        if (primary != null) PrimaryButton(primary, onPrimary)
+        if (primary != null) {
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 24.dp), contentAlignment = Alignment.Center) {
+                BrandButton(primary, onPrimary)
+            }
+        }
     }
 }
-
-@Composable
-private fun PrimaryButton(label: String, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp).height(56.dp),
-    ) { Text(label, style = MaterialTheme.typography.titleMedium) }
-}
-
 /**
  * Lets [content] open downwards one after another: the height grows from the top edge while it fades in. [index] sets
- * the order, [baseDelayMs] holds the whole group back (the welcome page waits for its handwriting).
+ * the order, [baseDelayMs] holds the whole group back (a page waits for its slide, the intro for its handwriting).
  */
 @Composable
-private fun Reveal(index: Int, baseDelayMs: Long = 80, enabled: Boolean = true, content: @Composable () -> Unit) {
+private fun Reveal(index: Int, baseDelayMs: Long = 260, enabled: Boolean = true, content: @Composable () -> Unit) {
     val animated = enabled && !LocalWizardReduce.current
     var shown by remember { mutableStateOf(!animated) }
     LaunchedEffect(Unit) {
         if (!shown) {
-            delay(baseDelayMs + index * 100L)
+            delay(baseDelayMs + index * 70L)
             shown = true
         }
     }
     AnimatedVisibility(
         visible = shown,
-        enter = expandVertically(tween(360), expandFrom = Alignment.Top) + fadeIn(tween(300)),
+        enter = expandVertically(tween(300), expandFrom = Alignment.Top) + fadeIn(tween(260)),
         exit = ExitTransition.None,
     ) { content() }
 }
-
 // ---------------------------------------------------------------------------------------------------------------
 // Handwriting
 
@@ -375,7 +493,7 @@ private fun HandwrittenTitle(
     animate: Boolean,
     modifier: Modifier = Modifier,
     size: TextUnit = 64.sp,
-    color: Color = MaterialTheme.colorScheme.primary,
+    color: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     if (!text.all { it.code < 0x250 || !it.isLetter() }) {
         Text(
@@ -445,20 +563,10 @@ private fun HandwrittenTitle(
 // ---------------------------------------------------------------------------------------------------------------
 // Pages
 
-/** The icon with a soft glow of the theme colour behind it; shared by the intro and the closing screen. */
+/** The opening: the lettering pops in, "Welcome" writes itself, then the question and the button open below it. */
 @Composable
-private fun LogoWithGlow(icon: AppIcon, scale: State<Float>, sizeDp: Int = 120) {
-    val glow = MaterialTheme.colorScheme.primary
-    Box(Modifier.size((sizeDp * 2).dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(glow.copy(alpha = 0.16f), Color.Transparent))))
-        Box(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }) { HfwIconPreview(icon.bg, icon.mark, sizeDp) }
-    }
-}
-
-/** The opening: the logo pops in, "Welcome" writes itself, then the question and the button open below it. */
-@Composable
-private fun IntroPage(icon: AppIcon, animate: Boolean, onStart: () -> Unit, onSkip: () -> Unit) {
-    val scale = remember { Animatable(if (animate) 0.5f else 1f) }
+private fun IntroPage(animate: Boolean, onStart: () -> Unit) {
+    val scale = remember { Animatable(if (animate) 0.7f else 1f) }
     LaunchedEffect(Unit) {
         if (scale.value < 1f) scale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow))
     }
@@ -466,8 +574,8 @@ private fun IntroPage(icon: AppIcon, animate: Boolean, onStart: () -> Unit, onSk
     val wait = if (animate) 1100L else 0L
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            LogoWithGlow(icon, scale.asState())
-            Spacer(Modifier.height(8.dp))
+            Box(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }) { HfwGlyphLogo(widthDp = 260) }
+            Spacer(Modifier.height(4.dp))
             HandwrittenTitle(stringResource(R.string.wiz_welcome_title), animate)
             Reveal(0, wait, animate) {
                 Text(
@@ -480,16 +588,12 @@ private fun IntroPage(icon: AppIcon, animate: Boolean, onStart: () -> Unit, onSk
             }
         }
         Reveal(1, wait, animate) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                    Text(stringResource(R.string.wiz_ready), style = MaterialTheme.typography.titleMedium)
-                }
-                TextButton(onClick = onSkip) { Text(stringResource(R.string.wiz_skip)) }
+            Box(Modifier.fillMaxWidth().padding(bottom = 56.dp), contentAlignment = Alignment.Center) {
+                BrandButton(stringResource(R.string.wiz_ready), onStart)
             }
         }
     }
 }
-
 /** Is the module connected, and can icons be drawn? A problem opens its row and says what to do. */
 @Composable
 private fun CheckPage(vm: HfwViewModel, onNext: () -> Unit) {
@@ -560,6 +664,7 @@ private fun HidePage(
     clones: Boolean,
     categories: Int,
     hideSelf: Boolean,
+    onNetwork: (Boolean) -> Unit,
     onModules: (Boolean) -> Unit,
     onClones: (Boolean) -> Unit,
     onCategories: (Int) -> Unit,
@@ -597,7 +702,7 @@ private fun HidePage(
                     shownTotal.toString(),
                     style = MaterialTheme.typography.displayLarge,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = BrandBlue,
                 )
                 Text(
                     LocalContext.current.resources.getQuantityString(R.plurals.wiz_hide_label, total),
@@ -633,8 +738,16 @@ private fun HidePage(
                 modifier = Modifier.fillMaxWidth().alpha(if (cloneCount == 0) 0.6f else 1f),
             ) { tap { onClones(!clones) } }
         }
+        Reveal(3) {
+            CompactSwitchRow(
+                stringResource(R.string.wiz_net_switch),
+                stringResource(R.string.wiz_net_switch_sub),
+                network,
+                onNetwork,
+            )
+        }
         CATEGORY_TILES.withIndex().chunked(2).forEachIndexed { row, pair ->
-            Reveal(3 + row) {
+            Reveal(4 + row) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     pair.forEach { (i, tile) ->
                         HideTile(
@@ -650,7 +763,7 @@ private fun HidePage(
             }
         }
         if (Caps.hide) {
-            Reveal(7) {
+            Reveal(8) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     HideTile(
                         icon = Icons.Rounded.VisibilityOff,
@@ -678,8 +791,6 @@ private fun LookPage(
     baseIconId: String,
     bgId: String,
     markName: String,
-    network: Boolean,
-    onNetwork: (Boolean) -> Unit,
     onBackground: (String) -> Unit,
     onMark: (String) -> Unit,
     primary: String,
@@ -820,9 +931,6 @@ private fun LookPage(
                 }
             }
         }
-        Reveal(7) {
-            SwitchCard(stringResource(R.string.wiz_net_switch), stringResource(R.string.wiz_net_switch_sub), network, onNetwork)
-        }
     }
     if (showCustom) {
         ThemeColorSheet(
@@ -834,7 +942,7 @@ private fun LookPage(
 }
 
 /**
- * The mirror of the welcome: the chosen icon pops in, "all set" writes itself, a one-line summary fades in, then the
+ * The mirror of the intro: the chosen icon pops in, "all set" writes itself, a one-line summary fades in, then the
  * choices are applied (the icon switch restarts the app, so it must not cut the animation short).
  */
 @Composable
@@ -858,8 +966,8 @@ private fun ClosingScreen(icon: AppIcon, hiddenCount: Int, onDone: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        LogoWithGlow(icon, scale.asState())
-        Spacer(Modifier.height(8.dp))
+        Box(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }) { HfwIconPreview(icon.bg, icon.mark, 120) }
+        Spacer(Modifier.height(20.dp))
         HandwrittenTitle(stringResource(R.string.wiz_closing_title), animate = !reduce)
         AnimatedVisibility(
             visible = showSummary && hiddenCount > 0,
@@ -875,25 +983,24 @@ private fun ClosingScreen(icon: AppIcon, hiddenCount: Int, onDone: () -> Unit) {
         }
     }
 }
-
 // ---------------------------------------------------------------------------------------------------------------
 // Pieces
 
 /**
- * The fill of a selectable box: the surface colour, with a light wash of the theme colour when selected. Text keeps its
- * normal colours on it, so it stays readable in every palette; the border and the check badge carry the "selected" sign.
+ * The fill of a selectable box: the surface colour, with a light wash of the brand blue when selected. Text keeps its
+ * normal colours on it, so it stays readable in every theme; the gradient border and the check badge carry the "selected"
+ * sign. Unselected boxes have no outline.
  */
 @Composable
 private fun selectableFill(selected: Boolean): Color {
     val scheme = MaterialTheme.colorScheme
-    val target = if (selected) scheme.primary.copy(alpha = 0.14f).compositeOver(scheme.surfaceContainerHigh) else scheme.surfaceContainerHigh
+    val target = if (selected) BrandBlue.copy(alpha = 0.12f).compositeOver(scheme.surfaceContainerHigh) else scheme.surfaceContainerHigh
     val fill by animateColorAsState(target, label = "selectable-fill")
     return fill
 }
-
 /**
  * A hide choice as a box: icon, name and what it would hide. [compact] stacks it for the two-column grid, otherwise it
- * is one wide row. The chosen box fills with the primary colour and shows a check.
+ * is one wide row. The chosen box gets a gradient border and a filled check badge.
  */
 @Composable
 private fun HideTile(
@@ -907,31 +1014,33 @@ private fun HideTile(
 ) {
     val scheme = MaterialTheme.colorScheme
     val container = selectableFill(selected)
-    val badge by animateColorAsState(if (selected) scheme.primary else scheme.surfaceContainerHighest, label = "tile-badge")
     val scale by animateFloatAsState(if (selected) 1.02f else 1f, spring(Spring.DampingRatioMediumBouncy), label = "tile-scale")
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(22.dp),
         color = container,
         contentColor = scheme.onSurface,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) scheme.primary else scheme.outlineVariant),
+        border = if (selected) BorderStroke(2.dp, BrandBrush) else null,
         modifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale }.semantics { this.selected = selected },
     ) {
-        val iconBox: @Composable () -> Unit = {
-            Surface(color = badge, shape = CircleShape, modifier = Modifier.size(44.dp)) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        if (selected) Icons.Rounded.Check else icon,
-                        contentDescription = null,
-                        tint = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
+        val badge: @Composable () -> Unit = {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).then(
+                    if (selected) Modifier.background(BrandBrush) else Modifier.background(scheme.surfaceContainerHighest),
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (selected) Icons.Rounded.Check else icon,
+                    contentDescription = null,
+                    tint = if (selected) Color.White else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp),
+                )
             }
         }
         if (compact) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                iconBox()
+                badge()
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
@@ -939,7 +1048,7 @@ private fun HideTile(
             }
         } else {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                iconBox()
+                badge()
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(sub, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
@@ -948,7 +1057,6 @@ private fun HideTile(
         }
     }
 }
-
 @Composable
 private fun SwitchCard(title: String, body: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -956,6 +1064,7 @@ private fun SwitchCard(title: String, body: String, checked: Boolean, onChange: 
         onClick = { onChange(!checked) },
         shape = RoundedCornerShape(20.dp),
         color = scheme.surfaceContainerHigh,
+        contentColor = scheme.onSurface,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -963,21 +1072,42 @@ private fun SwitchCard(title: String, body: String, checked: Boolean, onChange: 
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                 Text(body, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             }
-            Switch(checked = checked, onCheckedChange = null)
+            Switch(checked = checked, onCheckedChange = null, colors = brandSwitchColors())
         }
     }
 }
 
 @Composable
+private fun brandSwitchColors() = SwitchDefaults.colors(
+    checkedThumbColor = Color.White,
+    checkedTrackColor = BrandBlue,
+    checkedBorderColor = BrandBlue,
+)
+
+/** A slim switch line without a card, for small settings that sit between bigger choices. */
+@Composable
+private fun CompactSwitchRow(title: String, caption: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { onChange(!checked) }.padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = null, colors = brandSwitchColors())
+    }
+}
+@Composable
 private fun Pill(modifier: Modifier, selected: Boolean, label: String, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val container = selectableFill(selected)
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
-        color = container,
+        color = selectableFill(selected),
         contentColor = scheme.onSurface,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) scheme.primary else scheme.outlineVariant),
+        border = if (selected) BorderStroke(2.dp, BrandBrush) else null,
         modifier = modifier.semantics { this.selected = selected },
     ) {
         Box(Modifier.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
@@ -985,7 +1115,6 @@ private fun Pill(modifier: Modifier, selected: Boolean, label: String, onClick: 
         }
     }
 }
-
 @Composable
 private fun InfoCard(title: String, body: String) {
     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
@@ -1006,7 +1135,7 @@ private fun CheckRow(state: Boolean?, title: String, detail: (@Composable Column
     val open = detail != null && (state != true || userOpen)
     val scheme = MaterialTheme.colorScheme
     val (container, content) = when (state) {
-        true -> scheme.primary.copy(alpha = 0.14f).compositeOver(scheme.surfaceContainerHigh) to scheme.onSurface
+        true -> BrandBlue.copy(alpha = 0.12f).compositeOver(scheme.surfaceContainerHigh) to scheme.onSurface
         false -> scheme.errorContainer to scheme.onErrorContainer
         null -> scheme.surfaceContainerHigh to scheme.onSurfaceVariant
     }
@@ -1026,7 +1155,7 @@ private fun CheckRow(state: Boolean?, title: String, detail: (@Composable Column
                         null -> Icons.Rounded.Info
                     },
                     contentDescription = null,
-                    tint = if (state == true) scheme.primary else content,
+                    tint = if (state == true) BrandBlue else content,
                 )
                 Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             }
