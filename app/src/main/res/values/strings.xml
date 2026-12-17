@@ -496,7 +496,6 @@
     <string name="icon_details_detail">Detail: %1$s</string>
 
     <!-- Setup wizard -->
-    <string name="wiz_demo_note">Demo mode: nothing you choose here is saved or applied.</string>
     <string name="wiz_status_off_title">Module not reachable</string>
     <string name="wiz_closing_title">You\'re all set</string>
     <plurals name="wiz_apps">
@@ -513,12 +512,24 @@
     </plurals>
     <string name="wiz_tagline">Ready to make your phone yours?</string>
     <string name="wiz_ready">I\'m ready</string>
-    <string name="wiz_check_title">Quick check</string>
-    <string name="wiz_check_sub">Is HFW connected, and can it draw icons?</string>
-    <string name="wiz_net_switch">Use Google Play for exact categories</string>
-    <string name="wiz_net_switch_sub">Only Google Play is contacted. Update checks stay a separate switch in Settings.</string>
     <string name="wiz_hide_approx">Counts are approximate.</string>
     <string name="wiz_hide_approx_net">Counts are approximate. Google Play refines the categories after setup.</string>
+    <string name="wiz_status_title">Module status</string>
+    <string name="wiz_status_sub">HFW works through its LSPosed module. This is what it sees on this phone.</string>
+    <string name="wiz_status_device">%1$s · Android %2$s</string>
+    <string name="wiz_status_ok_detail">HFW and the module are talking.</string>
+    <string name="wiz_status_recheck">Check again</string>
+    <string name="wiz_status_hide_ok">App hiding is available</string>
+    <string name="wiz_status_hide_ok_detail">This Android version supports it.</string>
+    <string name="wiz_status_hide_no">App hiding is not available</string>
+    <string name="wiz_status_hide_no_detail">It needs Android 11 or newer.</string>
+    <string name="wiz_status_icons_ok_detail">Custom icons can show up on other apps.</string>
+    <string name="wiz_status_icons_legacy_detail">Add your launcher and Settings to the module scope, then restart them.</string>
+    <string name="wiz_status_scope">Module scope</string>
+    <string name="wiz_net_title">Use the internet?</string>
+    <string name="wiz_net_sub">Only Google Play is contacted, for exact app categories. Update checks stay a separate switch in Settings.</string>
+    <string name="wiz_net_yes">Allow</string>
+    <string name="wiz_net_no">Not now</string>
     <string name="wiz_back">Back</string>
     <string name="wiz_skip">Skip setup</string>
     <string name="wiz_next">Continue</string>
@@ -527,9 +538,6 @@
     <string name="wiz_status_ok">Module connected</string>
     <string name="wiz_status_checking">Checking the module…</string>
     <string name="wiz_status_off">Module not reachable. Turn HFW on in LSPosed with System framework in its scope, then restart.</string>
-    <string name="wiz_icons_legacy_head">Add these to HFW\'s scope in LSPosed, then restart them.</string>
-    <string name="wiz_icons_launcher">Your launcher</string>
-    <string name="wiz_icons_settings">Settings</string>
     <string name="wiz_icons_third">To see a custom icon inside a third-party app, add that app to the scope too.</string>
     <string name="wiz_icons_launcher_ok">The launcher is reporting to HFW</string>
     <string name="wiz_icons_launcher_wait">Waiting for the launcher to report</string>
