@@ -91,9 +91,11 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var refreshing by mutableStateOf(false)
 
     // A channel, not a shared flow: a message sent before the UI starts collecting (e.g. a failed first load) waits for it instead of being dropped.
-    private val _messages = Channel<Int>(Channel.BUFFERED)
+    data class Message(val res: Int, val args: Array<out Any> = emptyArray())
+    private val _messages = Channel<Message>(Channel.BUFFERED)
     /** String resource ids to show once (snackbar). */
-    val messages: Flow<Int> get() = _messages.receiveAsFlow()
+    val messages: Flow<Message> get() = _messages.receiveAsFlow()
+    private fun msg(res: Int, vararg args: Any) { _messages.trySend(Message(res, args)) }
 
     // ---- live status ---------------------------------------------------------------
     var link by mutableStateOf(Syncer.Link.UNKNOWN); private set
@@ -353,7 +355,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { syncer.sepolicyPendingVersion.collect { sepolicyPendingVersion = it; updateIconHealth() } }
         viewModelScope.launch { LegacyIconHealth.heartbeats.collect { legacyHeartbeat = it; updateLegacyIconHealth() } }
         viewModelScope.launch { while (true) { delay(15_000L); updateLegacyIconHealth() } }
-        viewModelScope.launch { syncer.reverted.collect { if (it > 0) _messages.trySend(R.string.msg_reverted) } }
+        viewModelScope.launch { syncer.reverted.collect { if (it > 0) msg(R.string.msg_reverted) } }
         refresh()
     }
 
@@ -513,7 +515,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 scanCategories()
             } catch (_: Throwable) {
                 // Keep the UI responsive and say so: without this the first load would stay on the loading state for good.
-                _messages.trySend(R.string.msg_refresh_failed)
+                msg(R.string.msg_refresh_failed)
                 loaded = true
             } finally {
                 refreshing = false
@@ -693,11 +695,11 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
         val batch = ops.distinct()
         clearSelection()
-        if (batch.isEmpty()) { _messages.trySend(R.string.msg_bulk_nothing); return }
+        if (batch.isEmpty()) { msg(R.string.msg_bulk_nothing); return }
         if (apply(batch, extraIcons = extraIcons)) {
             if (action == BulkAction.RESET_ICON || action == BulkAction.RESET_ALL) untagPackIcons(items)
             touched.take(5).forEach { (kind, item) -> log(kind, item) }
-            _messages.trySend(R.string.msg_bulk_done)
+            msg(R.string.msg_bulk_done)
         }
     }
 
@@ -728,7 +730,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         fromScan: Boolean = false,
     ): Boolean {
         val ok = store.apply(ops, icon, extraIcons)
-        if (!ok) _messages.trySend(R.string.msg_save_failed) else syncer.syncAsync()
+        if (!ok) msg(R.string.msg_save_failed) else syncer.syncAsync()
         if (ok && !fromScan) {
             // A hide or show the person asks for is theirs from now on, even where it matches what a category scan wrote.
             val own = prefs.playHides
@@ -846,7 +848,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 apply(ops, extraIcons = icons)
             }
             when (applied) {
-                null -> _messages.trySend(R.string.msg_icon_unreadable)
+                null -> msg(R.string.msg_icon_unreadable)
                 true -> {
                     untagPackIcons(list)
                     log(ActivityKind.ICON_CHANGED, item)
@@ -976,7 +978,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         val ctx = getApplication<Application>()
         if (!dev.hfw.app.UpdateInstaller.mayInstall(ctx)) {
             dev.hfw.app.UpdateInstaller.openInstallPermission(ctx)
-            _messages.trySend(R.string.update_allow_install)
+            msg(R.string.update_allow_install)
             return
         }
         updateJob = viewModelScope.launch {
@@ -991,13 +993,13 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             val asset = found.apk
             if (asset == null) {
                 appUpdate = available
-                _messages.trySend(R.string.update_no_apk)
+                msg(R.string.update_no_apk)
                 return@launch
             }
             if (asset.sha256 == null) {
                 // The release has an APK but no verifiable digest: offer the release page instead of downloading unverified bytes.
                 appUpdate = available
-                _messages.trySend(R.string.update_no_digest)
+                msg(R.string.update_no_digest)
                 return@launch
             }
             appUpdate = AppUpdate.Downloading(0)
@@ -1218,7 +1220,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             packProgress = null
             packPlan = null
             watchOverlay()
-            _messages.trySend(if (failed == 0) R.string.msg_pack_done else R.string.msg_pack_partial)
+            msg(if (failed == 0) R.string.msg_pack_done else R.string.msg_pack_partial)
         }
     }
 
@@ -1254,7 +1256,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             prefs.packIcons = tags
             packProgress = null
             packPlan = null
-            _messages.trySend(if (failed == 0) R.string.msg_pack_removed else R.string.msg_pack_partial)
+            msg(if (failed == 0) R.string.msg_pack_removed else R.string.msg_pack_partial)
         }
     }
 
@@ -1299,7 +1301,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     fgBmp?.recycle(); bgBmp?.recycle(); monoBmp?.recycle()
                 }
             }
-            if (png == null) { _messages.trySend(R.string.msg_icon_unreadable); return@withLock }
+            if (png == null) { msg(R.string.msg_icon_unreadable); return@withLock }
             // One batch for every profile, like setIconFromUri: either all of them change or none does.
             val ops = ArrayList<Op>()
             val icons = ArrayList<Pair<String, ByteArray>>()
@@ -1429,11 +1431,12 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Asks the hook to re-apply and re-announce every customized package, rebuilding overlays too. */
     fun refreshLaunchers() {
-        val pkgs = store.state.apps.keys.toList() +
+        val pkgs = (store.state.apps.keys.toList() +
             store.state.hide.values.flatMap { it.keys } +
+            store.state.hideScopes.values.flatMap { it.keys } +
             store.state.labels.values.flatMap { it.keys } +
-            store.state.icons.values.flatMap { it.keys }
-        if (apply(listOf(Op.Refresh(pkgs.distinct(), true)))) { _messages.trySend(R.string.msg_refresh_sent); watchOverlay() }
+            store.state.icons.values.flatMap { it.keys }).distinct()
+        if (apply(listOf(Op.Refresh(pkgs, true)))) { msg(R.string.msg_refresh_sent, pkgs.size); watchOverlay() }
     }
 
     /** Overlay building happens asynchronously in system_server: poll its ledger for a few seconds. */
@@ -1470,7 +1473,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     } ?: ExportResult(ExportFailure.IO)
                 }.getOrDefault(ExportResult(ExportFailure.IO))
             }
-            _messages.trySend(
+            msg(
                 when (result.failure) {
                     null -> R.string.msg_backup_exported
                     ExportFailure.TOO_MANY_ENTRIES -> R.string.msg_backup_export_too_many
@@ -1493,7 +1496,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 }.getOrDefault(ImportResult(ImportFailure.NOT_A_BACKUP))
             }
             if (result.ok) refresh()
-            _messages.trySend(
+            msg(
                 when (result.failure) {
                     null -> if (result.droppedIcons > 0) R.string.msg_backup_imported_partial else R.string.msg_backup_imported
                     ImportFailure.NOT_A_BACKUP -> R.string.msg_backup_import_failed

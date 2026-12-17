@@ -219,6 +219,7 @@ internal object Coordinator {
             }
             if (before.hideWidgets != after.hideWidgets) {
                 for ((uid, pkgs) in after.hide) for (pkg in pkgs.keys) candidates.add(uid to pkg)
+                for ((uid, pkgs) in after.hideScopes) for (pkg in pkgs.keys) candidates.add(uid to pkg)
             }
             val needModule = before.autoHide || after.autoHide
             for ((id, pkg) in candidates) {
@@ -234,12 +235,13 @@ internal object Coordinator {
             }
 
             // 2) explicit refresh requests re-announce the current state of the named packages
+            //    in both directions: deliverHideShow partitions by current state, so hidden
+            //    packages get onPackageRemoved and visible ones get onPackageAdded (recovers
+            //    launcher entries lost to a stale cache or missed signal).
             for (pkg in u.refresh) for ((id, profile) in byId) {
                 if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
-                if (after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER, catMask(id, pkg, profile))) {
-                    hideShow.getOrPut(id) { ArrayList() }.add(pkg)
-                    transitioned.add(id to pkg)
-                }
+                hideShow.getOrPut(id) { ArrayList() }.add(pkg)
+                transitioned.add(id to pkg)
             }
         }
 

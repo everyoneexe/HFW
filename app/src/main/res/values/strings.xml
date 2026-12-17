@@ -283,7 +283,7 @@
     <string name="msg_reverted">The module refused a change, so it was reverted</string>
     <string name="msg_save_failed">Could not save the change</string>
     <string name="msg_icon_unreadable">That image could not be read or was too large</string>
-    <string name="msg_refresh_sent">Refresh requested</string>
+    <string name="msg_refresh_sent">Refreshing %1$d packages</string>
     <string name="msg_refresh_failed">Could not read the app list. Pull down to try again.</string>
     <string name="xposed_description">Rename apps, change their icons and hide them across the system</string>
     <string name="group_diag">Diagnostics</string>

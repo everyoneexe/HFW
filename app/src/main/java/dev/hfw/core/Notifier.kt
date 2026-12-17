@@ -379,13 +379,15 @@ internal object Notifier {
             val expired = unconfirmed.entries.mapNotNull { e -> if (e.value < cutoff) e.key to e.value else null }
             for ((key, ts) in expired) unconfirmed.remove(key, ts)
             // Resets may intentionally leave no current rule at all. Retry those too, while the package is still installed.
+            // Use deliverHideShow instead of deliverChanged: a package that was shown via onPackageAdded
+            // but the launcher lost it needs onPackageAdded again, not just onPackageChanged.
             val pending = unconfirmed.keys.filter { (id, pkg) ->
                 id == userId && installedIn(ctx, pkg, userId) &&
                     (!hideSupported || !snap.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be)))
             }.map { it.second }
             if (pending.isNotEmpty()) {
-                HealthLog.event("re-announcing ${pending.size} unconfirmed name/icon change(s) for user $userId")
-                deliverChanged(impl, profile, pending)
+                HealthLog.event("re-announcing ${pending.size} unconfirmed change(s) for user $userId")
+                deliverHideShow(impl, profile, pending)
             }
         }
     }
@@ -487,6 +489,11 @@ internal object Notifier {
                 runCatching { be.callMethod(listener, "onPackagesAvailable", profile, shown.toTypedArray(), false) }
                     .onFailure { HealthLog.event("onPackagesAvailable failed: ${it.message}") }
             }
+        }
+        // Track shown packages so pulse() can retry them with onPackageAdded if the launcher never confirms.
+        if (shown.isNotEmpty()) {
+            val now = android.os.SystemClock.uptimeMillis()
+            for (pkg in shown) unconfirmed[userId to pkg] = now
         }
     }
 

@@ -210,14 +210,15 @@ fun HfwApp(vm: HfwViewModel) {
     val messageQueue = remember { MessageQueue() }
     val currentMessage = remember { mutableStateOf<QueuedMessage?>(null) }
     LaunchedEffect(vm) {
-        vm.messages.collect { res ->
-            messageQueue.add(res)
+        vm.messages.collect { m ->
+            messageQueue.add(m.res, *m.args)
             currentMessage.value = messageQueue.peek()
         }
     }
     val messageEvent = currentMessage.value
     if (messageEvent != null) {
-        val messageText = stringResource(messageEvent.resource)
+        val messageText = if (messageEvent.formatArgs.isEmpty()) stringResource(messageEvent.resource)
+            else stringResource(messageEvent.resource, *messageEvent.formatArgs)
         LaunchedEffect(messageEvent.id) {
             notify(messageText)
             messageQueue.removeCompleted()
