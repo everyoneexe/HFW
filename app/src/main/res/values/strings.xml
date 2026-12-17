@@ -546,8 +546,8 @@
     <string name="wiz_icons_modern_wait">The icon module is not detected yet</string>
     <string name="wiz_hide_title">What should HFW hide?</string>
     <string name="wiz_hide_sub">Choose what hides on its own. You can still hide single apps by hand.</string>
-    <string name="wiz_look_title">Finishing touches</string>
-    <string name="wiz_look_sub">Theme, icon and connection.</string>
+    <string name="wiz_look_title">Make it yours</string>
+    <string name="wiz_look_sub">Pick a theme and an icon. You can change both later.</string>
     <string name="wiz_look_icon_note">The icon changes when you finish. HFW restarts once.</string>
     <string name="wiz_hide_self">Hide HFW</string>
     <string name="wiz_hide_self_sub">Take HFW off your launcher.</string>

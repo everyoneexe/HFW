@@ -151,7 +151,7 @@ import kotlin.math.min
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class Step { INTRO, STATUS, NET, HIDE, LOOK }
+private enum class Step { INTRO, LOOK, STATUS, NET, HIDE }
 
 
 /** True when the person asked the system for less motion: every animation in the wizard is then skipped. */
@@ -190,6 +190,10 @@ fun SetupWizard(vm: HfwViewModel) {
     fun go(to: Int) {
         if (safeIndex == 0) welcomePlayed = true
         index = to.coerceAtLeast(0)
+    }
+    // Every page ends the same way: on the last one the wizard closes, otherwise it moves on.
+    fun next(from: Int) {
+        if (from >= last) closing = true else go(from + 1)
     }
     BackHandler(enabled = safeIndex > 0 && !closing) { go(safeIndex - 1) }
     BackHandler(enabled = closing) { }
@@ -250,8 +254,8 @@ fun SetupWizard(vm: HfwViewModel) {
                             label = "wizard-page",
                         ) { i ->
                             when (steps.getOrElse(i) { Step.LOOK }) {
-                                Step.INTRO -> IntroPage(animate = !welcomePlayed && !reduce) { go(i + 1) }
-                                Step.STATUS -> StatusPage(vm) { go(i + 1) }
+                                Step.INTRO -> IntroPage(animate = !welcomePlayed && !reduce) { next(i) }
+                                Step.STATUS -> StatusPage(vm, primary = stringResource(if (i == last) R.string.wiz_finish else R.string.wiz_next)) { next(i) }
                                 Step.NET -> NetworkPage(
                                     answer = netAnswer,
                                     onAnswer = { yes ->
@@ -262,7 +266,7 @@ fun SetupWizard(vm: HfwViewModel) {
                                             scope.launch {
                                                 delay(if (reduce) 0 else 240)
                                                 advancing = false
-                                                go(i + 1)
+                                                next(i)
                                             }
                                         }
                                     },
@@ -278,7 +282,8 @@ fun SetupWizard(vm: HfwViewModel) {
                                     onClones = { hideClones = it },
                                     onCategories = { categories = it },
                                     onHideSelf = { hideSelf = it },
-                                    onNext = { go(i + 1) },
+                                    primary = stringResource(if (i == last) R.string.wiz_finish else R.string.wiz_next),
+                                    onNext = { next(i) },
                                 )
                                 Step.LOOK -> LookPage(
                                     vm = vm,
@@ -288,7 +293,7 @@ fun SetupWizard(vm: HfwViewModel) {
                                     onBackground = { bgId = it },
                                     onMark = { markName = it },
                                     primary = stringResource(if (i == last) R.string.wiz_finish else R.string.wiz_next),
-                                    onPrimary = { if (i == last) closing = true else go(i + 1) },
+                                    onPrimary = { next(i) },
                                 )
                             }
                         }
@@ -534,7 +539,7 @@ private fun IntroPage(animate: Boolean, onStart: () -> Unit) {
 }
 /** What HFW sees on this phone: the module, hiding and icons, and the scope the icons need on Android 13 and below. */
 @Composable
-private fun StatusPage(vm: HfwViewModel, onNext: () -> Unit) {
+private fun StatusPage(vm: HfwViewModel, primary: String, onNext: () -> Unit) {
     val ownUser = android.os.Process.myUid() / 100_000
     // While the module is not answering, ask again every few seconds for a while.
     LaunchedEffect(Unit) {
@@ -548,7 +553,7 @@ private fun StatusPage(vm: HfwViewModel, onNext: () -> Unit) {
     Page(
         title = stringResource(R.string.wiz_status_title),
         subtitle = stringResource(R.string.wiz_status_sub),
-        primary = stringResource(R.string.wiz_next),
+        primary = primary,
         onPrimary = onNext,
     ) {
         Reveal(0) {
@@ -704,6 +709,7 @@ private fun HidePage(
     onClones: (Boolean) -> Unit,
     onCategories: (Int) -> Unit,
     onHideSelf: (Boolean) -> Unit,
+    primary: String,
     onNext: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -728,7 +734,7 @@ private fun HidePage(
     Page(
         title = stringResource(R.string.wiz_hide_title),
         subtitle = stringResource(R.string.wiz_hide_sub),
-        primary = stringResource(R.string.wiz_next),
+        primary = primary,
         onPrimary = onNext,
     ) {
         Reveal(0) {
