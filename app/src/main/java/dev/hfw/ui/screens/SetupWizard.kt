@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -73,9 +72,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.toShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -248,8 +245,6 @@ fun SetupWizard(vm: HfwViewModel) {
     CompositionLocalProvider(LocalWizardReduce provides reduce) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize()) {
-                // The opening and the closing screen are mostly empty: two soft shapes fill them. Gone on every other page.
-                WizardBackdrop(visible = closing || steps.getOrElse(safeIndex) { Step.LOOK } == Step.INTRO)
                 if (closing) {
                     val hidden = if (Caps.hide) vm.previewHideCount(hideModules, hideClones, categories) else 0
                     ClosingScreen(hiddenCount = hidden) { vm.completeSetup(choices()) }
@@ -329,42 +324,6 @@ fun SetupWizard(vm: HfwViewModel) {
             }
         }
     
-    }
-}
-
-/**
- * Two large Material Expressive shapes in container colours, half off the screen, behind the intro and the closing
- * screen. Static; they fade out when the first page is left. Skipped on a pure black (AMOLED) background, where a tint
- * would only be noise.
- */
-@Composable
-private fun WizardBackdrop(visible: Boolean) {
-    val scheme = MaterialTheme.colorScheme
-    if (scheme.background.luminance() < 0.01f) return
-    val reduce = LocalWizardReduce.current
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(if (reduce) 1 else 300)),
-        exit = fadeOut(tween(if (reduce) 1 else 300)),
-    ) {
-        Box(Modifier.fillMaxSize()) {
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 90.dp, y = (-70).dp)
-                    .size(280.dp)
-                    .graphicsLayer { rotationZ = 12f }
-                    .background(scheme.primaryContainer.copy(alpha = 0.45f), MaterialShapes.Cookie9Sided.toShape()),
-            )
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .offset(x = (-80).dp, y = 90.dp)
-                    .size(240.dp)
-                    .graphicsLayer { rotationZ = -10f }
-                    .background(scheme.tertiaryContainer.copy(alpha = 0.4f), MaterialShapes.Clover4Leaf.toShape()),
-            )
-        }
     }
 }
 
