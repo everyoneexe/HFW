@@ -378,7 +378,7 @@ fun SettingsScreen(
 
             // ---- icons ----
             if (!system) item(key = "icons") {
-                Group(if (Caps.icon) R.string.group_icons else R.string.group_launcher, if (Caps.icon) 2 else 1) {
+                Group(if (Caps.icon) R.string.group_icons else R.string.group_launcher, if (Caps.icon) 3 else 2) {
                     if (Caps.icon) {
                         ChoiceRow(
                             title = stringResource(R.string.set_icon_size),
