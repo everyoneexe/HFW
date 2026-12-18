@@ -361,7 +361,7 @@
     <string name="reset_all_profiles">All profiles</string>
     <string name="group_remove">Remove</string>
     <string name="group_setup">Setup</string>
-    <string name="whatsnew_title">What's new</string>
+    <string name="whatsnew_title">What\'s new</string>
     <string name="whatsnew_got_it">Got it</string>
     <string name="whatsnew_group_new">New</string>
     <string name="whatsnew_group_improved">Improved</string>
