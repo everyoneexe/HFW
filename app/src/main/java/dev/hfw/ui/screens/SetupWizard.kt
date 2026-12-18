@@ -99,6 +99,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -176,7 +177,7 @@ private enum class Step { INTRO, LOOK, STATUS, NET, HIDE }
 
 
 /** True when the person asked the system for less motion: every animation in the wizard is then skipped. */
-private val LocalWizardReduce = compositionLocalOf { false }
+internal val LocalWizardReduce = compositionLocalOf { false }
 
 /**
  * First-run setup: an intro, the module status, the internet question, what to hide, and the look; then a closing
@@ -193,12 +194,12 @@ fun SetupWizard(vm: HfwViewModel, handoff: SplashHandoff? = null) {
     var closing by rememberSaveable { mutableStateOf(false) }
     val steps = Step.entries.filter { it != Step.HIDE || Caps.hide }
     // In demo mode every page starts from what a fresh install has, not from the current settings.
-    val baseIcon = if (SETUP_DEMO) AppIcons.default else vm.appIcon
+    val baseIcon = if (SETUP_DEMO) AppIcons.default else vm.shownIcon
     val network = netAnswer ?: (!SETUP_DEMO && vm.networkAccess)
     var hideModules by rememberSaveable { mutableStateOf(if (SETUP_DEMO) StateData().autoHide else vm.autoHideModules) }
     var hideClones by rememberSaveable { mutableStateOf(if (SETUP_DEMO) StateData().autoHideClone else vm.autoHideClones) }
     var categories by rememberSaveable { mutableIntStateOf(if (SETUP_DEMO) 0 else vm.autoHideCategories and HideCategory.CATEGORIES) }
-    var hideSelf by rememberSaveable { mutableStateOf(false) }
+    var hideSelf by rememberSaveable { mutableStateOf(!SETUP_DEMO && vm.selfHidden) }
     var bgId by rememberSaveable { mutableStateOf(baseIcon.background.id) }
     var markName by rememberSaveable { mutableStateOf(baseIcon.mark.name) }
     val haptic = LocalHapticFeedback.current
@@ -363,7 +364,7 @@ fun SetupWizard(vm: HfwViewModel, handoff: SplashHandoff? = null) {
  * only one lettering and it cannot end up beside where it should be.
  */
 @Composable
-private fun SplashDriver(handoff: SplashHandoff) {
+internal fun SplashDriver(handoff: SplashHandoff) {
     val start = handoff.start ?: return
     val reduce = LocalWizardReduce.current
     LaunchedEffect(start) {
@@ -427,9 +428,32 @@ private fun WizardButton(label: String, onClick: () -> Unit, modifier: Modifier 
         ) { text -> Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) }
     }
 }
+/**
+ * While the splash hand-over runs, the lettering is drawn where the system splash had it and flies to its own place as
+ * [SplashHandoff.progress] goes 0 to 1 (hidden until both places are known). Afterwards [rest] applies the normal look.
+ */
+internal fun Modifier.splashFlight(handoff: SplashHandoff?, rest: GraphicsLayerScope.() -> Unit = {}): Modifier = graphicsLayer {
+    val s = handoff?.start
+    val t = handoff?.target
+    if (handoff != null && !handoff.done) {
+        if (s == null || t == null) {
+            alpha = 0f
+        } else {
+            val p = handoff.progress
+            translationX = (s.cx - t.center.x) * (1f - p)
+            translationY = (s.cy - t.center.y) * (1f - p)
+            val k = lerp(s.glyphWidthPx / t.width, 1f, p)
+            scaleX = k
+            scaleY = k
+        }
+    } else {
+        rest()
+    }
+}
+
 /** The HFW lettering of the launcher icon on its own, in the opal gradient, without the round background. */
 @Composable
-private fun HfwGlyphLogo(widthDp: Int) {
+internal fun HfwGlyphLogo(widthDp: Int) {
     val glyph = remember { PathParser().parsePathString(HfwGlyph.PATH).toPath() }
     val k = widthDp / 72f
     Canvas(Modifier.size(widthDp.dp, (40f * k).dp)) {
@@ -628,28 +652,7 @@ private fun IntroPage(animate: Boolean, handoff: SplashHandoff?, onStart: () -> 
     Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, bottom = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 20.dp), contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.onGloballyPositioned { handoff?.target = it.boundsInWindow() }) {
-                Box(
-                    Modifier.graphicsLayer {
-                        val s = handoff?.start
-                        val t = handoff?.target
-                        if (handoff != null && !handoff.done) {
-                            // The real lettering flies in from where the splash drew it.
-                            if (s == null || t == null) {
-                                alpha = 0f
-                            } else {
-                                val p = handoff.progress
-                                translationX = (s.cx - t.center.x) * (1f - p)
-                                translationY = (s.cy - t.center.y) * (1f - p)
-                                val k = lerp(s.glyphWidthPx / t.width, 1f, p)
-                                scaleX = k
-                                scaleY = k
-                            }
-                        } else {
-                            scaleX = scale.value
-                            scaleY = scale.value
-                        }
-                    },
-                ) { HfwGlyphLogo(widthDp = 150) }
+                Box(Modifier.splashFlight(handoff) { scaleX = scale.value; scaleY = scale.value }) { HfwGlyphLogo(widthDp = 150) }
             }
         }
         HandwrittenTitle(stringResource(R.string.wiz_welcome_title), animate, start = !waiting)

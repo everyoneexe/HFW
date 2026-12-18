@@ -19,7 +19,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import android.content.Context
 import dev.hfw.app.Services
+import androidx.compose.foundation.layout.fillMaxSize
 import dev.hfw.ui.HfwApp
+import dev.hfw.ui.WhatsNewOverlay
 import dev.hfw.ui.screens.SetupWizard
 import dev.hfw.ui.theme.HfwTheme
 import dev.hfw.ui.theme.resolveDarkTheme
@@ -35,7 +37,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // First launch (Android 12+): the setup intro takes over the splash and moves its lettering into place.
-        val handoff = if (Build.VERSION.SDK_INT >= 31 && savedInstanceState == null && vm.setupPending) SplashHandoff() else null
+        val handoff = if (Build.VERSION.SDK_INT >= 31 && savedInstanceState == null && (vm.setupPending || vm.whatsNewOpen)) SplashHandoff() else null
         if (handoff != null && Build.VERSION.SDK_INT >= 31) {
             splashScreen.setOnExitAnimationListener { splash -> handOffSplash(splash, handoff) }
             // Safety net: never leave the intro waiting if the system does not call the listener.
@@ -67,7 +69,14 @@ class MainActivity : ComponentActivity() {
                 reduceMotion = vm.reduceMotion,
                 uiScale = vm.uiScale,
             ) {
-                if (vm.setupPending) SetupWizard(vm, handoff) else HfwApp(vm)
+                if (vm.setupPending) {
+                    SetupWizard(vm, handoff)
+                } else {
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                        HfwApp(vm)
+                        if (vm.whatsNewOpen) WhatsNewOverlay(vm, handoff)
+                    }
+                }
             }
         }
     }
@@ -78,6 +87,12 @@ class MainActivity : ComponentActivity() {
      * The intro then moves the lettering to its place.
      */
     @RequiresApi(31)
+    /** Leaving the app (home, another app) is where a waiting icon switch goes unseen; a rotation is not leaving. */
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) vm.applyPendingIcon()
+    }
+
     private fun handOffSplash(splash: android.window.SplashScreenView, handoff: SplashHandoff) {
         var removed = false
         fun remove() {

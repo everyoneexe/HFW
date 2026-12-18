@@ -1328,7 +1328,7 @@ internal fun HfwIconPreview(bg: Int, mark: IconMark, sizeDp: Int, modifier: Modi
 private fun AppIconRow(vm: HfwViewModel) {
     var showPicker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<AppIcon?>(null) }
-    val cur = vm.appIcon
+    val cur = vm.shownIcon
     val iconCtx = androidx.compose.ui.platform.LocalContext.current
     RowCard(onClick = { showPicker = true }) {
         SettingItem(

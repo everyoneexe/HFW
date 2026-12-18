@@ -127,6 +127,14 @@ class Prefs(ctx: Context) {
     var setupDone: Boolean
         get() = sp.getBoolean("setupDone", false)
         set(v) { sp.edit().putBoolean("setupDone", v).commit() }
+    /** Launcher icon picked in the wizard that is applied when the app is left (switching it restarts the app); empty = none. */
+    var pendingIcon: String
+        get() = sp.getString("pendingIcon", "")!!
+        set(v) { sp.edit().putString("pendingIcon", v).commit() }
+    /** Number of the newest "What's new" release the person has seen (see WhatsNew). */
+    var whatsNewSeen: Int
+        get() = sp.getInt("whatsNewSeen", 0)
+        set(v) { sp.edit().putInt("whatsNewSeen", v).commit() }
     /** Ask GitHub once a day whether a newer release exists (see [UpdateChecker]). Off until the person turns it on. */
     var updateCheck: Boolean
         get() = sp.getBoolean("updateCheck", false)

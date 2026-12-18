@@ -361,6 +361,16 @@
     <string name="reset_all_profiles">All profiles</string>
     <string name="group_remove">Remove</string>
     <string name="group_setup">Setup</string>
+    <string name="whatsnew_title">What's new</string>
+    <string name="whatsnew_got_it">Got it</string>
+    <string name="whatsnew_group_new">New</string>
+    <string name="whatsnew_group_improved">Improved</string>
+    <string name="whatsnew_group_fixed">Fixed</string>
+    <string name="whatsnew_setup_welcome">A short setup now greets you on first launch, and you can run it again any time from Settings.</string>
+    <string name="whatsnew_setup_internet">If you allow the Internet during setup, app categories are looked up on Google Play so you see exactly how many apps will be hidden.</string>
+    <string name="whatsnew_icon_wait">The launcher icon you pick in setup changes when you leave the app, so nothing interrupts the end of setup.</string>
+    <string name="whatsnew_opening">A smoother opening: the logo glides from the launch screen into place.</string>
+    <string name="whatsnew_clone_tile">The clone option while choosing what to hide is no longer cut off.</string>
     <string name="setup_again">Run setup again</string>
     <string name="setup_again_sub">Go through the welcome steps once more. Your current choices stay selected.</string>
     <string name="remove_title">Remove module</string>

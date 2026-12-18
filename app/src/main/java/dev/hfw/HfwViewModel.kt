@@ -1,5 +1,7 @@
 package dev.hfw
 
+import dev.hfw.ui.WhatsNew
+
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
@@ -155,6 +157,10 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     /** The icon the launcher shows. The package manager's enabled alias is the one truth, nothing is saved beside it. */
     private var _appIcon by mutableStateOf(readCurrentIcon())
     val appIcon: AppIcon get() = _appIcon
+    /** The icon picked in the wizard; it is switched on when the app is left, so the wizard's ending is not cut short by a restart. */
+    private var _pendingIcon by mutableStateOf(prefs.pendingIcon.let { id -> AppIcons.all.firstOrNull { it.id == id && it.id != _appIcon.id } })
+    /** What the person chose: the waiting icon if there is one, otherwise the one the launcher shows. */
+    val shownIcon: AppIcon get() = _pendingIcon ?: _appIcon
     private val iconMutex = Mutex()
     private var _reduce by mutableStateOf(prefs.reduceMotion)
     var reduceMotion: Boolean get() = _reduce; set(v) { _reduce = v; prefs.reduceMotion = v }
@@ -954,6 +960,22 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     /** True on a fresh install until the setup wizard is finished or skipped. Installs that already have rules never see it. */
     var setupPending by mutableStateOf(SETUP_DEMO || (!prefs.setupDone && store.isPristine())); private set
 
+    /** True when the app's own package is hidden by an explicit choice. */
+    val selfHidden: Boolean
+        get() = store.state.hide[android.os.Process.myUid() / 100_000]?.get(Identity.PACKAGE) == true
+
+    /** The "What's new" window: after an update, once. Never while the wizard is due (it marks the release as seen). */
+    var whatsNewOpen by mutableStateOf(!setupPending && (WHATS_NEW_DEMO || WhatsNew.latest.number > prefs.whatsNewSeen)); private set
+
+    fun dismissWhatsNew() {
+        whatsNewOpen = false
+        markWhatsNewSeen()
+    }
+
+    private fun markWhatsNewSeen() {
+        if (!WHATS_NEW_DEMO) prefs.whatsNewSeen = WhatsNew.latest.number
+    }
+
     /** True while the wizard runs again from Settings: it starts from the current settings and the Internet page keeps the current answer. */
     var setupReplay by mutableStateOf(false); private set
 
@@ -999,6 +1021,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Leaves the wizard without applying anything that was not already applied live (theme). */
     fun skipSetup() {
+        markWhatsNewSeen()
         if (SETUP_DEMO) { endSetupDemo(); return }
         endSetupPlay()
         viewModelScope.launch {
@@ -1080,6 +1103,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
      * "setup done" flag is already on disk by then.
      */
     fun completeSetup(c: SetupChoices) {
+        markWhatsNewSeen()
         if (SETUP_DEMO) { endSetupDemo(); return }
         viewModelScope.launch {
             withContext(Dispatchers.IO) { prefs.setupDone = true }
@@ -1089,14 +1113,15 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 val ownUser = android.os.Process.myUid() / 100_000
                 val ops = ArrayList<Op>()
                 ops.add(Op.Auto(c.hideModules, c.hideClones, autoHideCategories = withSystemBit(c.categories)))
-                if (c.hideSelf) ops.add(Op.Hide(ownUser, Identity.PACKAGE, true))
+                // Only touch the app's own rule when the choice differs from what is set now (the wizard starts from it).
+                if (c.hideSelf != selfHidden) ops.add(Op.Hide(ownUser, Identity.PACKAGE, if (c.hideSelf) true else null))
                 withContext(Dispatchers.IO) { apply(ops) }
             }
             setupPending = false
             setupReplay = false
             if (Caps.hide && dev.hfw.state.HideCategory.active(c.categories)) scanCategories()
-            val icon = c.icon
-            if (icon != null && icon.id != appIcon.id) setAppIcon(icon)
+            // The launcher icon waits until the app is left (see applyPendingIcon): switching it restarts the app.
+            c.icon?.let { queueAppIcon(it) }
         }
     }
 
@@ -1509,11 +1534,27 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun setAppIcon(icon: AppIcon) {
         _appIcon = icon
+        _pendingIcon = null
         viewModelScope.launch {
             iconMutex.withLock {
-                withContext(Dispatchers.IO) { switchLauncherAlias(icon, restart = true) }
+                withContext(Dispatchers.IO) {
+                    prefs.pendingIcon = ""
+                    switchLauncherAlias(icon, restart = true)
+                }
             }
         }
+    }
+
+    /** Remembers an icon to switch on later; nothing visible changes now. Picking the current icon clears the wait. */
+    fun queueAppIcon(icon: AppIcon) {
+        _pendingIcon = icon.takeIf { it.id != _appIcon.id }
+        prefs.pendingIcon = _pendingIcon?.id ?: ""
+    }
+
+    /** Switches on the waiting icon. Called when the app is left, where the restart it causes cannot be seen. */
+    fun applyPendingIcon() {
+        val icon = _pendingIcon ?: return
+        setAppIcon(icon)
     }
 
     private fun readCurrentIcon(): AppIcon {
@@ -1692,4 +1733,7 @@ class SetupChoices(
  * Demo mode of the setup wizard, while it is being designed: it opens on every launch, starts from first-install
  * defaults and writes nothing (no settings, no hide rules, no icon switch, no "done" flag). Set to false to ship.
  */
-const val SETUP_DEMO = true
+const val SETUP_DEMO = false
+
+/** Shows the "What's new" window on every launch and never saves it as seen. Set to false before shipping. */
+const val WHATS_NEW_DEMO = true
