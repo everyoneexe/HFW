@@ -28,6 +28,8 @@ internal object StateStore {
         val force: Boolean,
         val overlayRemove: Set<String>,
         val overlayRemoveUsers: Set<Pair<Int, String>> = emptySet(),
+        /** True when the user explicitly requested a launcher force-stop via [Op.Refresh]. */
+        val restartLauncher: Boolean = false,
     )
 
     @Volatile
@@ -137,7 +139,7 @@ internal object StateStore {
         val after = if (changed) reduced.data.copy(rev = before.rev + 1) else before
         if (changed && !persist(after)) return null
         snapshot = after
-        Update(before, after, Diff.between(before, after), reduced.refresh, reduced.forceRefresh, reduced.overlayRemove, reduced.overlayRemoveUsers)
+        Update(before, after, Diff.between(before, after), reduced.refresh, reduced.forceRefresh, reduced.overlayRemove, reduced.overlayRemoveUsers, reduced.restartLauncher)
     }
 
     /** Records the outcome of an overlay build/removal. Writes only when something actually changed. */

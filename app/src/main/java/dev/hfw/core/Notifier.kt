@@ -183,13 +183,39 @@ internal object Notifier {
     private val unconfirmed = ConcurrentHashMap<Pair<Int, String>, Long>()
     private val profileCheckErrorLogged = AtomicBoolean(false)
 
+    // What the last delivery to the launchers reached. A launcher that is registered but was not reached has not heard
+    // about the change: its own app list stays out of date until the launcher is restarted.
+    @Volatile private var lastRegistered = 0
+    @Volatile private var lastReached = -1
+    @Volatile private var lastReachAt = 0L
+    @Volatile private var launcherStale = false
+
     fun reset() {
         generation.incrementAndGet()
         lastPulseNanos.clear()
         unconfirmed.clear()
         profileCheckErrorLogged.set(false)
+        launcherStale = false
+        lastReached = -1
         synchronized(pendingChanged) { pendingChanged.clear() }
     }
+
+    private fun recordReach(reached: Int) {
+        lastReached = reached
+        lastReachAt = System.currentTimeMillis()
+        if (lastRegistered > 0 && reached == 0) launcherStale = true else if (reached > 0) launcherStale = false
+    }
+
+    /** The launcher was restarted: it rebuilt its list from the live queries, so it is no longer out of date. */
+    fun clearStale() {
+        launcherStale = false
+    }
+
+    fun launcherSyncJson(): org.json.JSONObject = org.json.JSONObject()
+        .put("registered", lastRegistered)
+        .put("reached", lastReached)
+        .put("at", lastReachAt)
+        .put("stale", launcherStale)
 
     /**
      * Snapshots packages that have pending show/change notifications so they can be reposted
@@ -379,13 +405,18 @@ internal object Notifier {
             val expired = unconfirmed.entries.mapNotNull { e -> if (e.value < cutoff) e.key to e.value else null }
             for ((key, ts) in expired) unconfirmed.remove(key, ts)
             // Resets may intentionally leave no current rule at all. Retry those too, while the package is still installed.
+            // On Android 11+ use deliverHideShow so a lost onPackageAdded is retried correctly.
+            // On Android 8-10 hiding is unsupported: deliverHideShow would evaluate stored hide
+            // rules and send removal callbacks for packages that are actually visible, so fall back
+            // to deliverChanged which only sends onPackageChanged.
             val pending = unconfirmed.keys.filter { (id, pkg) ->
                 id == userId && installedIn(ctx, pkg, userId) &&
                     (!hideSupported || !snap.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be)))
             }.map { it.second }
             if (pending.isNotEmpty()) {
-                HealthLog.event("re-announcing ${pending.size} unconfirmed name/icon change(s) for user $userId")
-                deliverChanged(impl, profile, pending)
+                HealthLog.event("re-announcing ${pending.size} unconfirmed change(s) for user $userId")
+                if (hideSupported) deliverHideShow(impl, profile, pending)
+                else deliverChanged(impl, profile, pending)
             }
         }
     }
@@ -411,52 +442,88 @@ internal object Notifier {
         else -> null
     }
 
+    /** The listener's own user: the cookie is a BroadcastCookie with a `user` field (a bare UserHandle on old releases). */
+    private fun cookieUser(be: HookBackend, cookie: Any): UserHandle? =
+        (cookie as? UserHandle) ?: runCatching { be.getObjectField(cookie, "user") as? UserHandle }.getOrNull()
+
+    /**
+     * The rule the framework applies, done here instead of calling its private isEnabledProfileOf (which fails on some
+     * releases): a listener gets the callback when it runs in the same user, or in the same profile group, as [profile].
+     */
+    private fun sameProfileGroup(be: HookBackend, impl: Any, cookie: Any, profile: UserHandle): Boolean? {
+        val listenerUser = cookieUser(be, cookie) ?: return null
+        val listenerId = userIdOf(listenerUser, be)
+        val targetId = userIdOf(profile, be)
+        if (listenerId == targetId) return true
+        val um = Runtime.contextOf(impl)?.getSystemService(UserManager::class.java) ?: return null
+        return runCatching { be.callMethod(um, "isSameProfileGroup", listenerId, targetId) as? Boolean }.getOrNull()
+    }
+
     private fun isEnabledProfile(be: HookBackend, impl: Any, cookie: Any, profile: UserHandle, callbackName: String): Boolean? {
-        val listeningUser = if (android.os.Build.VERSION.SDK_INT < 35) {
-            runCatching { be.getObjectField(cookie, "user") }.getOrNull()
-        } else {
-            null
-        }
+        sameProfileGroup(be, impl, cookie, profile)?.let { return it }
+        // Second opinion from the framework itself, for the case where the cookie's user could not be read.
+        val listeningUser = if (android.os.Build.VERSION.SDK_INT < 35) cookieUser(be, cookie) else null
         val args = profileCheckArguments(android.os.Build.VERSION.SDK_INT, cookie, listeningUser, profile, callbackName)
-            ?: return null
-        return runCatching { be.callMethod(impl, "isEnabledProfileOf", *args) as? Boolean }.getOrNull()
+        if (args == null) {
+            profileCheckFailed("cookie ${cookie.javaClass.name} has no readable user")
+            return null
+        }
+        val result = runCatching { be.callMethod(impl, "isEnabledProfileOf", *args) as? Boolean }
+        result.exceptionOrNull()?.let { profileCheckFailed("isEnabledProfileOf threw ${it.javaClass.simpleName}: ${it.message}") }
+        return result.getOrNull()
     }
 
-    private fun profileCheckFailed() {
+    private fun profileCheckFailed(detail: String) {
         if (profileCheckErrorLogged.compareAndSet(false, true)) {
-            HealthLog.event("launcher listener profile check unavailable; affected notifications are skipped")
+            HealthLog.event("launcher listener profile check unavailable ($detail); affected notifications are skipped")
         }
     }
 
-    private inline fun forEachListener(impl: Any, profile: UserHandle, callbackName: String, action: (IInterface) -> Unit) {
+    /** Runs [action] for every launcher listener the callback is meant for; returns how many it ran for. */
+    private inline fun forEachListener(impl: Any, profile: UserHandle, callbackName: String, launcherOnly: Boolean = false, action: (IInterface) -> Unit): Int {
         val listeners = listenersOf(impl) ?: run {
             HealthLog.event("LauncherAppsImpl.mListeners not found")
-            return
+            return 0
         }
         val be = Runtime.be()
+        var reached = 0
         // The framework iterates mListeners under synchronized(mListeners); beginBroadcast() twice at once throws.
         synchronized(listeners) {
             val count = listeners.beginBroadcast()
+            lastRegistered = count
             try {
                 for (i in 0 until count) {
                     val listener = listeners.getBroadcastItem(i) as? IInterface ?: continue
                     val cookie = runCatching { listeners.getBroadcastCookie(i) }.getOrNull()
                     if (cookie == null) {
-                        profileCheckFailed()
+                        profileCheckFailed("listener cookie missing")
                         continue
                     }
                     val allowed = isEnabledProfile(be, impl, cookie, profile, callbackName)
                     if (allowed != true) {
-                        if (allowed == null) profileCheckFailed()
+                        if (allowed == null) profileCheckFailed("check gave no answer")
                         continue
                     }
+                    // Hide/show signals send fake package add/remove events that only launchers understand.
+                    // Other apps (package managers, app-ops tools) may crash on them.
+                    if (launcherOnly) {
+                        val uid = listenerUid(be, cookie)
+                        if (uid == null || !Callers.isLauncher(uid)) continue
+                    }
                     action(listener)
+                    reached++
                 }
             } finally {
                 listeners.finishBroadcast()
             }
         }
+        return reached
     }
+
+    /** Extracts the calling uid from a LauncherAppsImpl listener cookie (PackageCallbackGroup). */
+    private fun listenerUid(be: HookBackend, cookie: Any): Int? =
+        runCatching { be.getIntField(cookie, "mCallingUid") }.getOrNull()
+            ?: runCatching { be.getIntField(cookie, "callingUid") }.getOrNull()
 
     private fun deliverHideShow(impl: Any, profile: UserHandle, pkgs: List<String>) {
         val be = Runtime.be()
@@ -469,7 +536,14 @@ internal object Notifier {
         val emptySlice = if (hidden.isNotEmpty()) runCatching {
             be.callStaticMethod(Class.forName("android.content.pm.ParceledListSlice"), "emptyList")
         }.getOrNull() else null
-        forEachListener(impl, profile, "onPackageChanged") { listener ->
+        // Register shown packages for retry BEFORE dispatching callbacks so a concurrent
+        // confirm() from LauncherHook does not get overwritten. putIfAbsent preserves the
+        // original timestamp: a retry that re-delivers must not renew its own TTL.
+        if (shown.isNotEmpty()) {
+            val now = android.os.SystemClock.uptimeMillis()
+            for (pkg in shown) unconfirmed.putIfAbsent(userId to pkg, now)
+        }
+        val reached = forEachListener(impl, profile, "onPackageChanged", launcherOnly = true) { listener ->
             if (hidden.isNotEmpty()) {
                 for (pkg in hidden) {
                     runCatching { be.callMethod(listener, "onPackageRemoved", profile, pkg) }
@@ -488,13 +562,18 @@ internal object Notifier {
                     .onFailure { HealthLog.event("onPackagesAvailable failed: ${it.message}") }
             }
         }
+        // Steady-state pulses that only repeat "still hidden" stay quiet; anything new, or nobody reached, is logged.
+        if (shown.isNotEmpty() || reached == 0) {
+            HealthLog.event("hide/show: ${hidden.size} hidden, ${shown.size} shown, $reached listener(s) reached")
+        }
+        recordReach(reached)
     }
 
     private fun deliverChanged(impl: Any, profile: UserHandle, pkgs: List<String>) {
         val be = Runtime.be()
         var delivered = 0
         val began = android.os.SystemClock.uptimeMillis()
-        forEachListener(impl, profile, "onPackageChanged") { listener ->
+        val reached = forEachListener(impl, profile, "onPackageChanged") { listener ->
             for (pkg in pkgs) {
                 runCatching { be.callMethod(listener, "onPackageChanged", profile, pkg) }
                     .onSuccess { delivered++ }
@@ -502,6 +581,7 @@ internal object Notifier {
             }
         }
         HealthLog.event("onPackageChanged: ${pkgs.size} package(s), $delivered call(s), ${android.os.SystemClock.uptimeMillis() - began} ms")
+        recordReach(reached)
     }
 
     /** What PackageManagerService sends after a component/app change; Settings and many apps reload their lists on it. */
@@ -526,6 +606,56 @@ internal object Notifier {
                 .onFailure { HealthLog.event("ACTION_PACKAGE_CHANGED for $pkg failed: ${it.message}") }
         }
         HealthLog.event("ACTION_PACKAGE_CHANGED broadcast for $sent package(s)")
+    }
+
+    // ---- launcher restart --------------------------------------------------------------------------------------------
+
+    private const val RESTART_COOLDOWN_NANOS = 60_000_000_000L // 1 minute
+    private const val RESTART_DELAY_MS = 500L
+    private val lastRestartNanos = ConcurrentHashMap<Int, Long>()
+
+    /**
+     * Force-stops the default launcher so it restarts and reads fresh data from the hook.
+     * Rate-limited to once per minute per user to prevent restart loops.
+     * Returns true when the launcher was actually restarted.
+     */
+    fun restartDefaultLauncher(impl: Any, profile: UserHandle): Boolean {
+        val be = Runtime.be()
+        val userId = userIdOf(profile, be)
+        val now = System.nanoTime()
+        val last = lastRestartNanos[userId] ?: 0L
+        if (now - last < RESTART_COOLDOWN_NANOS) {
+            HealthLog.event("launcher restart skipped (cooldown, user $userId)")
+            return false
+        }
+        val ctx = Runtime.contextOf(impl) ?: return false
+        val launcherPkg = resolveDefaultLauncherPkg(ctx, userId, be) ?: return false
+        val token = android.os.Binder.clearCallingIdentity()
+        return try {
+            val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE)
+            be.callMethod(am, "forceStopPackage", launcherPkg)
+            lastRestartNanos[userId] = now
+            HealthLog.event("launcher restarted: $launcherPkg (user $userId)")
+            true
+        } catch (t: Throwable) {
+            HealthLog.event("launcher restart failed: ${t.message}")
+            false
+        } finally {
+            android.os.Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    private fun resolveDefaultLauncherPkg(ctx: android.content.Context, userId: Int, be: HookBackend): String? {
+        val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+        val token = android.os.Binder.clearCallingIdentity()
+        return try {
+            val ri = be.callMethod(ctx.packageManager, "resolveActivityAsUser", home, 0, userId) as? android.content.pm.ResolveInfo
+            ri?.activityInfo?.packageName?.takeIf { it != "android" }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            android.os.Binder.restoreCallingIdentity(token)
+        }
     }
 
     private const val SETTLE_MS = 1_200L

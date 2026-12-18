@@ -387,6 +387,13 @@ fun SettingsScreen(
                             onSelect = { vm.iconSize = IconSize.entries[it] },
                         )
                     }
+                    SwitchRow(
+                        icon = Icons.Rounded.Refresh,
+                        title = stringResource(R.string.set_auto_restart),
+                        subtitle = stringResource(R.string.set_auto_restart_sub),
+                        checked = vm.autoRestartLauncher,
+                        onChange = { vm.autoRestartLauncher = it },
+                    )
                     InfoRow(
                         icon = Icons.Rounded.Refresh,
                         title = stringResource(R.string.set_refresh),

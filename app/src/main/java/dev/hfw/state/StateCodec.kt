@@ -74,6 +74,7 @@ object StateCodec {
             put("hideSuggestions", d.hideSuggestions)
             put("hideSearch", d.hideSearch)
             if (d.autoHideCategories != 0) put("autoHideCategories", d.autoHideCategories)
+            if (d.autoRestartLauncher) put("autoRestartLauncher", true)
             put("hide", hide)
             if (d.hideScopes.isNotEmpty()) {
                 val hs = JSONObject()
@@ -208,6 +209,7 @@ object StateCodec {
                 hideSuggestions = o.optBoolean("hideSuggestions", true),
                 hideSearch = o.optBoolean("hideSearch", true),
                 autoHideCategories = rawCat and dev.hfw.state.HideCategory.ALL,
+                autoRestartLauncher = o.optBoolean("autoRestartLauncher", false),
                 hide = hide,
                 hideScopes = hideScopes,
                 apps = apps,
