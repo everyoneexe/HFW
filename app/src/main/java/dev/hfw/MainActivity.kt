@@ -1,18 +1,11 @@
 package dev.hfw
 
-import android.animation.ValueAnimator
 import android.graphics.Color
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
-import android.view.animation.PathInterpolator
 import androidx.annotation.RequiresApi
-import androidx.compose.ui.geometry.Rect
-import androidx.core.content.ContextCompat
-import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.lifecycleScope
 import dev.hfw.ui.SplashHandoff
+import dev.hfw.ui.SplashPose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import android.os.Bundle
@@ -41,10 +34,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // First launch (Android 12+): the splash lettering flies into the setup intro instead of just fading away.
+        // First launch (Android 12+): the setup intro takes over the splash and moves its lettering into place.
         val handoff = if (Build.VERSION.SDK_INT >= 31 && savedInstanceState == null && vm.setupPending) SplashHandoff() else null
         if (handoff != null && Build.VERSION.SDK_INT >= 31) {
-            splashScreen.setOnExitAnimationListener { splash -> flySplash(splash, handoff) }
+            splashScreen.setOnExitAnimationListener { splash -> handOffSplash(splash, handoff) }
             // Safety net: never leave the intro waiting if the system does not call the listener.
             lifecycleScope.launch {
                 delay(2500)
@@ -80,47 +73,34 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Moves the splash lettering to where the intro's own lettering sits (same drawing, so the swap is invisible), fading
-     * the splash background out on the way. Falls back to a plain fade when the position is not known in time.
+     * The system splash is not animated here. The intro draws the same picture itself (background and lettering at the
+     * spot read from the splash), and once that is on screen the system splash is removed without anyone noticing.
+     * The intro then moves the lettering to its place.
      */
     @RequiresApi(31)
-    private fun flySplash(splash: android.window.SplashScreenView, handoff: SplashHandoff) {
-        val handler = Handler(Looper.getMainLooper())
-        val reduce = vm.reduceMotion
+    private fun handOffSplash(splash: android.window.SplashScreenView, handoff: SplashHandoff) {
+        var removed = false
+        fun remove() {
+            if (removed) return
+            removed = true
+            runCatching { splash.remove() }
+        }
         val icon = splash.iconView
-        fun finish() {
+        if (icon == null || icon.width == 0) {
+            remove()
             handoff.done = true
-            handler.postDelayed({ splash.remove() }, 80)
+            return
         }
-        fun fly(target: Rect?) {
-            if (target == null || icon == null || icon.width == 0 || reduce) {
-                splash.animate().alpha(0f).setDuration(if (reduce) 0L else 200L).withEndAction { finish() }.start()
-                return
-            }
-            val at = IntArray(2)
-            icon.getLocationInWindow(at)
-            // The lettering fills 72 of the drawable's 108 units; the intro's lettering is its whole canvas.
-            val scale = target.width / (icon.width * 72f / 108f)
-            val dx = target.center.x - (at[0] + icon.width / 2f)
-            val dy = target.center.y - (at[1] + icon.height / 2f)
-            icon.animate()
-                .translationX(dx).translationY(dy).scaleX(scale).scaleY(scale)
-                .setDuration(600)
-                .setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f))
-                .start()
-            val bg = ContextCompat.getColor(this, R.color.hfw_splash_bg)
-            ValueAnimator.ofInt(255, 0).apply {
-                duration = 450
-                addUpdateListener { splash.setBackgroundColor(ColorUtils.setAlphaComponent(bg, it.animatedValue as Int)) }
-            }.start()
-            handler.postDelayed({ finish() }, 620)
+        val at = IntArray(2)
+        icon.getLocationInWindow(at)
+        handoff.onOverlayReady = { splash.post { remove() } }
+        // The lettering fills 72 of the drawable's 108 units.
+        handoff.start = SplashPose(at[0] + icon.width / 2f, at[1] + icon.height / 2f, icon.width * 72f / 108f)
+        // Safety net: if the intro never takes over, do not leave the splash on screen.
+        lifecycleScope.launch {
+            delay(1500)
+            remove()
+            handoff.done = true
         }
-        // The first frame may come before the intro has reported its position: wait a moment for it.
-        val started = SystemClock.uptimeMillis()
-        fun poll() {
-            val t = handoff.target
-            if (t != null || SystemClock.uptimeMillis() - started > 400) fly(t) else handler.postDelayed({ poll() }, 16)
-        }
-        poll()
     }
 }

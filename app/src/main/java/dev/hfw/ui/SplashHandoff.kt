@@ -5,12 +5,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 
+/** Where the system splash drew the lettering, in window pixels: its centre and the width of the lettering itself. */
+class SplashPose(val cx: Float, val cy: Float, val glyphWidthPx: Float)
+
 /**
- * Meeting point of the launch splash and the setup intro. The intro reports where its HFW lettering sits ([target], in
- * window coordinates); the activity flies the splash lettering there and then sets [done]. Until then the intro keeps its
- * own lettering invisible and its writing on hold.
+ * Meeting point of the launch splash and the setup intro. The activity reports where the splash lettering sits
+ * ([start]); the intro reports where its own lettering sits ([target]). The intro then draws the splash look itself
+ * (same background, lettering at [start]), lets the system splash go, and moves the lettering to [target], all on one
+ * clock. [done] turns true when it has landed: only then the intro shows its own lettering and starts writing.
  */
 class SplashHandoff {
-    @Volatile var target: Rect? = null
+    var target by mutableStateOf<Rect?>(null)
+    var start by mutableStateOf<SplashPose?>(null)
     var done by mutableStateOf(false)
+    /** Called by the intro once its copy of the splash is on screen, so the system splash can be removed. */
+    var onOverlayReady: (() -> Unit)? = null
 }

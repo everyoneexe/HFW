@@ -16,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -155,6 +156,19 @@ import dev.hfw.data.ThemeMode
 import dev.hfw.state.HideCategory
 import dev.hfw.state.StateData
 import kotlin.math.min
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.util.lerp
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -329,9 +343,60 @@ fun SetupWizard(vm: HfwViewModel, handoff: SplashHandoff? = null) {
                         }
                     }
                 }
+                if (handoff != null) SplashOverlay(handoff)
             }
         }
-    
+    }
+}
+
+/**
+ * Takes over from the system splash and brings its lettering to the intro. Once the system has told where its lettering
+ * is ([SplashHandoff.start]) this draws the same picture (splash colour, lettering at that spot); two frames later the
+ * system splash is removed, which cannot be seen. After a short rest the lettering moves to the intro's own lettering
+ * while the colour fades out, all on one clock, and ends exactly on the real layout position, so nothing jumps at the end.
+ */
+@Composable
+private fun SplashOverlay(handoff: SplashHandoff) {
+    val start = handoff.start ?: return
+    val reduce = LocalWizardReduce.current
+    val progress = remember { Animatable(0f) }
+    var finished by remember { mutableStateOf(false) }
+    LaunchedEffect(start) {
+        var tries = 0
+        while (handoff.target == null && tries++ < 25) delay(16)
+        withFrameNanos { }
+        withFrameNanos { }
+        handoff.onOverlayReady?.invoke()
+        if (handoff.target != null) {
+            if (reduce) {
+                progress.snapTo(1f)
+            } else {
+                delay(280) // the launcher is still opening the window; let that settle first
+                progress.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
+            }
+        }
+        handoff.done = true
+        finished = true
+    }
+    if (finished) return
+    val bg = colorResource(R.color.hfw_splash_bg)
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - progress.value }.background(bg))
+        if (handoff.target != null) {
+            Box(
+                Modifier
+                    .offset { handoff.target?.let { IntOffset(it.left.roundToInt(), it.top.roundToInt()) } ?: IntOffset.Zero }
+                    .graphicsLayer {
+                        val t = handoff.target ?: return@graphicsLayer
+                        val p = progress.value
+                        translationX = (start.cx - t.center.x) * (1f - p)
+                        translationY = (start.cy - t.center.y) * (1f - p)
+                        val k = lerp(start.glyphWidthPx / t.width, 1f, p)
+                        scaleX = k
+                        scaleY = k
+                    },
+            ) { HfwGlyphLogo(widthDp = 150) }
+        }
     }
 }
 
@@ -355,12 +420,28 @@ private fun StepDots(count: Int, current: Int) {
 
 /** The one button of a page: a small standard filled button. */
 @Composable
-private fun WizardButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun WizardButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, shift: Int = 0) {
+    val reduce = LocalWizardReduce.current
     Button(
         onClick = onClick,
         modifier = modifier.widthIn(min = 150.dp).height(44.dp),
         contentPadding = PaddingValues(horizontal = 28.dp),
-    ) { Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) }
+    ) {
+        // A new label slides in from the side its choice is on (shift > 0: right) and the button grows or shrinks with it.
+        AnimatedContent(
+            targetState = label,
+            transitionSpec = {
+                if (reduce) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    val dir = if (shift >= 0) 1 else -1
+                    (slideInHorizontally(tween(260)) { dir * it / 2 } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(260)) { -dir * it / 2 } + fadeOut(tween(120))) using SizeTransform(clip = true)
+                }
+            },
+            label = "wizard-button-label",
+        ) { text -> Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) }
+    }
 }
 /** The HFW lettering of the launcher icon on its own, in the opal gradient, without the round background. */
 @Composable
@@ -392,6 +473,7 @@ private fun Page(
     subtitle: String,
     primary: String?,
     onPrimary: () -> Unit,
+    primaryShift: Int = 0,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -406,7 +488,7 @@ private fun Page(
         }
         if (primary != null) {
             Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 24.dp), contentAlignment = Alignment.Center) {
-                WizardButton(primary, onPrimary)
+                WizardButton(primary, onPrimary, shift = primaryShift)
             }
         }
     }
@@ -694,8 +776,8 @@ private fun StatusRow(icon: ImageVector, title: String, detail: String?, state: 
 }
 
 /**
- * The internet question: two filled buttons in different colours that only choose (Not now on the left, Allow on the
- * right), and the usual button at the bottom to go on. Left unanswered, going on counts as a no.
+ * The internet question: two choices that only choose (Not now on the left, Allow on the right) and the usual button at
+ * the bottom to go on. Both fill with the same colour when chosen. Left unanswered, going on counts as a no.
  */
 @Composable
 private fun NetworkPage(answer: Boolean?, primary: String, onAnswer: (Boolean) -> Unit, onNext: () -> Unit) {
@@ -705,6 +787,7 @@ private fun NetworkPage(answer: Boolean?, primary: String, onAnswer: (Boolean) -
         subtitle = stringResource(R.string.wiz_net_sub),
         primary = primary,
         onPrimary = onNext,
+        primaryShift = if (answer == true) 1 else -1,
     ) {
         Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
             Box(Modifier.size(72.dp).clip(CircleShape).background(scheme.primaryContainer), contentAlignment = Alignment.Center) {
@@ -712,46 +795,29 @@ private fun NetworkPage(answer: Boolean?, primary: String, onAnswer: (Boolean) -
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            AnswerButton(
-                label = stringResource(R.string.wiz_net_no),
-                chosen = answer == false,
-                dimmed = answer == true,
-                container = scheme.secondary,
-                content = scheme.onSecondary,
-                modifier = Modifier.weight(1f),
-            ) { onAnswer(false) }
-            AnswerButton(
-                label = stringResource(R.string.wiz_net_yes),
-                chosen = answer == true,
-                dimmed = answer == false,
-                container = scheme.primary,
-                content = scheme.onPrimary,
-                modifier = Modifier.weight(1f),
-            ) { onAnswer(true) }
+            AnswerButton(stringResource(R.string.wiz_net_no), chosen = answer == false, modifier = Modifier.weight(1f)) { onAnswer(false) }
+            AnswerButton(stringResource(R.string.wiz_net_yes), chosen = answer == true, modifier = Modifier.weight(1f)) { onAnswer(true) }
         }
     }
 }
 
-/** A filled choice button: the chosen one shows a check, the other one steps back a little. */
+/** A choice button: soft grey while open, filled with the selection colour (like the boxes of the hide page) once chosen. */
 @Composable
-private fun AnswerButton(
-    label: String,
-    chosen: Boolean,
-    dimmed: Boolean,
-    container: Color,
-    content: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val fade by animateFloatAsState(if (dimmed) 0.5f else 1f, tween(200), label = "answer-fade")
+private fun AnswerButton(label: String, chosen: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Button(
         onClick = onClick,
-        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
-        modifier = modifier.height(52.dp).alpha(fade),
+        colors = ButtonDefaults.buttonColors(containerColor = selectableFill(chosen), contentColor = selectableContent(chosen)),
+        modifier = modifier.height(52.dp),
     ) {
-        if (chosen) {
-            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.size(8.dp))
+        AnimatedVisibility(
+            visible = chosen,
+            enter = expandHorizontally(tween(200)) + fadeIn(tween(200)),
+            exit = shrinkHorizontally(tween(200)) + fadeOut(tween(120)),
+        ) {
+            Row {
+                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+            }
         }
         Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     }
