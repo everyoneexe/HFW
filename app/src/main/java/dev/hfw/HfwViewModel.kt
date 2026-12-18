@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import dev.hfw.state.LayeredIcon
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -585,6 +586,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         val s: StateData = store.state
         val hook = syncer.hookApps.value
         val hookUsers = syncer.hookUserApps.value
+        inventoryGen++
         apps = entries.map { e ->
             val rule: AppRule? = s.iconRuleOf(e.pkg, e.userId)
             val customLabel = s.labelOf(e.pkg, e.userId)
@@ -1045,13 +1047,22 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     /** How many apps these auto-hide choices would hide, from Android's own categories (Google Play data refines it later). */
     fun previewHideCount(modules: Boolean, clones: Boolean, categories: Int): Int {
-        val auto = StateData(autoHide = modules, autoHideClone = clones, autoHideCategories = categories)
+        // The same policy completion applies (the "show system apps" switch decides whether system apps count).
+        val auto = StateData(autoHide = modules, autoHideClone = clones, autoHideCategories = withSystemBit(categories))
         val play = setupPlay
         return entries.count {
             val mask = play[it.pkg]?.let { m -> m or (it.categoryMask and dev.hfw.state.HideCategory.SYSTEM_APP) } ?: it.categoryMask
             it.pkg != Identity.PACKAGE && auto.shouldHide(it.pkg, it.userId, it.isModule, mask)
         }
     }
+
+    /** Counts up whenever the app inventory is rebuilt, so previews that depend on it can refresh themselves. */
+    var inventoryGen by mutableIntStateOf(0); private set
+
+    /** Set when finishing could not save the hide choices; the wizard goes back to its last page so the person can try again. */
+    var setupSaveFailed by mutableStateOf(false); private set
+    fun clearSetupSaveFailed() { setupSaveFailed = false }
+    private var completing = false
 
     /** Google Play categories found while the wizard is open (package -> mask). A preview only: no rule is written, nothing is saved. */
     var setupPlay by mutableStateOf<Map<String, Int>>(emptyMap()); private set
@@ -1111,29 +1122,40 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Applies the wizard's choices in one go. The launcher icon goes last because switching it restarts the app, and the
-     * "setup done" flag is already on disk by then.
+     * Applies the wizard's choices in one go. "Setup done" is written only after the hide rules were saved, so a failed
+     * save leaves a wizard that can be finished again. The launcher icon goes last and only waits to be switched on.
      */
     fun completeSetup(c: SetupChoices) {
-        markWhatsNewSeen()
-        if (SETUP_DEMO) { endSetupDemo(); return }
+        if (SETUP_DEMO) { markWhatsNewSeen(); endSetupDemo(); return }
+        if (completing) return
+        completing = true
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { prefs.setupDone = true }
-            if (c.network != networkAccess) chooseNetworkAccess(c.network)
-            endSetupPlay()
-            if (Caps.hide) {
-                val ownUser = android.os.Process.myUid() / 100_000
-                val ops = ArrayList<Op>()
-                ops.add(Op.Auto(c.hideModules, c.hideClones, autoHideCategories = withSystemBit(c.categories)))
-                // Only touch the app's own rule when the choice differs from what is set now (the wizard starts from it).
-                if (c.hideSelf != selfHidden) ops.add(Op.Hide(ownUser, Identity.PACKAGE, if (c.hideSelf) true else null))
-                withContext(Dispatchers.IO) { apply(ops) }
+            try {
+                if (c.network != networkAccess) chooseNetworkAccess(c.network)
+                if (Caps.hide) {
+                    val ownUser = android.os.Process.myUid() / 100_000
+                    val ops = ArrayList<Op>()
+                    ops.add(Op.Auto(c.hideModules, c.hideClones, autoHideCategories = withSystemBit(c.categories)))
+                    // Only touch the app's own rule when the choice differs from what is set now (the wizard starts from it).
+                    if (c.hideSelf != selfHidden) ops.add(Op.Hide(ownUser, Identity.PACKAGE, if (c.hideSelf) true else null))
+                    val saved = withContext(Dispatchers.IO) { apply(ops) }
+                    if (!saved) {
+                        // Nothing is marked as done: the wizard stays open and finishing can be tried again.
+                        setupSaveFailed = true
+                        return@launch
+                    }
+                }
+                endSetupPlay()
+                markWhatsNewSeen()
+                withContext(Dispatchers.IO) { prefs.setupDone = true }
+                setupPending = false
+                setupReplay = false
+                if (Caps.hide && dev.hfw.state.HideCategory.active(c.categories)) scanCategories()
+                // The launcher icon waits until the app is left (see applyPendingIcon): switching it restarts the app.
+                c.icon?.let { queueAppIcon(it) }
+            } finally {
+                completing = false
             }
-            setupPending = false
-            setupReplay = false
-            if (Caps.hide && dev.hfw.state.HideCategory.active(c.categories)) scanCategories()
-            // The launcher icon waits until the app is left (see applyPendingIcon): switching it restarts the app.
-            c.icon?.let { queueAppIcon(it) }
         }
     }
 

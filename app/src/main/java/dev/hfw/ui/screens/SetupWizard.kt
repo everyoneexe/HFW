@@ -206,6 +206,18 @@ fun SetupWizard(vm: HfwViewModel, handoff: SplashHandoff? = null) {
     val reduce = vm.reduceMotion
     // While the answer is "allow", Google Play categories are looked up in the background so the hide counts are exact.
     LaunchedEffect(netAnswer) { vm.setupPlayLookup(netAnswer == true) }
+    // Messages (such as "could not save") would otherwise wait for the app behind the wizard.
+    val toastCtx = LocalContext.current
+    LaunchedEffect(Unit) {
+        vm.messages.collect { android.widget.Toast.makeText(toastCtx, it, android.widget.Toast.LENGTH_SHORT).show() }
+    }
+    // Saving the hide choices failed: back to the last page, where Finish can be tried again.
+    LaunchedEffect(vm.setupSaveFailed) {
+        if (vm.setupSaveFailed) {
+            closing = false
+            vm.clearSetupSaveFailed()
+        }
+    }
     val last = steps.lastIndex
     val safeIndex = index.coerceIn(0, last)
 
@@ -874,20 +886,17 @@ private fun HidePage(
 ) {
     val haptic = LocalHapticFeedback.current
     // The app list may still be loading when the page opens: look again for a few seconds.
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        repeat(8) {
-            delay(600)
-            tick++
-        }
-    }
+    val gen = vm.inventoryGen
     val play = vm.setupPlay
-    val total = remember(modules, clones, categories, tick, play) { vm.previewHideCount(modules, clones, categories) }
+    val total = remember(modules, clones, categories, gen, play) { vm.previewHideCount(modules, clones, categories) }
     val shownTotal by animateIntAsState(total, tween(450), label = "hide-total")
     // How many apps each tile would hide on its own, so the person sees what a tap is worth.
-    val moduleCount = remember(tick, play) { vm.previewHideCount(true, false, 0) }
-    val cloneCount = remember(tick, play) { vm.previewHideCount(false, true, 0) }
-    val categoryCounts = remember(tick, play) { CATEGORY_TILES.map { vm.previewHideCount(false, false, it.bit) } }
+    val moduleCount = remember(gen, play) { vm.previewHideCount(true, false, 0) }
+    // Clones only widen what modules and categories match in other profiles, so a tap is worth the difference.
+    val cloneCount = remember(gen, play, modules, categories) {
+        vm.previewHideCount(modules, true, categories) - vm.previewHideCount(modules, false, categories)
+    }
+    val categoryCounts = remember(gen, play) { CATEGORY_TILES.map { vm.previewHideCount(false, false, it.bit) } }
     fun tap(block: () -> Unit) {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         block()
