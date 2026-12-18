@@ -1735,5 +1735,5 @@ class SetupChoices(
  */
 const val SETUP_DEMO = false
 
-/** Shows the "What's new" window on every launch and never saves it as seen. Set to false before shipping. */
-const val WHATS_NEW_DEMO = true
+/** Shows the "What's new" window on every launch and never saves it as seen. Off for real use. */
+const val WHATS_NEW_DEMO = false

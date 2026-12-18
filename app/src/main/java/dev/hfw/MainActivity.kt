@@ -28,6 +28,8 @@ import dev.hfw.ui.theme.resolveDarkTheme
 
 class MainActivity : ComponentActivity() {
     private val vm: HfwViewModel by viewModels()
+    /** The system bar style that is applied right now, so it is only set again when the theme really changes. */
+    private var barsDark = false
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(Services.get(newBase).prefs.wrap(newBase))
@@ -35,7 +37,29 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Before the first frame: the window already wears the colour the app's theme will have, so the hand-over from the
+        // splash has no flash, and the system bars get their final style once, not twice.
+        val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val startDark = when (vm.shownThemeMode) {
+            dev.hfw.data.ThemeMode.SYSTEM -> night
+            dev.hfw.data.ThemeMode.LIGHT -> false
+            dev.hfw.data.ThemeMode.DARK -> true
+        }
+        window.setBackgroundDrawable(
+            android.graphics.drawable.ColorDrawable(
+                when {
+                    startDark && vm.shownAmoled -> Color.BLACK
+                    startDark -> 0xFF121212.toInt()
+                    else -> 0xFFFAFAFA.toInt()
+                },
+            ),
+        )
+        barsDark = startDark
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { startDark },
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { startDark },
+        )
         // First launch (Android 12+): the setup intro takes over the splash and moves its lettering into place.
         val handoff = if (Build.VERSION.SDK_INT >= 31 && savedInstanceState == null && (vm.setupPending || vm.whatsNewOpen)) SplashHandoff() else null
         if (handoff != null && Build.VERSION.SDK_INT >= 31) {
@@ -54,10 +78,13 @@ class MainActivity : ComponentActivity() {
             }
             LaunchedEffect(Unit) { vm.requestSync() }
             DisposableEffect(dark) {
-                this@MainActivity.enableEdgeToEdge(
-                    statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
-                    navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
-                )
+                if (dark != barsDark) {
+                    barsDark = dark
+                    this@MainActivity.enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+                        navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+                    )
+                }
                 onDispose { }
             }
             HfwTheme(
