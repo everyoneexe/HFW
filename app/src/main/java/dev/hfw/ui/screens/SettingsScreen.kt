@@ -615,6 +615,20 @@ fun SettingsScreen(
                 }
             }
 
+            // ---- setup ----
+            if (system && !dev.hfw.SETUP_DEMO) item(key = "setup") {
+                Group(R.string.group_setup, 1) {
+                    InfoRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = stringResource(R.string.setup_again),
+                        subtitle = stringResource(R.string.setup_again_sub),
+                        ok = false,
+                        chevron = true,
+                        onClick = { vm.replaySetup() },
+                    )
+                }
+            }
+
             // ---- remove module ----
             if (system) item(key = "remove") {
                 Group(R.string.group_remove, 1) {

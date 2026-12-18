@@ -188,7 +188,7 @@ private val LocalWizardReduce = compositionLocalOf { false }
 @Composable
 fun SetupWizard(vm: HfwViewModel, handoff: SplashHandoff? = null) {
     var index by rememberSaveable { mutableIntStateOf(0) }
-    var netAnswer by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var netAnswer by rememberSaveable { mutableStateOf<Boolean?>(if (!SETUP_DEMO && vm.setupReplay) vm.networkAccess else null) }
     var welcomePlayed by rememberSaveable { mutableStateOf(false) }
     var closing by rememberSaveable { mutableStateOf(false) }
     val steps = Step.entries.filter { it != Step.HIDE || Caps.hide }
@@ -261,7 +261,13 @@ fun SetupWizard(vm: HfwViewModel, handoff: SplashHandoff? = null) {
     )
 
     CompositionLocalProvider(LocalWizardReduce provides reduce) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        val pageColor = MaterialTheme.colorScheme.background
+        val splashColor = colorResource(R.color.hfw_splash_bg)
+        val handing = handoff != null && !handoff.done
+        // During the hand-over the page wears the splash colour and fades into its own.
+        val surfaceColor = if (handing && handoff != null) androidx.compose.ui.graphics.lerp(splashColor, pageColor, handoff.progress) else pageColor
+        val chromeAlpha by animateFloatAsState(if (handing) 0f else 1f, tween(200), label = "wizard-chrome")
+        Surface(Modifier.fillMaxSize(), color = surfaceColor) {
             Box(Modifier.fillMaxSize()) {
                 if (closing) {
                     val hidden = if (Caps.hide) vm.previewHideCount(hideModules, hideClones, categories) else 0
@@ -269,7 +275,7 @@ fun SetupWizard(vm: HfwViewModel, handoff: SplashHandoff? = null) {
                 } else {
                     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
                         Row(
-                            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
+                            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp).graphicsLayer { alpha = chromeAlpha },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (safeIndex > 0) {
@@ -343,24 +349,23 @@ fun SetupWizard(vm: HfwViewModel, handoff: SplashHandoff? = null) {
                         }
                     }
                 }
-                if (handoff != null) SplashOverlay(handoff)
+                if (handoff != null) SplashDriver(handoff)
             }
         }
     }
 }
 
 /**
- * Takes over from the system splash and brings its lettering to the intro. Once the system has told where its lettering
- * is ([SplashHandoff.start]) this draws the same picture (splash colour, lettering at that spot); two frames later the
- * system splash is removed, which cannot be seen. After a short rest the lettering moves to the intro's own lettering
- * while the colour fades out, all on one clock, and ends exactly on the real layout position, so nothing jumps at the end.
+ * Drives the hand-over from the system splash to the intro. Once the system has told where its lettering is
+ * ([SplashHandoff.start]) the intro's own lettering is drawn there (see [IntroPage]); two frames later the system
+ * splash is removed, which cannot be seen. After a short rest [SplashHandoff.progress] runs 0 to 1: the lettering
+ * flies to its place and the colour fades to the page colour, all on one clock. Nothing is drawn here, so there is
+ * only one lettering and it cannot end up beside where it should be.
  */
 @Composable
-private fun SplashOverlay(handoff: SplashHandoff) {
+private fun SplashDriver(handoff: SplashHandoff) {
     val start = handoff.start ?: return
     val reduce = LocalWizardReduce.current
-    val progress = remember { Animatable(0f) }
-    var finished by remember { mutableStateOf(false) }
     LaunchedEffect(start) {
         var tries = 0
         while (handoff.target == null && tries++ < 25) delay(16)
@@ -369,34 +374,13 @@ private fun SplashOverlay(handoff: SplashHandoff) {
         handoff.onOverlayReady?.invoke()
         if (handoff.target != null) {
             if (reduce) {
-                progress.snapTo(1f)
+                handoff.progress = 1f
             } else {
                 delay(280) // the launcher is still opening the window; let that settle first
-                progress.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
+                Animatable(0f).animateTo(1f, tween(480, easing = FastOutSlowInEasing)) { handoff.progress = value }
             }
         }
         handoff.done = true
-        finished = true
-    }
-    if (finished) return
-    val bg = colorResource(R.color.hfw_splash_bg)
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - progress.value }.background(bg))
-        if (handoff.target != null) {
-            Box(
-                Modifier
-                    .offset { handoff.target?.let { IntOffset(it.left.roundToInt(), it.top.roundToInt()) } ?: IntOffset.Zero }
-                    .graphicsLayer {
-                        val t = handoff.target ?: return@graphicsLayer
-                        val p = progress.value
-                        translationX = (start.cx - t.center.x) * (1f - p)
-                        translationY = (start.cy - t.center.y) * (1f - p)
-                        val k = lerp(start.glyphWidthPx / t.width, 1f, p)
-                        scaleX = k
-                        scaleY = k
-                    },
-            ) { HfwGlyphLogo(widthDp = 150) }
-        }
     }
 }
 
@@ -644,7 +628,28 @@ private fun IntroPage(animate: Boolean, handoff: SplashHandoff?, onStart: () -> 
     Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, bottom = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 20.dp), contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.onGloballyPositioned { handoff?.target = it.boundsInWindow() }) {
-                Box(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value; alpha = if (waiting) 0f else 1f }) { HfwGlyphLogo(widthDp = 150) }
+                Box(
+                    Modifier.graphicsLayer {
+                        val s = handoff?.start
+                        val t = handoff?.target
+                        if (handoff != null && !handoff.done) {
+                            // The real lettering flies in from where the splash drew it.
+                            if (s == null || t == null) {
+                                alpha = 0f
+                            } else {
+                                val p = handoff.progress
+                                translationX = (s.cx - t.center.x) * (1f - p)
+                                translationY = (s.cy - t.center.y) * (1f - p)
+                                val k = lerp(s.glyphWidthPx / t.width, 1f, p)
+                                scaleX = k
+                                scaleY = k
+                            }
+                        } else {
+                            scaleX = scale.value
+                            scaleY = scale.value
+                        }
+                    },
+                ) { HfwGlyphLogo(widthDp = 150) }
             }
         }
         HandwrittenTitle(stringResource(R.string.wiz_welcome_title), animate, start = !waiting)

@@ -954,6 +954,16 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     /** True on a fresh install until the setup wizard is finished or skipped. Installs that already have rules never see it. */
     var setupPending by mutableStateOf(SETUP_DEMO || (!prefs.setupDone && store.isPristine())); private set
 
+    /** True while the wizard runs again from Settings: it starts from the current settings and the Internet page keeps the current answer. */
+    var setupReplay by mutableStateOf(false); private set
+
+    /** Settings entry: plays the wizard again. Not in demo mode, where the wizard already runs on every launch. */
+    fun replaySetup() {
+        if (SETUP_DEMO) return
+        setupReplay = true
+        setupPending = true
+    }
+
     // Demo only: the wizard shows theme choices without saving them.
     private var demoThemeMode by mutableStateOf<ThemeMode?>(if (SETUP_DEMO) ThemeMode.SYSTEM else null)
     private var demoDynamicColor by mutableStateOf<Boolean?>(if (SETUP_DEMO) true else null)
@@ -994,6 +1004,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { prefs.setupDone = true }
             setupPending = false
+            setupReplay = false
         }
     }
 
@@ -1082,6 +1093,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.IO) { apply(ops) }
             }
             setupPending = false
+            setupReplay = false
             if (Caps.hide && dev.hfw.state.HideCategory.active(c.categories)) scanCategories()
             val icon = c.icon
             if (icon != null && icon.id != appIcon.id) setAppIcon(icon)

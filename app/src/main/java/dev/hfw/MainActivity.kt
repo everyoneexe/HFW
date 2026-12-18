@@ -94,8 +94,8 @@ class MainActivity : ComponentActivity() {
         val at = IntArray(2)
         icon.getLocationInWindow(at)
         handoff.onOverlayReady = { splash.post { remove() } }
-        // The lettering fills 72 of the drawable's 108 units.
-        handoff.start = SplashPose(at[0] + icon.width / 2f, at[1] + icon.height / 2f, icon.width * 72f / 108f)
+        // The icon view is the 192dp masked circle, but the drawable inside it is drawn at 288dp (1.5x); the lettering fills 72 of its 108 units.
+        handoff.start = SplashPose(at[0] + icon.width / 2f, at[1] + icon.height / 2f, icon.width * 1.5f * 72f / 108f)
         // Safety net: if the intro never takes over, do not leave the splash on screen.
         lifecycleScope.launch {
             delay(1500)
