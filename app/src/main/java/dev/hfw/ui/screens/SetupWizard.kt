@@ -577,13 +577,14 @@ private fun buildGlyphs(text: String, face: android.graphics.Typeface, maxPx: Fl
  * fall back to plain text. With [animate] false it appears finished.
  */
 @Composable
-private fun HandwrittenTitle(
+internal fun HandwrittenTitle(
     text: String,
     animate: Boolean,
     modifier: Modifier = Modifier,
     start: Boolean = true,
     fontSize: TextUnit = 44.sp,
     color: Color = MaterialTheme.colorScheme.onSurface,
+    alignStart: Boolean = false,
 ) {
     if (!text.all { it.code < 0x250 || !it.isLetter() }) {
         Text(
@@ -592,12 +593,12 @@ private fun HandwrittenTitle(
             style = MaterialTheme.typography.headlineLarge,
             color = color,
             fontFamily = FontFamily.Cursive,
-            textAlign = TextAlign.Center,
+            textAlign = if (alignStart) TextAlign.Start else TextAlign.Center,
         )
         return
     }
     val density = LocalDensity.current
-    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = if (alignStart) Alignment.CenterStart else Alignment.Center) {
         val maxPx = with(density) { maxWidth.toPx() }
         val sizePx = with(density) { fontSize.toPx() }
         val padPx = with(density) { 4.dp.toPx() }

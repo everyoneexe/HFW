@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Deliberately not in strings.xml: Crowdin only reads that file, and these lines belong to a hidden feature. -->
+<resources>
+    <string name="app_full_name" translatable="false">Hide from your wife</string>
+    <string name="set_full_name" translatable="false">Show full name</string>
+    <string name="set_full_name_sub" translatable="false">Write the app\'s full name, by hand, on the home screen.</string>
+</resources>

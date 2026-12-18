@@ -272,7 +272,7 @@ fun SettingsScreen(
         ) {
             // ---- appearance ----
             if (system) item(key = "appearance") {
-                Group(R.string.group_appearance, if (android.os.Build.VERSION.SDK_INT >= 31) 9 else 8) {
+                Group(R.string.group_appearance, (if (android.os.Build.VERSION.SDK_INT >= 31) 9 else 8) + (if (vm.fullNameUnlocked) 1 else 0)) {
                     ChoiceRow(
                         title = stringResource(R.string.set_theme),
                         options = listOf(
@@ -322,6 +322,15 @@ fun SettingsScreen(
                         onSelect = { vm.navStyle = it },
                     )
                     LanguageRow(vm)
+                    if (vm.fullNameUnlocked) {
+                        SwitchRow(
+                            icon = Icons.Rounded.Edit,
+                            title = stringResource(R.string.set_full_name),
+                            subtitle = stringResource(R.string.set_full_name_sub),
+                            checked = vm.fullNameOn,
+                            onChange = { vm.fullNameOn = it },
+                        )
+                    }
                 }
             }
 

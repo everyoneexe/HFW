@@ -135,6 +135,13 @@ class Prefs(ctx: Context) {
     var whatsNewSeen: Int
         get() = sp.getInt("whatsNewSeen", 0)
         set(v) { sp.edit().putInt("whatsNewSeen", v).commit() }
+    /** Hidden feature: the setting row exists once the title was tapped enough times; the switch shows the full name. */
+    var fullNameUnlocked: Boolean
+        get() = sp.getBoolean("fullNameUnlocked", false)
+        set(v) = sp.edit().putBoolean("fullNameUnlocked", v).apply()
+    var fullNameOn: Boolean
+        get() = sp.getBoolean("fullNameOn", false)
+        set(v) = sp.edit().putBoolean("fullNameOn", v).apply()
     /** Ask GitHub once a day whether a newer release exists (see [UpdateChecker]). Off until the person turns it on. */
     var updateCheck: Boolean
         get() = sp.getBoolean("updateCheck", false)

@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +57,10 @@ fun AppHeader(
     modifier: Modifier = Modifier,
     onExpandedHeight: (Int) -> Unit,
     actions: @Composable RowScope.() -> Unit = {},
+    /** Hidden feature: when set, this handwritten name replaces [appName] (written out if [animateFullName]). */
+    fullName: String? = null,
+    animateFullName: Boolean = false,
+    onTitleTap: () -> Unit = {},
     bottomContent: (@Composable () -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -100,7 +106,29 @@ fun AppHeader(
                         alpha = (1f - c * 1.7f).coerceIn(0f, 1f)
                     },
             ) {
-                Text(appName, style = bigTitle, color = cs.primary)
+                if (fullName != null) {
+                    // Same height as the short title, so the header does not change size.
+                    val slot = with(density) { bigTitle.lineHeight.toDp() }
+                    dev.hfw.ui.screens.HandwrittenTitle(
+                        fullName,
+                        animate = animateFullName,
+                        modifier = Modifier.height(slot).wrapContentHeight(Alignment.CenterVertically, unbounded = true),
+                        fontSize = 40.sp,
+                        color = cs.primary,
+                        alignStart = true,
+                    )
+                } else {
+                    Text(
+                        appName,
+                        style = bigTitle,
+                        color = cs.primary,
+                        modifier = Modifier.clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = onTitleTap,
+                        ),
+                    )
+                }
                 PagerTitle(titles, position, titleOverride, MaterialTheme.typography.titleMedium, cs.onSurfaceVariant, reduceMotion)
             }
             // Narrow view: the tab name rises from below and takes the place of the app name, centred in the narrow band.

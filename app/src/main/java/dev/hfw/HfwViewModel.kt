@@ -163,6 +163,18 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     val shownIcon: AppIcon get() = _pendingIcon ?: _appIcon
     private val iconMutex = Mutex()
     private var _reduce by mutableStateOf(prefs.reduceMotion)
+    private var _fullNameUnlocked by mutableStateOf(prefs.fullNameUnlocked)
+    private var _fullNameOn by mutableStateOf(prefs.fullNameUnlocked && prefs.fullNameOn)
+    /** The hidden "show full name" setting exists (the title was tapped enough times once). */
+    val fullNameUnlocked: Boolean get() = _fullNameUnlocked
+    /** The home title shows the full name, handwritten, instead of the short one. */
+    var fullNameOn: Boolean
+        get() = _fullNameOn
+        set(v) {
+            _fullNameOn = v
+            prefs.fullNameOn = v
+            if (v && !_fullNameUnlocked) { _fullNameUnlocked = true; prefs.fullNameUnlocked = true }
+        }
     var reduceMotion: Boolean get() = _reduce; set(v) { _reduce = v; prefs.reduceMotion = v }
     private var _navStyle by mutableStateOf(prefs.navStyle)
     var navStyle: Int get() = _navStyle; set(v) { _navStyle = v; prefs.navStyle = v }
