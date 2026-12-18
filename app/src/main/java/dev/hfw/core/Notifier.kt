@@ -183,13 +183,39 @@ internal object Notifier {
     private val unconfirmed = ConcurrentHashMap<Pair<Int, String>, Long>()
     private val profileCheckErrorLogged = AtomicBoolean(false)
 
+    // What the last delivery to the launchers reached. A launcher that is registered but was not reached has not heard
+    // about the change: its own app list stays out of date until the launcher is restarted.
+    @Volatile private var lastRegistered = 0
+    @Volatile private var lastReached = -1
+    @Volatile private var lastReachAt = 0L
+    @Volatile private var launcherStale = false
+
     fun reset() {
         generation.incrementAndGet()
         lastPulseNanos.clear()
         unconfirmed.clear()
         profileCheckErrorLogged.set(false)
+        launcherStale = false
+        lastReached = -1
         synchronized(pendingChanged) { pendingChanged.clear() }
     }
+
+    private fun recordReach(reached: Int) {
+        lastReached = reached
+        lastReachAt = System.currentTimeMillis()
+        if (lastRegistered > 0 && reached == 0) launcherStale = true else if (reached > 0) launcherStale = false
+    }
+
+    /** The launcher was restarted: it rebuilt its list from the live queries, so it is no longer out of date. */
+    fun clearStale() {
+        launcherStale = false
+    }
+
+    fun launcherSyncJson(): org.json.JSONObject = org.json.JSONObject()
+        .put("registered", lastRegistered)
+        .put("reached", lastReached)
+        .put("at", lastReachAt)
+        .put("stale", launcherStale)
 
     /**
      * Snapshots packages that have pending show/change notifications so they can be reposted
@@ -416,51 +442,76 @@ internal object Notifier {
         else -> null
     }
 
+    /** The listener's own user: the cookie is a BroadcastCookie with a `user` field (a bare UserHandle on old releases). */
+    private fun cookieUser(be: HookBackend, cookie: Any): UserHandle? =
+        (cookie as? UserHandle) ?: runCatching { be.getObjectField(cookie, "user") as? UserHandle }.getOrNull()
+
+    /**
+     * The rule the framework applies, done here instead of calling its private isEnabledProfileOf (which fails on some
+     * releases): a listener gets the callback when it runs in the same user, or in the same profile group, as [profile].
+     */
+    private fun sameProfileGroup(be: HookBackend, impl: Any, cookie: Any, profile: UserHandle): Boolean? {
+        val listenerUser = cookieUser(be, cookie) ?: return null
+        val listenerId = userIdOf(listenerUser, be)
+        val targetId = userIdOf(profile, be)
+        if (listenerId == targetId) return true
+        val um = Runtime.contextOf(impl)?.getSystemService(UserManager::class.java) ?: return null
+        return runCatching { be.callMethod(um, "isSameProfileGroup", listenerId, targetId) as? Boolean }.getOrNull()
+    }
+
     private fun isEnabledProfile(be: HookBackend, impl: Any, cookie: Any, profile: UserHandle, callbackName: String): Boolean? {
-        val listeningUser = if (android.os.Build.VERSION.SDK_INT < 35) {
-            runCatching { be.getObjectField(cookie, "user") }.getOrNull()
-        } else {
-            null
-        }
+        sameProfileGroup(be, impl, cookie, profile)?.let { return it }
+        // Second opinion from the framework itself, for the case where the cookie's user could not be read.
+        val listeningUser = if (android.os.Build.VERSION.SDK_INT < 35) cookieUser(be, cookie) else null
         val args = profileCheckArguments(android.os.Build.VERSION.SDK_INT, cookie, listeningUser, profile, callbackName)
-            ?: return null
-        return runCatching { be.callMethod(impl, "isEnabledProfileOf", *args) as? Boolean }.getOrNull()
+        if (args == null) {
+            profileCheckFailed("cookie ${cookie.javaClass.name} has no readable user")
+            return null
+        }
+        val result = runCatching { be.callMethod(impl, "isEnabledProfileOf", *args) as? Boolean }
+        result.exceptionOrNull()?.let { profileCheckFailed("isEnabledProfileOf threw ${it.javaClass.simpleName}: ${it.message}") }
+        return result.getOrNull()
     }
 
-    private fun profileCheckFailed() {
+    private fun profileCheckFailed(detail: String) {
         if (profileCheckErrorLogged.compareAndSet(false, true)) {
-            HealthLog.event("launcher listener profile check unavailable; affected notifications are skipped")
+            HealthLog.event("launcher listener profile check unavailable ($detail); affected notifications are skipped")
         }
     }
 
-    private inline fun forEachListener(impl: Any, profile: UserHandle, callbackName: String, action: (IInterface) -> Unit) {
+    /** Runs [action] for every launcher listener the callback is meant for; returns how many it ran for. */
+    private inline fun forEachListener(impl: Any, profile: UserHandle, callbackName: String, action: (IInterface) -> Unit): Int {
         val listeners = listenersOf(impl) ?: run {
             HealthLog.event("LauncherAppsImpl.mListeners not found")
-            return
+            return 0
         }
         val be = Runtime.be()
+        var reached = 0
         // The framework iterates mListeners under synchronized(mListeners); beginBroadcast() twice at once throws.
         synchronized(listeners) {
             val count = listeners.beginBroadcast()
+            lastRegistered = count
             try {
                 for (i in 0 until count) {
                     val listener = listeners.getBroadcastItem(i) as? IInterface ?: continue
                     val cookie = runCatching { listeners.getBroadcastCookie(i) }.getOrNull()
                     if (cookie == null) {
-                        profileCheckFailed()
+                        profileCheckFailed("listener cookie missing")
                         continue
                     }
                     val allowed = isEnabledProfile(be, impl, cookie, profile, callbackName)
                     if (allowed != true) {
-                        if (allowed == null) profileCheckFailed()
+                        if (allowed == null) profileCheckFailed("check gave no answer")
                         continue
                     }
                     action(listener)
+                    reached++
                 }
             } finally {
                 listeners.finishBroadcast()
             }
         }
+        return reached
     }
 
     private fun deliverHideShow(impl: Any, profile: UserHandle, pkgs: List<String>) {
@@ -481,7 +532,7 @@ internal object Notifier {
             val now = android.os.SystemClock.uptimeMillis()
             for (pkg in shown) unconfirmed.putIfAbsent(userId to pkg, now)
         }
-        forEachListener(impl, profile, "onPackageChanged") { listener ->
+        val reached = forEachListener(impl, profile, "onPackageChanged") { listener ->
             if (hidden.isNotEmpty()) {
                 for (pkg in hidden) {
                     runCatching { be.callMethod(listener, "onPackageRemoved", profile, pkg) }
@@ -500,13 +551,18 @@ internal object Notifier {
                     .onFailure { HealthLog.event("onPackagesAvailable failed: ${it.message}") }
             }
         }
+        // Steady-state pulses that only repeat "still hidden" stay quiet; anything new, or nobody reached, is logged.
+        if (shown.isNotEmpty() || reached == 0) {
+            HealthLog.event("hide/show: ${hidden.size} hidden, ${shown.size} shown, $reached listener(s) reached")
+        }
+        recordReach(reached)
     }
 
     private fun deliverChanged(impl: Any, profile: UserHandle, pkgs: List<String>) {
         val be = Runtime.be()
         var delivered = 0
         val began = android.os.SystemClock.uptimeMillis()
-        forEachListener(impl, profile, "onPackageChanged") { listener ->
+        val reached = forEachListener(impl, profile, "onPackageChanged") { listener ->
             for (pkg in pkgs) {
                 runCatching { be.callMethod(listener, "onPackageChanged", profile, pkg) }
                     .onSuccess { delivered++ }
@@ -514,6 +570,7 @@ internal object Notifier {
             }
         }
         HealthLog.event("onPackageChanged: ${pkgs.size} package(s), $delivered call(s), ${android.os.SystemClock.uptimeMillis() - began} ms")
+        recordReach(reached)
     }
 
     /** What PackageManagerService sends after a component/app change; Settings and many apps reload their lists on it. */

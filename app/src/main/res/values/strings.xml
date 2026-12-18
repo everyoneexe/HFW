@@ -436,6 +436,10 @@
 
     <string name="home_launcher_title">Active launcher</string>
     <string name="home_launcher_refresh">Refresh</string>
+    <string name="home_launcher_restart">Restart launcher</string>
+    <string name="home_launcher_stale">The launcher has not received the last change. Restart it to update its list.</string>
+    <string name="msg_launcher_restarted">Restarting the launcher</string>
+    <string name="msg_launcher_restart_failed">Could not restart the launcher</string>
     <string name="home_launcher_default">System launcher</string>
     <string name="home_view_all">View all</string>
     <string name="home_profiles">Active profiles</string>

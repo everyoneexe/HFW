@@ -42,6 +42,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LocalContentColor
+import kotlinx.coroutines.delay
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -383,9 +387,16 @@ private fun LauncherCard(vm: HfwViewModel, modifier: Modifier) {
     val launcher by produceState<LauncherInfo?>(null, vm.refreshing) {
         value = withContext(Dispatchers.IO) { detectLauncher(context) }
     }
+    // The hook says whether the launcher heard about the last change; keep that hint current while the card is on screen.
+    LaunchedEffect(Unit) {
+        while (true) {
+            vm.pollLauncherStatus()
+            delay(4000)
+        }
+    }
     Surface(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), tonalElevation = 2.dp) {
         Column(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 14.dp, bottom = if (vm.launcherStale) 4.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 launcher?.icon?.let {
                     Image(bitmap = it, contentDescription = null, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
                     Spacer(Modifier.width(14.dp))
@@ -401,10 +412,25 @@ private fun LauncherCard(vm: HfwViewModel, modifier: Modifier) {
                     )
                     Text(launcher?.pkg ?: "android", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                IconButton(onClick = { vm.restartLauncher() }) {
+                    Icon(
+                        Icons.Rounded.RestartAlt,
+                        contentDescription = stringResource(R.string.home_launcher_restart),
+                        tint = if (vm.launcherStale) MaterialTheme.colorScheme.error else LocalContentColor.current,
+                    )
+                }
                 FilledTonalButton(
                     onClick = { vm.refreshLaunchers() },
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 ) { Text(stringResource(R.string.home_launcher_refresh), style = MaterialTheme.typography.labelLarge) }
+            }
+            AnimatedVisibility(visible = vm.launcherStale) {
+                Text(
+                    stringResource(R.string.home_launcher_stale),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 14.dp),
+                )
             }
             AnimatedVisibility(visible = vm.refreshing) {
                 LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 14.dp))

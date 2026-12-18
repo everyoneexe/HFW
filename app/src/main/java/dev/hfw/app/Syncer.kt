@@ -55,6 +55,9 @@ class Syncer(private val store: RuleStore, private val client: HookTransport) {
     private val _reload = MutableStateFlow("")
     /** Hook hot-reload state ("idle", "reloading", "ok", "failed", or "" if omitted by an older hook). */
     val reload: StateFlow<String> get() = _reload
+    private val _launcherStale = MutableStateFlow(false)
+    /** True while the hook knows that a launcher was registered but not reached by the last hide/show delivery. */
+    val launcherStale: StateFlow<Boolean> get() = _launcherStale
     private val _hookApi = MutableStateFlow(0)
     /** LibXposed API version reported by the running hook (101 or 102+). */
     val hookApi: StateFlow<Int> get() = _hookApi
@@ -64,6 +67,9 @@ class Syncer(private val store: RuleStore, private val client: HookTransport) {
     val reverted: StateFlow<Int> get() = _reverted
 
     fun syncAsync() { scope.launch { sync() } }
+
+    /** A light status read (no state transfer); keeps the launcher card's hint current. */
+    fun refreshStatusAsync() { scope.launch { client.status()?.let { applyStatusJson(it) } } }
 
     suspend fun sync() = mutex.withLock {
         val first = client.ping()
@@ -147,6 +153,7 @@ class Syncer(private val store: RuleStore, private val client: HookTransport) {
         _overlayLast.value = o.optInt("overlayLast", 0)
         _reload.value = o.optString("reload", "")
         _hookApi.value = o.optInt("api", 0)
+        _launcherStale.value = o.optJSONObject("launcherSync")?.optBoolean("stale", false) ?: false
         o.optJSONObject("sepolicy")?.let { s ->
             _sepolicyVersion.value = if (s.optBoolean("present", false)) s.optInt("version", 0) else 0
             _sepolicyPendingVersion.value = s.optInt("pendingVersion", 0)

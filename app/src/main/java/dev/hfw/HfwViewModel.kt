@@ -102,6 +102,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var hookVersion by mutableStateOf(0); private set
     var hookApi by mutableStateOf(0); private set
     var reloadState by mutableStateOf(""); private set
+    /** The launcher missed the last hide/show change: its own app list is out of date until it is restarted. */
+    var launcherStale by mutableStateOf(false); private set
     var hooksOk by mutableStateOf(0); private set
     /** Epoch ms when the module's hooks were installed in this boot's system_server; 0 when unknown or unreachable. */
     var hookLoadedAt by mutableStateOf(0L); private set
@@ -346,6 +348,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch { syncer.hookApi.collect { hookApi = it; updateUpdateState() } }
         viewModelScope.launch { syncer.reload.collect { reloadState = it; updateUpdateState() } }
+        viewModelScope.launch { syncer.launcherStale.collect { launcherStale = it } }
         viewModelScope.launch { syncer.hookApps.collect { scheduleRebuild(); updateIconHealth() } }
         viewModelScope.launch { syncer.hookUserApps.collect { scheduleRebuild(); updateIconHealth() } }
         viewModelScope.launch { syncer.overlayBlocked.collect { overlayBlocked = it; updateIconHealth() } }
@@ -1430,6 +1433,18 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Asks the hook to re-apply and re-announce every customized package, rebuilding overlays too. */
+    fun pollLauncherStatus() = syncer.refreshStatusAsync()
+
+    /** Force-stops the launcher through the hook so it rebuilds its app list; the system starts it again at once. */
+    fun restartLauncher() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = sv.client.restartLauncher(android.os.Process.myUid() / 100_000)
+            msg(if (ok) R.string.msg_launcher_restarted else R.string.msg_launcher_restart_failed)
+            delay(1500)
+            syncer.refreshStatusAsync()
+        }
+    }
+
     fun refreshLaunchers() {
         val pkgs = (store.state.apps.keys.toList() +
             store.state.hide.values.flatMap { it.keys } +
