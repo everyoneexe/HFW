@@ -2,7 +2,6 @@ package dev.hfw.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -67,7 +66,12 @@ fun WhatsNewOverlay(vm: HfwViewModel, handoff: SplashHandoff?) {
     var leaving by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (enter.value < 1f) enter.animateTo(1f, tween(240)) }
     val handing = handoff != null && !handoff.done
-    val cardAlpha by animateFloatAsState(if (handing) 0f else 1f, tween(220), label = "whatsnew-card")
+    // During the hand-over everything follows the flight: the window colour fades from the splash into the dimmed app in
+    // the second half, the card appears while the lettering is still on its way (so it lands on the card), the text last.
+    val flight = if (handing && handoff != null) handoff.progress else 1f
+    fun ramp(from: Float, to: Float) = ((flight - from) / (to - from)).coerceIn(0f, 1f)
+    val cardAlpha = ramp(0.3f, 0.8f)
+    val textAlpha = ramp(0.6f, 1f)
     fun close() {
         if (leaving || handing) return
         leaving = true
@@ -80,7 +84,7 @@ fun WhatsNewOverlay(vm: HfwViewModel, handoff: SplashHandoff?) {
     val splashColor = colorResource(R.color.hfw_splash_bg)
     val scrim = Color.Black.copy(alpha = 0.5f)
     // During the hand-over the window wears the splash colour and fades into the dimmed app behind it.
-    val scrimColor = if (handing && handoff != null) lerp(splashColor, scrim, handoff.progress) else scrim
+    val scrimColor = lerp(splashColor, scrim, ramp(0.2f, 0.9f))
     CompositionLocalProvider(LocalWizardReduce provides reduce) {
         if (handoff != null) SplashDriver(handoff)
         Box(
@@ -111,7 +115,7 @@ fun WhatsNewOverlay(vm: HfwViewModel, handoff: SplashHandoff?) {
                     Box(Modifier.padding(top = 28.dp).onGloballyPositioned { handoff?.target = it.boundsInWindow() }) {
                         Box(Modifier.splashFlight(handoff)) { HfwGlyphLogo(widthDp = 96) }
                     }
-                    Column(Modifier.weight(1f, fill = false).alpha(cardAlpha), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.weight(1f, fill = false).alpha(textAlpha), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             stringResource(R.string.whatsnew_title),
                             style = MaterialTheme.typography.titleLarge,

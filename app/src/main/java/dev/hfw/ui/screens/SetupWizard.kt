@@ -377,7 +377,16 @@ internal fun SplashDriver(handoff: SplashHandoff) {
             if (reduce) {
                 handoff.progress = 1f
             } else {
-                delay(280) // the launcher is still opening the window; let that settle first
+                // Hold the splash look at least a moment, and until the app behind has drawn a few smooth frames:
+                // its first composition is heavy and would make the flight stutter.
+                val t0 = withFrameNanos { it }
+                var last = t0
+                var calm = 0
+                while ((calm < 5 || last - t0 < 280_000_000L) && last - t0 < 900_000_000L) {
+                    val now = withFrameNanos { it }
+                    if (now - last < 20_000_000L) calm++ else calm = 0
+                    last = now
+                }
                 Animatable(0f).animateTo(1f, tween(480, easing = FastOutSlowInEasing)) { handoff.progress = value }
             }
         }
