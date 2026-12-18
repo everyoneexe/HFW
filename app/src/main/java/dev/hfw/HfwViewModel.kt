@@ -707,6 +707,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         if (apply(batch, extraIcons = extraIcons)) {
             if (action == BulkAction.RESET_ICON || action == BulkAction.RESET_ALL) untagPackIcons(items)
             touched.take(5).forEach { (kind, item) -> log(kind, item) }
+            if ((action == BulkAction.HIDE || action == BulkAction.SHOW) && !store.state.autoRestartLauncher) launcherNeedsRestart = true
             msg(R.string.msg_bulk_done)
         }
     }
@@ -771,7 +772,9 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setHideScope(item: AppItem, mask: Int?) {
-        apply(listOf(Op.HideScope(item.userId, item.pkg, mask)))
+        if (apply(listOf(Op.HideScope(item.userId, item.pkg, mask)))) {
+            if (!store.state.autoRestartLauncher) launcherNeedsRestart = true
+        }
     }
 
     fun toggleHideScope(item: AppItem, flag: Int) {
