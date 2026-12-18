@@ -513,6 +513,11 @@
     <string name="wiz_tagline">Ready to make your phone yours?</string>
     <string name="wiz_ready">I\'m ready</string>
     <string name="wiz_hide_approx">Counts are approximate.</string>
+    <string name="wiz_net_decline">Decline and continue</string>
+    <string name="wiz_net_decline_finish">Decline and finish</string>
+    <string name="wiz_hide_play_checking">Checking Google Play… %1$d of %2$d</string>
+    <string name="wiz_hide_play_done">Categories come from Google Play.</string>
+    <string name="wiz_hide_play_failed">Couldn\'t reach Google Play. Counts are approximate.</string>
     <string name="wiz_hide_approx_net">Counts are approximate. Google Play refines the categories after setup.</string>
     <string name="wiz_status_title">Module status</string>
     <string name="wiz_status_sub">HFW works through its LSPosed module. This is what it sees on this phone.</string>

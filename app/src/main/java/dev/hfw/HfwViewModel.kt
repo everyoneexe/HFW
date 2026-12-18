@@ -978,6 +978,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun chooseSetupAmoled(on: Boolean) { if (SETUP_DEMO) demoAmoled = on else amoled = on }
     private fun endSetupDemo() {
+        endSetupPlay()
         demoThemeMode = null
         demoDynamicColor = null
         demoPalette = null
@@ -989,6 +990,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     /** Leaves the wizard without applying anything that was not already applied live (theme). */
     fun skipSetup() {
         if (SETUP_DEMO) { endSetupDemo(); return }
+        endSetupPlay()
         viewModelScope.launch {
             withContext(Dispatchers.IO) { prefs.setupDone = true }
             setupPending = false
@@ -998,7 +1000,68 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     /** How many apps these auto-hide choices would hide, from Android's own categories (Google Play data refines it later). */
     fun previewHideCount(modules: Boolean, clones: Boolean, categories: Int): Int {
         val auto = StateData(autoHide = modules, autoHideClone = clones, autoHideCategories = categories)
-        return entries.count { it.pkg != Identity.PACKAGE && auto.shouldHide(it.pkg, it.userId, it.isModule, it.categoryMask) }
+        val play = setupPlay
+        return entries.count {
+            val mask = play[it.pkg]?.let { m -> m or (it.categoryMask and dev.hfw.state.HideCategory.SYSTEM_APP) } ?: it.categoryMask
+            it.pkg != Identity.PACKAGE && auto.shouldHide(it.pkg, it.userId, it.isModule, mask)
+        }
+    }
+
+    /** Google Play categories found while the wizard is open (package -> mask). A preview only: no rule is written, nothing is saved. */
+    var setupPlay by mutableStateOf<Map<String, Int>>(emptyMap()); private set
+    var setupPlayProgress by mutableStateOf<Pair<Int, Int>?>(null); private set
+    var setupPlayFailed by mutableStateOf(false); private set
+    private var setupPlayJob: Job? = null
+    private var setupPlayGen = 0
+
+    /**
+     * Looks the categories up while the person is still choosing what to hide, so the counts are exact. It runs only while
+     * the answer in the wizard is "allow" (the answer itself is saved at the end); the results land in the same cache the
+     * real scan uses afterwards.
+     */
+    fun setupPlayLookup(on: Boolean) {
+        setupPlayJob?.cancel()
+        val gen = ++setupPlayGen
+        setupPlayFailed = false
+        setupPlayProgress = null
+        if (!on || !Caps.hide) {
+            sv.setupNetworkPreview = false
+            setupPlay = emptyMap()
+            return
+        }
+        sv.setupNetworkPreview = true
+        setupPlayJob = viewModelScope.launch {
+            try {
+                // The app list may still be loading.
+                var tries = 0
+                while (entries.isEmpty() && tries++ < 20) delay(500)
+                val pkgs = entries.filter { it.pkg != Identity.PACKAGE }.map { it.pkg }.distinct()
+                val found = HashMap<String, Int>()
+                var done = 0
+                setupPlayProgress = 0 to pkgs.size
+                for (chunk in pkgs.chunked(30)) {
+                    found.putAll(withContext(Dispatchers.IO) { sv.playCategories.categories(chunk) })
+                    done += chunk.size
+                    setupPlay = HashMap(found)
+                    setupPlayProgress = done to pkgs.size
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                if (gen == setupPlayGen) setupPlayFailed = true
+            } finally {
+                if (gen == setupPlayGen) setupPlayProgress = null
+            }
+        }
+    }
+
+    private fun endSetupPlay() {
+        setupPlayJob?.cancel()
+        setupPlayGen++
+        sv.setupNetworkPreview = false
+        setupPlayProgress = null
+        setupPlay = emptyMap()
+        setupPlayFailed = false
     }
 
     /**
@@ -1010,6 +1073,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { prefs.setupDone = true }
             if (c.network != networkAccess) chooseNetworkAccess(c.network)
+            endSetupPlay()
             if (Caps.hide) {
                 val ownUser = android.os.Process.myUid() / 100_000
                 val ops = ArrayList<Op>()

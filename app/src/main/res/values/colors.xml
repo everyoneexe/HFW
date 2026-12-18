@@ -4,4 +4,6 @@
     <color name="hfw_icon_bg">#FF2B2535</color>
     <color name="hfw_icon_outline">#00000000</color>
     <color name="hfw_icon_fill">#FFF4B6C8</color>
+    <!-- Background of the launch splash; the setup intro flies the logo out of it. -->
+    <color name="hfw_splash_bg">#FFFAFAFA</color>
 </resources>

@@ -3,10 +3,14 @@ package dev.hfw.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import dev.hfw.ui.SplashHandoff
 import dev.hfw.ui.components.ChoiceSegments
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -168,10 +172,9 @@ private val LocalWizardReduce = compositionLocalOf { false }
  * the handwritten title. Pages slide sideways.
  */
 @Composable
-fun SetupWizard(vm: HfwViewModel) {
+fun SetupWizard(vm: HfwViewModel, handoff: SplashHandoff? = null) {
     var index by rememberSaveable { mutableIntStateOf(0) }
     var netAnswer by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    var advancing by remember { mutableStateOf(false) }
     var welcomePlayed by rememberSaveable { mutableStateOf(false) }
     var closing by rememberSaveable { mutableStateOf(false) }
     val steps = Step.entries.filter { it != Step.HIDE || Caps.hide }
@@ -184,9 +187,10 @@ fun SetupWizard(vm: HfwViewModel) {
     var hideSelf by rememberSaveable { mutableStateOf(false) }
     var bgId by rememberSaveable { mutableStateOf(baseIcon.background.id) }
     var markName by rememberSaveable { mutableStateOf(baseIcon.mark.name) }
-    val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val reduce = vm.reduceMotion
+    // While the answer is "allow", Google Play categories are looked up in the background so the hide counts are exact.
+    LaunchedEffect(netAnswer) { vm.setupPlayLookup(netAnswer == true) }
     val last = steps.lastIndex
     val safeIndex = index.coerceIn(0, last)
 
@@ -277,20 +281,24 @@ fun SetupWizard(vm: HfwViewModel) {
                             key = { it },
                         ) { i ->
                             when (steps.getOrElse(i) { Step.LOOK }) {
-                                Step.INTRO -> IntroPage(animate = !welcomePlayed && !reduce) { next(i) }
+                                Step.INTRO -> IntroPage(animate = !welcomePlayed && !reduce, handoff = handoff) { next(i) }
                                 Step.STATUS -> StatusPage(vm, primary = stringResource(if (i == last) R.string.wiz_finish else R.string.wiz_next)) { next(i) }
                                 Step.NET -> NetworkPage(
+                                    answer = netAnswer,
+                                    primary = stringResource(
+                                        if (netAnswer == true) {
+                                            if (i == last) R.string.wiz_finish else R.string.wiz_next
+                                        } else {
+                                            if (i == last) R.string.wiz_net_decline_finish else R.string.wiz_net_decline
+                                        },
+                                    ),
                                     onAnswer = { yes ->
-                                        if (!advancing) {
-                                            netAnswer = yes
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            advancing = true
-                                            scope.launch {
-                                                delay(if (reduce) 0 else 240)
-                                                advancing = false
-                                                next(i)
-                                            }
-                                        }
+                                        netAnswer = yes
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    },
+                                    onNext = {
+                                        if (netAnswer == null) netAnswer = false
+                                        next(i)
                                     },
                                 )
                                 Step.HIDE -> HidePage(
@@ -408,11 +416,11 @@ private fun Page(
  * the order, [baseDelayMs] holds the whole group back (a page waits for its slide, the intro for its handwriting).
  */
 @Composable
-private fun Reveal(index: Int, baseDelayMs: Long = 260, enabled: Boolean = true, content: @Composable () -> Unit) {
+private fun Reveal(index: Int, baseDelayMs: Long = 260, enabled: Boolean = true, start: Boolean = true, content: @Composable () -> Unit) {
     val animated = enabled && !LocalWizardReduce.current
     var shown by remember { mutableStateOf(!animated) }
-    LaunchedEffect(Unit) {
-        if (!shown) {
+    LaunchedEffect(start) {
+        if (start && !shown) {
             delay(baseDelayMs + index * 70L)
             shown = true
         }
@@ -425,6 +433,9 @@ private fun Reveal(index: Int, baseDelayMs: Long = 260, enabled: Boolean = true,
 }
 // ---------------------------------------------------------------------------------------------------------------
 // Handwriting
+
+/** Extra thickness of the handwriting, as a fraction of the font size. */
+private const val HAND_BOLD = 0.03f
 
 private class HandLetter(val path: android.graphics.Path, val left: Float, val right: Float)
 
@@ -471,6 +482,7 @@ private fun HandwrittenTitle(
     text: String,
     animate: Boolean,
     modifier: Modifier = Modifier,
+    start: Boolean = true,
     fontSize: TextUnit = 44.sp,
     color: Color = MaterialTheme.colorScheme.onSurface,
 ) {
@@ -494,23 +506,32 @@ private fun HandwrittenTitle(
         val face = remember { handwritingTypeface(ctx) }
         val glyphs = remember(text, face, maxPx, sizePx) { buildGlyphs(text, face, maxPx, sizePx, padPx) }
         val progress = remember { Animatable(if (animate) 0f else 1f) }
-        LaunchedEffect(Unit) {
-            if (progress.value < 1f) progress.animateTo(1f, tween(1100, easing = LinearEasing))
+        LaunchedEffect(start) {
+            if (start && progress.value < 1f) progress.animateTo(1f, tween(1100, easing = LinearEasing))
         }
-        val fillPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+        // The cursive face is thin: a stroke in the same colour thickens every letter a little.
+        val fillPaint = remember {
+            android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.FILL_AND_STROKE
+                strokeJoin = android.graphics.Paint.Join.ROUND
+                strokeCap = android.graphics.Paint.Cap.ROUND
+            }
+        }
+        val boldPx = sizePx * HAND_BOLD
         val width = with(density) { glyphs.widthPx.toDp() }
         val height = with(density) { glyphs.heightPx.toDp() }
         Canvas(Modifier.size(width, height).semantics { contentDescription = text }) {
             val overlap = 1.6f
             val t = progress.value * (glyphs.letters.size + overlap)
             fillPaint.color = color.toArgb()
+            fillPaint.strokeWidth = boldPx
             drawIntoCanvas { canvas ->
                 val native = canvas.nativeCanvas
                 glyphs.letters.forEachIndexed { i, letter ->
                     val q = ((t - i) / overlap).coerceIn(0f, 1f)
                     if (q > 0f && letter.right > letter.left) {
                         native.save()
-                        native.clipRect(letter.left, 0f, letter.left + (letter.right - letter.left) * q, glyphs.heightPx)
+                        native.clipRect(letter.left - boldPx, 0f, letter.left + (letter.right - letter.left) * q + boldPx, glyphs.heightPx)
                         fillPaint.alpha = (255 * min(1f, q * 3f)).toInt()
                         native.drawPath(letter.path, fillPaint)
                         native.restore()
@@ -528,8 +549,10 @@ private fun HandwrittenTitle(
  * question and the button right below it.
  */
 @Composable
-private fun IntroPage(animate: Boolean, onStart: () -> Unit) {
-    val scale = remember { Animatable(if (animate) 0.7f else 1f) }
+private fun IntroPage(animate: Boolean, handoff: SplashHandoff?, onStart: () -> Unit) {
+    // With a splash hand-off the lettering arrives already at full size, flown in from the splash, so it does not pop in.
+    val waiting = handoff != null && !handoff.done
+    val scale = remember { Animatable(if (animate && handoff == null) 0.7f else 1f) }
     LaunchedEffect(Unit) {
         if (scale.value < 1f) scale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow))
     }
@@ -538,12 +561,14 @@ private fun IntroPage(animate: Boolean, onStart: () -> Unit) {
     // The bar above the pages is 56dp high; the bottom padding puts the middle on the middle of the screen.
     Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, bottom = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 20.dp), contentAlignment = Alignment.BottomCenter) {
-            Box(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }) { HfwGlyphLogo(widthDp = 150) }
+            Box(Modifier.onGloballyPositioned { handoff?.target = it.boundsInWindow() }) {
+                Box(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value; alpha = if (waiting) 0f else 1f }) { HfwGlyphLogo(widthDp = 150) }
+            }
         }
-        HandwrittenTitle(stringResource(R.string.wiz_welcome_title), animate)
+        HandwrittenTitle(stringResource(R.string.wiz_welcome_title), animate, start = !waiting)
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Reveal(0, wait, animate) {
+                Reveal(0, wait, animate, start = !waiting) {
                     Text(
                         stringResource(R.string.wiz_tagline),
                         style = MaterialTheme.typography.titleSmall,
@@ -552,7 +577,7 @@ private fun IntroPage(animate: Boolean, onStart: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     )
                 }
-                Reveal(1, wait, animate) {
+                Reveal(1, wait, animate, start = !waiting) {
                     Box(Modifier.padding(top = 20.dp)) { WizardButton(stringResource(R.string.wiz_ready), onStart) }
                 }
             }
@@ -668,28 +693,67 @@ private fun StatusRow(icon: ImageVector, title: String, detail: String?, state: 
     }
 }
 
-/** The internet question: two filled buttons in different colours. There is no default, the page moves on when one is tapped. */
+/**
+ * The internet question: two filled buttons in different colours that only choose (Not now on the left, Allow on the
+ * right), and the usual button at the bottom to go on. Left unanswered, going on counts as a no.
+ */
 @Composable
-private fun NetworkPage(onAnswer: (Boolean) -> Unit) {
+private fun NetworkPage(answer: Boolean?, primary: String, onAnswer: (Boolean) -> Unit, onNext: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
     Page(
         title = stringResource(R.string.wiz_net_title),
         subtitle = stringResource(R.string.wiz_net_sub),
-        primary = null,
-        onPrimary = {},
+        primary = primary,
+        onPrimary = onNext,
     ) {
         Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(72.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Public, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(36.dp))
+            Box(Modifier.size(72.dp).clip(CircleShape).background(scheme.primaryContainer), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Public, contentDescription = null, tint = scheme.onPrimaryContainer, modifier = Modifier.size(36.dp))
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { onAnswer(true) }, modifier = Modifier.weight(1f).height(52.dp)) {
-                Text(stringResource(R.string.wiz_net_yes), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            }
-            FilledTonalButton(onClick = { onAnswer(false) }, modifier = Modifier.weight(1f).height(52.dp)) {
-                Text(stringResource(R.string.wiz_net_no), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            }
+            AnswerButton(
+                label = stringResource(R.string.wiz_net_no),
+                chosen = answer == false,
+                dimmed = answer == true,
+                container = scheme.secondary,
+                content = scheme.onSecondary,
+                modifier = Modifier.weight(1f),
+            ) { onAnswer(false) }
+            AnswerButton(
+                label = stringResource(R.string.wiz_net_yes),
+                chosen = answer == true,
+                dimmed = answer == false,
+                container = scheme.primary,
+                content = scheme.onPrimary,
+                modifier = Modifier.weight(1f),
+            ) { onAnswer(true) }
         }
+    }
+}
+
+/** A filled choice button: the chosen one shows a check, the other one steps back a little. */
+@Composable
+private fun AnswerButton(
+    label: String,
+    chosen: Boolean,
+    dimmed: Boolean,
+    container: Color,
+    content: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val fade by animateFloatAsState(if (dimmed) 0.5f else 1f, tween(200), label = "answer-fade")
+    Button(
+        onClick = onClick,
+        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
+        modifier = modifier.height(52.dp).alpha(fade),
+    ) {
+        if (chosen) {
+            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+        }
+        Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -733,15 +797,23 @@ private fun HidePage(
             tick++
         }
     }
-    val total = remember(modules, clones, categories, tick) { vm.previewHideCount(modules, clones, categories) }
+    val play = vm.setupPlay
+    val total = remember(modules, clones, categories, tick, play) { vm.previewHideCount(modules, clones, categories) }
     val shownTotal by animateIntAsState(total, tween(450), label = "hide-total")
     // How many apps each tile would hide on its own, so the person sees what a tap is worth.
-    val moduleCount = remember(tick) { vm.previewHideCount(true, false, 0) }
-    val cloneCount = remember(tick) { vm.previewHideCount(false, true, 0) }
-    val categoryCounts = remember(tick) { CATEGORY_TILES.map { vm.previewHideCount(false, false, it.bit) } }
+    val moduleCount = remember(tick, play) { vm.previewHideCount(true, false, 0) }
+    val cloneCount = remember(tick, play) { vm.previewHideCount(false, true, 0) }
+    val categoryCounts = remember(tick, play) { CATEGORY_TILES.map { vm.previewHideCount(false, false, it.bit) } }
     fun tap(block: () -> Unit) {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         block()
+    }
+    val lookup = vm.setupPlayProgress
+    val note = when {
+        !network -> stringResource(R.string.wiz_hide_approx)
+        lookup != null -> stringResource(R.string.wiz_hide_play_checking, lookup.first, lookup.second)
+        vm.setupPlayFailed -> stringResource(R.string.wiz_hide_play_failed)
+        else -> stringResource(R.string.wiz_hide_play_done)
     }
     Page(
         title = stringResource(R.string.wiz_hide_title),
@@ -762,7 +834,7 @@ private fun HidePage(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                stringResource(if (network) R.string.wiz_hide_approx_net else R.string.wiz_hide_approx),
+                note,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -977,6 +1049,10 @@ private fun LookPage(
 private fun ClosingScreen(hiddenCount: Int, onDone: () -> Unit) {
     val reduce = LocalWizardReduce.current
     var showSummary by remember { mutableStateOf(reduce) }
+    val scale = remember { Animatable(if (reduce) 1f else 0.7f) }
+    LaunchedEffect(Unit) {
+        if (scale.value < 1f) scale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow))
+    }
     LaunchedEffect(Unit) {
         if (reduce) {
             onDone()
@@ -992,7 +1068,9 @@ private fun ClosingScreen(hiddenCount: Int, onDone: () -> Unit) {
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).padding(start = 24.dp, end = 24.dp, top = 56.dp, bottom = 56.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.weight(1f))
+        Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 20.dp), contentAlignment = Alignment.BottomCenter) {
+            Box(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }) { HfwGlyphLogo(widthDp = 150) }
+        }
         HandwrittenTitle(stringResource(R.string.wiz_closing_title), animate = !reduce)
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             ClosingSummary(visible = showSummary && hiddenCount > 0, hiddenCount = hiddenCount)

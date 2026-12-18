@@ -10,10 +10,13 @@ class Services private constructor(val ctx: Context) {
     val client = HookClient(ctx)
     val syncer = Syncer(store, client)
     val catalog = AppCatalog(ctx, client)
+    /** True while the setup wizard looks categories up before the person has saved the internet answer. */
+    @Volatile var setupNetworkPreview = false
+
     val playCategories by lazy {
         PlayCategoryBackend(
             cacheFile = File(ctx.filesDir, "play_categories.json"),
-            enabled = { prefs.networkAccess },
+            enabled = { prefs.networkAccess || setupNetworkPreview },
         )
     }
 
