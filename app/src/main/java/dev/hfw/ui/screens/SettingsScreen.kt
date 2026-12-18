@@ -394,6 +394,13 @@ fun SettingsScreen(
                         ok = true,
                         onClick = { vm.refreshLaunchers() },
                     )
+                    SwitchRow(
+                        icon = Icons.Rounded.Refresh,
+                        title = stringResource(R.string.set_auto_restart),
+                        subtitle = stringResource(R.string.set_auto_restart_sub),
+                        checked = vm.autoRestartLauncher,
+                        onChange = { vm.autoRestartLauncher = it },
+                    )
                 }
             }
 

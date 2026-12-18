@@ -424,7 +424,7 @@ private fun LauncherCard(vm: HfwViewModel, modifier: Modifier) {
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 ) { Text(stringResource(R.string.home_launcher_refresh), style = MaterialTheme.typography.labelLarge) }
             }
-            AnimatedVisibility(visible = vm.launcherStale) {
+            AnimatedVisibility(visible = vm.launcherStale || vm.launcherNeedsRestart) {
                 Text(
                     stringResource(R.string.home_launcher_stale),
                     style = MaterialTheme.typography.bodySmall,

@@ -480,7 +480,7 @@ internal object Notifier {
     }
 
     /** Runs [action] for every launcher listener the callback is meant for; returns how many it ran for. */
-    private inline fun forEachListener(impl: Any, profile: UserHandle, callbackName: String, action: (IInterface) -> Unit): Int {
+    private inline fun forEachListener(impl: Any, profile: UserHandle, callbackName: String, launcherOnly: Boolean = false, action: (IInterface) -> Unit): Int {
         val listeners = listenersOf(impl) ?: run {
             HealthLog.event("LauncherAppsImpl.mListeners not found")
             return 0
@@ -504,6 +504,12 @@ internal object Notifier {
                         if (allowed == null) profileCheckFailed("check gave no answer")
                         continue
                     }
+                    // Hide/show signals send fake package add/remove events that only launchers understand.
+                    // Other apps (package managers, app-ops tools) may crash on them.
+                    if (launcherOnly) {
+                        val uid = listenerUid(be, cookie)
+                        if (uid == null || !Callers.isLauncher(uid)) continue
+                    }
                     action(listener)
                     reached++
                 }
@@ -513,6 +519,11 @@ internal object Notifier {
         }
         return reached
     }
+
+    /** Extracts the calling uid from a LauncherAppsImpl listener cookie (PackageCallbackGroup). */
+    private fun listenerUid(be: HookBackend, cookie: Any): Int? =
+        runCatching { be.getIntField(cookie, "mCallingUid") }.getOrNull()
+            ?: runCatching { be.getIntField(cookie, "callingUid") }.getOrNull()
 
     private fun deliverHideShow(impl: Any, profile: UserHandle, pkgs: List<String>) {
         val be = Runtime.be()
@@ -532,7 +543,7 @@ internal object Notifier {
             val now = android.os.SystemClock.uptimeMillis()
             for (pkg in shown) unconfirmed.putIfAbsent(userId to pkg, now)
         }
-        val reached = forEachListener(impl, profile, "onPackageChanged") { listener ->
+        val reached = forEachListener(impl, profile, "onPackageChanged", launcherOnly = true) { listener ->
             if (hidden.isNotEmpty()) {
                 for (pkg in hidden) {
                     runCatching { be.callMethod(listener, "onPackageRemoved", profile, pkg) }
@@ -595,6 +606,56 @@ internal object Notifier {
                 .onFailure { HealthLog.event("ACTION_PACKAGE_CHANGED for $pkg failed: ${it.message}") }
         }
         HealthLog.event("ACTION_PACKAGE_CHANGED broadcast for $sent package(s)")
+    }
+
+    // ---- launcher restart --------------------------------------------------------------------------------------------
+
+    private const val RESTART_COOLDOWN_NANOS = 60_000_000_000L // 1 minute
+    private const val RESTART_DELAY_MS = 500L
+    private val lastRestartNanos = ConcurrentHashMap<Int, Long>()
+
+    /**
+     * Force-stops the default launcher so it restarts and reads fresh data from the hook.
+     * Rate-limited to once per minute per user to prevent restart loops.
+     * Returns true when the launcher was actually restarted.
+     */
+    fun restartDefaultLauncher(impl: Any, profile: UserHandle): Boolean {
+        val be = Runtime.be()
+        val userId = userIdOf(profile, be)
+        val now = System.nanoTime()
+        val last = lastRestartNanos[userId] ?: 0L
+        if (now - last < RESTART_COOLDOWN_NANOS) {
+            HealthLog.event("launcher restart skipped (cooldown, user $userId)")
+            return false
+        }
+        val ctx = Runtime.contextOf(impl) ?: return false
+        val launcherPkg = resolveDefaultLauncherPkg(ctx, userId, be) ?: return false
+        val token = android.os.Binder.clearCallingIdentity()
+        return try {
+            val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE)
+            be.callMethod(am, "forceStopPackage", launcherPkg)
+            lastRestartNanos[userId] = now
+            HealthLog.event("launcher restarted: $launcherPkg (user $userId)")
+            true
+        } catch (t: Throwable) {
+            HealthLog.event("launcher restart failed: ${t.message}")
+            false
+        } finally {
+            android.os.Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    private fun resolveDefaultLauncherPkg(ctx: android.content.Context, userId: Int, be: HookBackend): String? {
+        val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+        val token = android.os.Binder.clearCallingIdentity()
+        return try {
+            val ri = be.callMethod(ctx.packageManager, "resolveActivityAsUser", home, 0, userId) as? android.content.pm.ResolveInfo
+            ri?.activityInfo?.packageName?.takeIf { it != "android" }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            android.os.Binder.restoreCallingIdentity(token)
+        }
     }
 
     private const val SETTLE_MS = 1_200L

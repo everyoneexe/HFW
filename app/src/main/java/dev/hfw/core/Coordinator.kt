@@ -81,6 +81,8 @@ internal object Coordinator {
     private const val PROBE_ATTEMPTS = 6
     private const val PROBE_RETRY_BASE_MS = 1000L
     private const val PROBE_RETRY_MAX_MS = 8000L
+    /** Delay before force-stopping the launcher; long enough for the immediate hide/show callbacks to reach it. */
+    private const val RESTART_DELAY_MS = 500L
 
     /** A conclusive probe result exists for this boot (or the retries ran out). */
     private val bootProbeDone = AtomicBoolean(false)
@@ -306,6 +308,13 @@ internal object Coordinator {
                 if (immediate.isNotEmpty()) Notifier.hideShow(impl, profile, immediate)
             }
             for ((id, pkgs) in nameSignals) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
+        }
+        // Auto-restart launcher after user-initiated hide/show changes, or when explicitly requested.
+        val shouldRestart = u.restartLauncher || (after.autoRestartLauncher && hideShow.isNotEmpty())
+        if (shouldRestart && impl != null) {
+            Work.schedule(RESTART_DELAY_MS) {
+                for ((id, _) in byId) byId[id]?.let { Notifier.restartDefaultLauncher(impl, it) }
+            }
         }
         val deferredHideShow = LinkedHashMap<Int, List<String>>()
         if (impl != null) {

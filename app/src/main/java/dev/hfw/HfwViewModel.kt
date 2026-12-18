@@ -220,6 +220,11 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var autoHideCategories: Int
         get() { changes; return store.state.autoHideCategories }
         set(v) { apply(listOf(Op.Auto(null, null, autoHideCategories = withSystemBit(v)))); scanCategories() }
+    var autoRestartLauncher: Boolean
+        get() { changes; return store.state.autoRestartLauncher }
+        set(v) { apply(listOf(Op.Auto(null, null, autoRestartLauncher = v))) }
+    /** True after a hide/show change when auto-restart is off; cleared by manual restart or the next refresh. */
+    var launcherNeedsRestart by mutableStateOf(false); private set
 
     /** Category hiding reaches built-in system apps only while "Show system apps" is on; the hook reads that from this bit. */
     private fun withSystemBit(v: Int): Int = when {
@@ -751,6 +756,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             .shouldHide(item.pkg, item.userId, item.isModule, item.categoryMask)
         if (apply(listOf(Op.Hide(item.userId, item.pkg, if (hidden == default) null else hidden), Op.HideScope(item.userId, item.pkg, null)))) {
             log(if (hidden) ActivityKind.HIDDEN else ActivityKind.UNHIDDEN, item)
+            if (!store.state.autoRestartLauncher) launcherNeedsRestart = true
         }
     }
 
@@ -1439,6 +1445,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     fun restartLauncher() {
         viewModelScope.launch(Dispatchers.IO) {
             val ok = sv.client.restartLauncher(android.os.Process.myUid() / 100_000)
+            launcherNeedsRestart = false
             msg(if (ok) R.string.msg_launcher_restarted else R.string.msg_launcher_restart_failed)
             delay(1500)
             syncer.refreshStatusAsync()
@@ -1451,7 +1458,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             store.state.hideScopes.values.flatMap { it.keys } +
             store.state.labels.values.flatMap { it.keys } +
             store.state.icons.values.flatMap { it.keys }).distinct()
-        if (apply(listOf(Op.Refresh(pkgs, true)))) { msg(R.string.msg_refresh_sent, pkgs.size); watchOverlay() }
+        if (apply(listOf(Op.Refresh(pkgs, true)))) { launcherNeedsRestart = false; msg(R.string.msg_refresh_sent, pkgs.size); watchOverlay() }
     }
 
     /** Overlay building happens asynchronously in system_server: poll its ledger for a few seconds. */

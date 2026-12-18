@@ -202,6 +202,8 @@
     <string name="set_icon_size">Icon resolution</string>
     <string name="set_refresh">Refresh launchers now</string>
     <string name="set_refresh_sub">Refresh all customized apps</string>
+    <string name="set_auto_restart">Restart launcher automatically</string>
+    <string name="set_auto_restart_sub">Force-stop the launcher after hiding or showing an app so it reloads immediately</string>
     <string name="set_auto_modules">Hide Xposed modules</string>
     <string name="set_auto_modules_sub">Hide detected modules automatically</string>
     <string name="set_auto_clones">Hide cloned apps</string>

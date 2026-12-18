@@ -110,6 +110,7 @@ fun neutralState() = StateData(
     hideSuggestions = false,
     hideSearch = false,
     autoHideCategories = 0,
+    autoRestartLauncher = false,
 )
 
 data class StateData(
@@ -126,6 +127,8 @@ data class StateData(
     val hideSuggestions: Boolean = true,
     val hideSearch: Boolean = true,
     val autoHideCategories: Int = 0,
+    /** When true the hook force-stops the default launcher after delivering hide/show signals triggered by a user change. */
+    val autoRestartLauncher: Boolean = false,
     val hide: Map<Int, Map<String, Boolean>> = emptyMap(),
     val hideScopes: Map<Int, Map<String, Int>> = emptyMap(),
     val apps: Map<String, AppRule> = emptyMap(),

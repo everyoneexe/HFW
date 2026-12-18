@@ -11,6 +11,8 @@ object Reducer {
         val overlayRemove: Set<String>,
         /** (user, package) pairs whose per-profile overlay must be unregistered. */
         val overlayRemoveUsers: Set<Pair<Int, String>> = emptySet(),
+        /** True when a Refresh op requested a launcher restart. */
+        val restartLauncher: Boolean = false,
     )
 
     /** Throws IllegalArgumentException when the result would exceed a limit. */
@@ -36,8 +38,10 @@ object Reducer {
         var hideSuggestions = base.hideSuggestions
         var hideSearch = base.hideSearch
         var autoHideCategories = base.autoHideCategories
+        var autoRestartLauncher = base.autoRestartLauncher
         val refresh = LinkedHashSet<String>()
         var force = false
+        var restartLauncher = false
 
         fun touch(pkg: String, change: (AppRule) -> AppRule) {
             val old = apps[pkg] ?: AppRule()
@@ -111,6 +115,7 @@ object Reducer {
                 op.hideSuggestions?.let { hideSuggestions = it }
                 op.hideSearch?.let { hideSearch = it }
                 op.autoHideCategories?.let { autoHideCategories = it }
+                op.autoRestartLauncher?.let { autoRestartLauncher = it }
             }
             is Op.Forget -> {
                 for (m in hide.values) m.remove(op.pkg)
@@ -126,6 +131,7 @@ object Reducer {
             is Op.Refresh -> {
                 refresh.addAll(op.pkgs)
                 if (op.force) force = true
+                if (op.restart) restartLauncher = true
             }
             is Op.Replace -> {
                 hide.clear()
@@ -149,6 +155,7 @@ object Reducer {
                 hideSuggestions = op.data.hideSuggestions
                 hideSearch = op.data.hideSearch
                 autoHideCategories = op.data.autoHideCategories
+                autoRestartLauncher = op.data.autoRestartLauncher
                 val next = LinkedHashMap<String, AppRule>()
                 for ((pkg, want) in op.data.apps) {
                     if (!want.isActive || Pkg.isProtectedForLook(pkg)) continue
@@ -229,13 +236,14 @@ object Reducer {
             hideSuggestions,
             hideSearch,
             autoHideCategories,
+            autoRestartLauncher,
             hide.mapValues { it.value.toMap() },
             hideScopes.mapValues { it.value.toMap() },
             apps,
             labels.mapValues { it.value.toMap() },
             icons.mapValues { it.value.toMap() },
         )
-        return Result(data, refresh, force, removeOverlay, removeOverlayUsers)
+        return Result(data, refresh, force, removeOverlay, removeOverlayUsers, restartLauncher)
     }
 
     fun pruneTombstones(apps: MutableMap<String, AppRule>, now: Long) {
