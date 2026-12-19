@@ -4,13 +4,13 @@
 
 | Version | Supported |
 |---------|-----------|
-| 0.1.x   | ✅         |
+| 0.1.x   | Yes       |
 
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability in HFW, **please do not open a public issue.**
 
-Instead, report it privately via [GitHub Security Advisories](https://github.com/everyoneexe/HFW/security/advisories/new) or email the maintainer directly.
+Instead, report it privately via [GitHub Security Advisories](https://github.com/everyoneexe/HFW/security/advisories/new).
 
 You should receive a response within 72 hours. We will work with you to understand and address the issue before any public disclosure.
 

@@ -31,6 +31,23 @@ body:
     validations:
       required: true
 
+  - type: input
+    id: launcher
+    attributes:
+      label: Launcher & version
+      description: On Android 8-13 the launcher must be in HFW's module scope.
+      placeholder: "e.g. Pixel Launcher, Nova 8.0"
+
+  - type: dropdown
+    id: sepolicy
+    attributes:
+      label: SELinux module installed?
+      description: Needed for icon changes on Android 14+.
+      options:
+        - "Yes"
+        - "No"
+        - "Not sure"
+
   - type: textarea
     id: description
     attributes:
