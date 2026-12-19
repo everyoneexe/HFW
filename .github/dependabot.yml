@@ -1,0 +1,29 @@
+version: 2
+updates:
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+    # gradle/verification-metadata.xml pins dependency checksums, so a bump also needs
+    # `./gradlew --write-verification-metadata sha256` before CI can pass. Monthly, grouped
+    # updates keep that manual step rare.
+    groups:
+      gradle-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # The module core is deliberately pinned to libxposed API 101 (verification) and 102 (hot reload).
+      # Bump these by hand together with the code, never automatically.
+      - dependency-name: "io.github.libxposed:api"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "ci"
