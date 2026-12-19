@@ -1052,8 +1052,6 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     /** Leaves the wizard without applying anything that was not already applied live (theme). */
     fun skipSetup() {
         if (SETUP_DEMO) { endSetupDemo(); return }
-        markWhatsNewSeen()
-        endSetupPlay()
         viewModelScope.launch {
             val saved = withContext(Dispatchers.IO) { prefs.saveSetupDone(true) }
             if (!saved) {
@@ -1061,6 +1059,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 setupSaveFailed = true
                 return@launch
             }
+            endSetupPlay()
+            markWhatsNewSeen()
             setupPending = false
             setupReplay = false
             if (Caps.hide) scanCategories()
