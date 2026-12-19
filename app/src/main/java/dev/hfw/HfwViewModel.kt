@@ -1055,7 +1055,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val saved = withContext(Dispatchers.IO) { prefs.saveSetupDone(true) }
             if (!saved) {
-                _messages.trySend(R.string.msg_save_failed)
+                msg(R.string.msg_save_failed)
                 setupSaveFailed = true
                 return@launch
             }
@@ -1172,7 +1172,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 val markerSaved = withContext(Dispatchers.IO) { prefs.saveSetupDone(true) }
                 if (!markerSaved) {
                     restorePendingIcon(previousIcon)
-                    _messages.trySend(R.string.msg_save_failed)
+                    msg(R.string.msg_save_failed)
                     setupSaveFailed = true
                     return@launch
                 }
