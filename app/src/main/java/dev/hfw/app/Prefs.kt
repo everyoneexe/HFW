@@ -120,6 +120,35 @@ class Prefs(ctx: Context) {
     var networkAccess: Boolean
         get() = sp.getBoolean("networkAccess", false)
         set(v) = sp.edit().putBoolean("networkAccess", v).apply()
+    /**
+     * True once the setup wizard was finished or skipped. Written synchronously: switching the launcher icon at the end of
+     * the wizard restarts the app, and an asynchronous write could be lost with the process.
+     */
+    var setupDone: Boolean
+        get() = sp.getBoolean("setupDone", false)
+        set(v) { sp.edit().putBoolean("setupDone", v).commit() }
+
+    /** Writes the setup marker and reports whether Android persisted it. */
+    fun saveSetupDone(value: Boolean): Boolean = sp.edit().putBoolean("setupDone", value).commit()
+
+    /** Persists the setup marker and the network answer together; both stay unchanged if the commit fails. */
+    fun saveSetupCompletion(networkAccess: Boolean): Boolean =
+        sp.edit().putBoolean("setupDone", true).putBoolean("networkAccess", networkAccess).commit()
+    /** Launcher icon picked in the wizard that is applied when the app is left (switching it restarts the app); empty = none. */
+    var pendingIcon: String
+        get() = sp.getString("pendingIcon", "")!!
+        set(v) { sp.edit().putString("pendingIcon", v).commit() }
+    /** Number of the newest "What's new" release the person has seen (see WhatsNew). */
+    var whatsNewSeen: Int
+        get() = sp.getInt("whatsNewSeen", 0)
+        set(v) { sp.edit().putInt("whatsNewSeen", v).commit() }
+    /** Hidden feature: the setting row exists once the title was tapped enough times; the switch shows the full name. */
+    var fullNameUnlocked: Boolean
+        get() = sp.getBoolean("fullNameUnlocked", false)
+        set(v) = sp.edit().putBoolean("fullNameUnlocked", v).apply()
+    var fullNameOn: Boolean
+        get() = sp.getBoolean("fullNameOn", false)
+        set(v) = sp.edit().putBoolean("fullNameOn", v).apply()
     /** Ask GitHub once a day whether a newer release exists (see [UpdateChecker]). Off until the person turns it on. */
     var updateCheck: Boolean
         get() = sp.getBoolean("updateCheck", false)

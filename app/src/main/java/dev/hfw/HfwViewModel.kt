@@ -1,10 +1,13 @@
 package dev.hfw
 
+import dev.hfw.ui.WhatsNew
+
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import dev.hfw.state.LayeredIcon
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -159,8 +162,35 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     /** The icon the launcher shows. The package manager's enabled alias is the one truth, nothing is saved beside it. */
     private var _appIcon by mutableStateOf(readCurrentIcon())
     val appIcon: AppIcon get() = _appIcon
+    /** The icon picked in the wizard; it is switched on when the app is left, so the wizard's ending is not cut short by a restart. */
+    private var _pendingIcon by mutableStateOf(prefs.pendingIcon.let { id -> AppIcons.all.firstOrNull { it.id == id && it.id != _appIcon.id } })
+    /** What the person chose: the waiting icon if there is one, otherwise the one the launcher shows. */
+    val shownIcon: AppIcon get() = _pendingIcon ?: _appIcon
     private val iconMutex = Mutex()
     private var _reduce by mutableStateOf(prefs.reduceMotion)
+    private var _fullNameUnlocked by mutableStateOf(prefs.fullNameUnlocked)
+    private var _fullNameOn by mutableStateOf(prefs.fullNameUnlocked && prefs.fullNameOn)
+    /** Only until the app is left: the name shows although the switch is off. Never saved. */
+    private var fullNameSession by mutableStateOf(false)
+    /** The hidden "show full name" setting exists (the title was tapped enough times once). */
+    val fullNameUnlocked: Boolean get() = _fullNameUnlocked
+    /** The switch: the home title shows the full name, handwritten, every time. */
+    var fullNameOn: Boolean
+        get() = _fullNameOn
+        set(v) {
+            _fullNameOn = v
+            prefs.fullNameOn = v
+            if (!v) fullNameSession = false
+        }
+    /** What the home title shows right now: the switch, or the one-time reveal of this visit. */
+    val fullNameShown: Boolean get() = _fullNameOn || fullNameSession
+    /** The title was tapped enough: the setting appears and the name shows for this visit only (the switch stays off). */
+    fun revealFullName() {
+        if (!_fullNameUnlocked) { _fullNameUnlocked = true; prefs.fullNameUnlocked = true }
+        fullNameSession = true
+    }
+    /** Called when the app is left: a reveal that was not kept with the switch ends here. */
+    fun endFullNameSession() { fullNameSession = false }
     var reduceMotion: Boolean get() = _reduce; set(v) { _reduce = v; prefs.reduceMotion = v }
     private var _navStyle by mutableStateOf(prefs.navStyle)
     var navStyle: Int get() = _navStyle; set(v) { _navStyle = v; prefs.navStyle = v }
@@ -577,6 +607,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         val s: StateData = store.state
         val hook = syncer.hookApps.value
         val hookUsers = syncer.hookUserApps.value
+        inventoryGen++
         apps = entries.map { e ->
             val rule: AppRule? = s.iconRuleOf(e.pkg, e.userId)
             val customLabel = s.labelOf(e.pkg, e.userId)
@@ -942,15 +973,17 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     fun chooseNetworkAccess(on: Boolean) {
         networkAccess = on
         prefs.networkAccess = on
-        if (!on) {
-            // Turning access off stops what is already running: a download, an update lookup and a category lookup.
-            updateJob?.cancel()
-            scanJob?.cancel()
-            categoryScan = null
-            if (appUpdate is AppUpdate.Checking || appUpdate is AppUpdate.Downloading) appUpdate = AppUpdate.Idle
-        }
+        if (!on) stopNetworkWork()
         if (on && updateCheck) checkForUpdate(auto = true)
         scanCategories()
+    }
+
+    private fun stopNetworkWork() {
+        // Turning access off stops what is already running: a download, an update lookup and a category lookup.
+        updateJob?.cancel()
+        scanJob?.cancel()
+        categoryScan = null
+        if (appUpdate is AppUpdate.Checking || appUpdate is AppUpdate.Downloading) appUpdate = AppUpdate.Idle
     }
 
     var updateCheck by mutableStateOf(prefs.updateCheck); private set
@@ -963,6 +996,225 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         updateCheck = on
         prefs.updateCheck = on
         if (on) checkForUpdate()
+    }
+
+    /** True on a fresh install until the setup wizard is finished or skipped. Installs that already have rules never see it. */
+    var setupPending by mutableStateOf(SETUP_DEMO || (!prefs.setupDone && store.isPristine())); private set
+
+    /** True when the app's own package is hidden by an explicit choice. */
+    val selfHidden: Boolean
+        get() = store.state.hide[android.os.Process.myUid() / 100_000]?.get(Identity.PACKAGE) == true
+
+    /** The "What's new" window: after an update, once. Never while the wizard is due (it marks the release as seen). */
+    var whatsNewOpen by mutableStateOf(!setupPending && (WHATS_NEW_DEMO || WhatsNew.latest.number > prefs.whatsNewSeen)); private set
+
+    fun dismissWhatsNew() {
+        whatsNewOpen = false
+        markWhatsNewSeen()
+    }
+
+    private fun markWhatsNewSeen() {
+        // The write is synchronous (commit), so it runs off the UI thread.
+        if (!WHATS_NEW_DEMO) viewModelScope.launch(Dispatchers.IO) { prefs.whatsNewSeen = WhatsNew.latest.number }
+    }
+
+    /** True while the wizard runs again from Settings: it starts from the current settings and the Internet page keeps the current answer. */
+    var setupReplay by mutableStateOf(false); private set
+
+    /** Settings entry: plays the wizard again. Not in demo mode, where the wizard already runs on every launch. */
+    fun replaySetup() {
+        if (SETUP_DEMO) return
+        setupReplay = true
+        setupPending = true
+    }
+
+    // Demo only: the wizard shows theme choices without saving them.
+    private var demoThemeMode by mutableStateOf<ThemeMode?>(if (SETUP_DEMO) ThemeMode.SYSTEM else null)
+    private var demoDynamicColor by mutableStateOf<Boolean?>(if (SETUP_DEMO) true else null)
+    val shownThemeMode: ThemeMode get() = demoThemeMode ?: themeMode
+    val shownDynamicColor: Boolean get() = demoDynamicColor ?: dynamicColor
+    fun chooseSetupTheme(mode: ThemeMode) { if (SETUP_DEMO) demoThemeMode = mode else themeMode = mode }
+    fun chooseSetupDynamic(on: Boolean) { if (SETUP_DEMO) demoDynamicColor = on else dynamicColor = on }
+    private var demoPalette by mutableStateOf<Int?>(if (SETUP_DEMO) 0 else null)
+    private var demoCustomColor by mutableStateOf<Int?>(if (SETUP_DEMO) 0xFF4F7CAC.toInt() else null)
+    private var demoAmoled by mutableStateOf<Boolean?>(if (SETUP_DEMO) true else null)
+    val shownPalette: Int get() = demoPalette ?: palette
+    val shownCustomColor: Int get() = demoCustomColor ?: customColor
+    val shownAmoled: Boolean get() = demoAmoled ?: amoled
+    /** Like the Settings palette row: picking a palette turns the system colours off. */
+    fun chooseSetupPalette(index: Int) {
+        if (SETUP_DEMO) { demoPalette = index; demoDynamicColor = false } else { palette = index; dynamicColor = false }
+    }
+    fun chooseSetupCustom(color: Int) {
+        val custom = dev.hfw.ui.theme.Palettes.CUSTOM
+        if (SETUP_DEMO) { demoCustomColor = color; demoPalette = custom; demoDynamicColor = false }
+        else { customColor = color; palette = custom; dynamicColor = false }
+    }
+    fun chooseSetupAmoled(on: Boolean) { if (SETUP_DEMO) demoAmoled = on else amoled = on }
+    private fun endSetupDemo() {
+        endSetupPlay()
+        demoThemeMode = null
+        demoDynamicColor = null
+        demoPalette = null
+        demoCustomColor = null
+        demoAmoled = null
+        setupPending = false
+    }
+
+    /** Leaves the wizard without applying anything that was not already applied live (theme). */
+    fun skipSetup() {
+        if (SETUP_DEMO) { endSetupDemo(); return }
+        // Skip and Finish share one guard: only the first of the two runs, so Skip cannot close the wizard while Finish
+        // goes on saving the choices Skip was meant to discard (or the other way round).
+        if (completing) return
+        completing = true
+        viewModelScope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) { prefs.saveSetupDone(true) }
+                if (!saved) {
+                    msg(R.string.msg_save_failed)
+                    setupSaveFailed = true
+                    return@launch
+                }
+                endSetupPlay()
+                markWhatsNewSeen()
+                setupPending = false
+                setupReplay = false
+                if (Caps.hide) scanCategories()
+            } finally {
+                completing = false
+            }
+        }
+    }
+
+    /** How many apps these auto-hide choices would hide, from Android's own categories (Google Play data refines it later). */
+    fun previewHideCount(modules: Boolean, clones: Boolean, categories: Int): Int {
+        // The same policy completion applies (the "show system apps" switch decides whether system apps count).
+        val auto = StateData(autoHide = modules, autoHideClone = clones, autoHideCategories = withSystemBit(categories))
+        val play = setupPlay
+        return entries.count {
+            val mask = play[it.pkg]?.let { m -> m or (it.categoryMask and dev.hfw.state.HideCategory.SYSTEM_APP) } ?: it.categoryMask
+            it.pkg != Identity.PACKAGE && auto.shouldHide(it.pkg, it.userId, it.isModule, mask)
+        }
+    }
+
+    /** Counts up whenever the app inventory is rebuilt, so previews that depend on it can refresh themselves. */
+    var inventoryGen by mutableIntStateOf(0); private set
+
+    /** Set when finishing could not save the hide choices; the wizard goes back to its last page so the person can try again. */
+    var setupSaveFailed by mutableStateOf(false); private set
+    fun clearSetupSaveFailed() { setupSaveFailed = false }
+    private var completing = false
+
+    /** Google Play categories found while the wizard is open (package -> mask). A preview only: no rule is written, nothing is saved. */
+    var setupPlay by mutableStateOf<Map<String, Int>>(emptyMap()); private set
+    var setupPlayProgress by mutableStateOf<Pair<Int, Int>?>(null); private set
+    var setupPlayFailed by mutableStateOf(false); private set
+    private var setupPlayJob: Job? = null
+    private var setupPlayGen = 0
+
+    /**
+     * Looks the categories up while the person is still choosing what to hide, so the counts are exact. It runs only while
+     * the answer in the wizard is "allow" (the answer itself is saved at the end); preview results stay in memory and are
+     * never written to the cache the real scan trusts.
+     */
+    fun setupPlayLookup(on: Boolean) {
+        setupPlayJob?.cancel()
+        val gen = ++setupPlayGen
+        setupPlayFailed = false
+        setupPlayProgress = null
+        if (!on || !Caps.hide) {
+            sv.setupNetworkPreview = false
+            setupPlay = emptyMap()
+            return
+        }
+        sv.setupNetworkPreview = true
+        setupPlayJob = viewModelScope.launch {
+            try {
+                // The app list may still be loading.
+                var tries = 0
+                while (entries.isEmpty() && tries++ < 20) delay(500)
+                val pkgs = entries.filter { it.pkg != Identity.PACKAGE }.map { it.pkg }.distinct()
+                val found = HashMap<String, Int>()
+                var done = 0
+                setupPlayProgress = 0 to pkgs.size
+                for (chunk in pkgs.chunked(30)) {
+                    found.putAll(withContext(Dispatchers.IO) { sv.playCategories.categories(chunk, preview = true) })
+                    done += chunk.size
+                    setupPlay = HashMap(found)
+                    setupPlayProgress = done to pkgs.size
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                if (gen == setupPlayGen) setupPlayFailed = true
+            } finally {
+                if (gen == setupPlayGen) setupPlayProgress = null
+            }
+        }
+    }
+
+    fun endSetupPreview() = endSetupPlay()
+
+    private fun endSetupPlay() {
+        setupPlayJob?.cancel()
+        setupPlayGen++
+        sv.setupNetworkPreview = false
+        setupPlayProgress = null
+        setupPlay = emptyMap()
+        setupPlayFailed = false
+    }
+
+    /**
+     * Applies the wizard's choices in one go. "Setup done" and the network answer are written together only after the
+     * hide rules were saved, so a failed save leaves a wizard that can be finished again. The launcher icon is queued
+     * after all choices are persisted and only waits to be switched on.
+     */
+    fun completeSetup(c: SetupChoices) {
+        if (SETUP_DEMO) { endSetupDemo(); return }
+        if (completing) return
+        completing = true
+        viewModelScope.launch {
+            try {
+                var hideSaved = false
+                if (Caps.hide) {
+                    val ownUser = android.os.Process.myUid() / 100_000
+                    val ops = ArrayList<Op>()
+                    ops.add(Op.Auto(c.hideModules, c.hideClones, autoHideCategories = withSystemBit(c.categories)))
+                    // Only touch the app's own rule when the choice differs from what is set now (the wizard starts from it).
+                    if (c.hideSelf != selfHidden) ops.add(Op.Hide(ownUser, Identity.PACKAGE, if (c.hideSelf) true else null))
+                    val saved = withContext(Dispatchers.IO) { apply(ops) }
+                    if (!saved) {
+                        // Nothing is marked as done: the wizard stays open and finishing can be tried again.
+                        setupSaveFailed = true
+                        return@launch
+                    }
+                    hideSaved = true
+                }
+                val persisted = withContext(Dispatchers.IO) { prefs.saveSetupCompletion(c.network) }
+                if (!persisted) {
+                    // The hide rules may already be saved: reconcile them even though the marker did not persist.
+                    if (hideSaved) scanCategories()
+                    msg(R.string.msg_save_failed)
+                    setupSaveFailed = true
+                    return@launch
+                }
+                endSetupPlay()
+                val networkChanged = c.network != networkAccess
+                if (networkChanged) {
+                    networkAccess = c.network
+                    if (!c.network) stopNetworkWork()
+                    if (c.network && updateCheck) checkForUpdate(auto = true)
+                }
+                c.icon?.let { queueAppIcon(it) }
+                markWhatsNewSeen()
+                setupPending = false
+                setupReplay = false
+                if (Caps.hide || networkChanged) scanCategories()
+            } finally {
+                completing = false
+            }
+        }
     }
 
     /** One request to GitHub; from the button it runs whenever asked, on its own only when allowed and not more than once a day. */
@@ -1373,10 +1625,38 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
      * enable the new one with flag 0 so the system restarts the process cleanly instead of leaving it half-switched.
      */
     fun setAppIcon(icon: AppIcon) {
-        _appIcon = icon
+        // A direct choice replaces any queued one; the queued record is cleared only after the switch succeeds.
+        _pendingIcon = null
+        prefs.pendingIcon = ""
+        switchAppIcon(icon, expectedPendingId = null)
+    }
+
+    /** Remembers an icon to switch on later; nothing visible changes now. Picking the current icon clears the wait. */
+    fun queueAppIcon(icon: AppIcon) {
+        _pendingIcon = icon.takeIf { it.id != _appIcon.id }
+        prefs.pendingIcon = _pendingIcon?.id ?: ""
+    }
+
+    /** Switches on the waiting icon. Called when the app is left, where the restart it causes cannot be seen. */
+    fun applyPendingIcon() {
+        val icon = _pendingIcon ?: return
+        switchAppIcon(icon, expectedPendingId = icon.id)
+    }
+
+    private fun switchAppIcon(icon: AppIcon, expectedPendingId: String?) {
         viewModelScope.launch {
             iconMutex.withLock {
-                withContext(Dispatchers.IO) { switchLauncherAlias(icon, restart = true) }
+                if (expectedPendingId != null && _pendingIcon?.id != expectedPendingId) return@withLock
+                val switched = withContext(Dispatchers.IO) {
+                    runCatching { switchLauncherAlias(icon, restart = true) }.isSuccess.also { ok ->
+                        // Acknowledge only the selection this switch consumed; a newer choice keeps its record.
+                        if (ok && expectedPendingId != null && prefs.pendingIcon == expectedPendingId) prefs.pendingIcon = ""
+                    }
+                }
+                if (switched) {
+                    _appIcon = icon
+                    if (expectedPendingId != null && _pendingIcon?.id == expectedPendingId) _pendingIcon = null
+                }
             }
         }
     }
@@ -1556,3 +1836,22 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 private const val PACK_BATCH = 20
+
+/** What the setup wizard collected. [icon] is null when the launcher icon stays as it is. */
+class SetupChoices(
+    val network: Boolean,
+    val hideModules: Boolean,
+    val hideClones: Boolean,
+    val categories: Int,
+    val hideSelf: Boolean,
+    val icon: dev.hfw.data.AppIcon?,
+)
+
+/**
+ * Demo mode of the setup wizard, while it is being designed: it opens on every launch, starts from first-install
+ * defaults and writes nothing (no settings, no hide rules, no icon switch, no "done" flag). Set to false to ship.
+ */
+const val SETUP_DEMO = false
+
+/** Shows the "What's new" window on every launch and never saves it as seen. Off for real use. */
+const val WHATS_NEW_DEMO = false

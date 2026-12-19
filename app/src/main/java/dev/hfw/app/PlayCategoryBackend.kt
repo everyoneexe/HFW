@@ -23,6 +23,7 @@ class PlayCategoryBackend(
     private val enabled: () -> Boolean,
     details: (suspend (List<String>) -> List<App>)? = null,
     private val now: () -> Long = System::currentTimeMillis,
+    private val previewEnabled: () -> Boolean = { false },
 ) {
     private val details: suspend (List<String>) -> List<App> = details ?: run {
         val web = WebPlayClient(OkHttpEngine(OkHttpClient()), Locale.US)
@@ -34,10 +35,13 @@ class PlayCategoryBackend(
     private val entries = LinkedHashMap<String, CacheEntry>()
     /** Packages Google had no usable category for (sideloaded apps and the like), so they are not asked again for a while. Kept in memory only. */
     private val misses = HashMap<String, Long>()
+    /** Wizard preview results: in memory only and never consulted by regular scans or persisted to disk. */
+    private val previewEntries = LinkedHashMap<String, CacheEntry>()
+    private val previewMisses = HashMap<String, Long>()
     private var loaded = false
 
     /** Returns only valid Play mappings. Unknown, omitted and disabled results stay absent rather than becoming mask zero. */
-    suspend fun categories(packageNames: Collection<String>): Map<String, Int> = mutex.withLock {
+    suspend fun categories(packageNames: Collection<String>, preview: Boolean = false): Map<String, Int> = mutex.withLock {
         loadLocked()
         val requested = packageNames.asSequence()
             .map { it.trim() }
@@ -46,35 +50,45 @@ class PlayCategoryBackend(
             .toList()
         if (requested.isEmpty()) return@withLock emptyMap()
 
-        if (enabled()) {
+        val gate = if (preview) previewEnabled else enabled
+        val missStore = if (preview) previewMisses else misses
+        if (gate()) {
             val asked = now()
-            val missing = requested.filter { it !in entries && (misses[it]?.let { t -> asked - t >= MISS_TTL_MS } ?: true) }
+            val missing = requested.filter {
+                it !in entries && !(preview && it in previewEntries) &&
+                    (missStore[it]?.let { t -> asked - t >= MISS_TTL_MS } ?: true)
+            }
             if (missing.isNotEmpty()) {
                 // A failed request throws before mutating the cache, so callers never receive a mixed old/new fetch.
                 val apps = details(missing)
-                // If the backend was disabled while the request was in flight, discard the fetched result.
-                if (enabled()) {
+                // If the authority was revoked while the request was in flight, discard the fetched result.
+                if (gate()) {
                     val fetchedAt = now()
                     val fresh = LinkedHashMap<String, CacheEntry>()
-                    for (pkg in missing) misses[pkg] = fetchedAt
+                    for (pkg in missing) missStore[pkg] = fetchedAt
                     for (app in apps) {
                         val pkg = app.packageName
                         if (pkg !in missing) continue
                         val mask = PlayCategoryMapping.maskFor(app.categoryName)
-                        if (mask != 0) { fresh[pkg] = CacheEntry(mask, app.categoryName.trim(), fetchedAt); misses.remove(pkg) }
+                        if (mask != 0) { fresh[pkg] = CacheEntry(mask, app.categoryName.trim(), fetchedAt); missStore.remove(pkg) }
                     }
                     if (fresh.isNotEmpty()) {
-                        val updated = LinkedHashMap(entries).apply { putAll(fresh) }
-                        val persisted = writeLocked(updated)
-                        entries.clear()
-                        entries.putAll(persisted)
+                        if (preview) {
+                            previewEntries.putAll(fresh)
+                        } else {
+                            val updated = LinkedHashMap(entries).apply { putAll(fresh) }
+                            val persisted = writeLocked(updated)
+                            entries.clear()
+                            entries.putAll(persisted)
+                        }
                     }
                 }
             }
         }
 
         requested.mapNotNull { pkg ->
-            entries[pkg]?.let { entry -> pkg to entry.mask }
+            val entry = entries[pkg] ?: if (preview) previewEntries[pkg] else null
+            entry?.let { pkg to it.mask }
         }.toMap(LinkedHashMap())
     }
 

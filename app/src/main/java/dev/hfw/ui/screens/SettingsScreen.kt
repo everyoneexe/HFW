@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import dev.hfw.ui.components.ChoiceSegments
 import dev.hfw.ui.components.LocalSegments
 import dev.hfw.ui.components.SegmentCounter
 import dev.hfw.ui.components.segmentShape
@@ -271,7 +272,7 @@ fun SettingsScreen(
         ) {
             // ---- appearance ----
             if (system) item(key = "appearance") {
-                Group(R.string.group_appearance, if (android.os.Build.VERSION.SDK_INT >= 31) 9 else 8) {
+                Group(R.string.group_appearance, (if (android.os.Build.VERSION.SDK_INT >= 31) 9 else 8) + (if (vm.fullNameUnlocked) 1 else 0)) {
                     ChoiceRow(
                         title = stringResource(R.string.set_theme),
                         options = listOf(
@@ -321,6 +322,15 @@ fun SettingsScreen(
                         onSelect = { vm.navStyle = it },
                     )
                     LanguageRow(vm)
+                    if (vm.fullNameUnlocked) {
+                        SwitchRow(
+                            icon = Icons.Rounded.Edit,
+                            title = stringResource(R.string.set_full_name),
+                            subtitle = stringResource(R.string.set_full_name_sub),
+                            checked = vm.fullNameOn,
+                            onChange = { vm.fullNameOn = it },
+                        )
+                    }
                 }
             }
 
@@ -617,6 +627,20 @@ fun SettingsScreen(
                             if (u is HfwViewModel.AppUpdate.Available) vm.installUpdate() else vm.checkForUpdate()
                         },
                         failIcon = Icons.Rounded.Refresh,
+                    )
+                }
+            }
+
+            // ---- setup ----
+            if (system && !dev.hfw.SETUP_DEMO) item(key = "setup") {
+                Group(R.string.group_setup, 1) {
+                    InfoRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = stringResource(R.string.setup_again),
+                        subtitle = stringResource(R.string.setup_again_sub),
+                        ok = false,
+                        chevron = true,
+                        onClick = { vm.replaySetup() },
                     )
                 }
             }
@@ -1010,15 +1034,7 @@ private fun ChoiceRow(
     RowCard {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
             Text(text = title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                options.forEachIndexed { index, label ->
-                    SegmentedButton(
-                        selected = index == selected,
-                        onClick = { onSelect(index) },
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                    ) { Text(label, maxLines = 1) }
-                }
-            }
+            ChoiceSegments(options, selected, onSelect, Modifier.padding(top = 10.dp))
             if (footnote != null) {
                 Text(
                     text = footnote,
@@ -1202,7 +1218,7 @@ private fun PaletteRow(vm: HfwViewModel) {
 }
 
 @Composable
-private fun Swatch(
+internal fun Swatch(
     color: Color,
     selected: Boolean,
     enabled: Boolean,
@@ -1269,7 +1285,7 @@ private fun PickerSheet(
 }
 
 @Composable
-private fun ThemeColorSheet(initial: Int, onDismiss: () -> Unit, onApply: (Int) -> Unit) {
+internal fun ThemeColorSheet(initial: Int, onDismiss: () -> Unit, onApply: (Int) -> Unit) {
     var color by remember { mutableStateOf(initial) }
     var hexValid by remember { mutableStateOf(true) }
     PickerSheet(
@@ -1290,7 +1306,7 @@ private fun IconMark.stops(): List<Int> = when (this) {
 
 /** The launcher icon drawn like a launcher shows it: the middle 72 dp of the 108 dp layers, cut to a circle. */
 @Composable
-private fun HfwIconPreview(bg: Int, mark: IconMark, sizeDp: Int, modifier: Modifier = Modifier) {
+internal fun HfwIconPreview(bg: Int, mark: IconMark, sizeDp: Int, modifier: Modifier = Modifier) {
     val glyph = remember { androidx.compose.ui.graphics.vector.PathParser().parsePathString(dev.hfw.ui.components.HfwGlyph.PATH).toPath() }
     val mod = modifier
         .size(sizeDp.dp)
@@ -1328,7 +1344,7 @@ private fun HfwIconPreview(bg: Int, mark: IconMark, sizeDp: Int, modifier: Modif
 private fun AppIconRow(vm: HfwViewModel) {
     var showPicker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<AppIcon?>(null) }
-    val cur = vm.appIcon
+    val cur = vm.shownIcon
     val iconCtx = androidx.compose.ui.platform.LocalContext.current
     RowCard(onClick = { showPicker = true }) {
         SettingItem(

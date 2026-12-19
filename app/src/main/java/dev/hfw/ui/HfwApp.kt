@@ -588,8 +588,29 @@ private fun MainShell(
                 }
             }
 
+            // Hidden feature: tapping the short title 14 times in a row (1.5 s at most between taps) opens a setting that
+            // swaps it for the full name, written by hand.
+            val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+            var titleTaps by remember { mutableIntStateOf(0) }
+            var lastTitleTap by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+            var nameShownAtStart by remember { mutableStateOf(vm.fullNameShown) }
+            LaunchedEffect(vm.fullNameShown) { if (!vm.fullNameShown) nameShownAtStart = false }
             AppHeader(
                 appName = stringResource(R.string.app_name),
+                fullName = if (vm.fullNameShown) stringResource(R.string.app_full_name) else null,
+                animateFullName = !nameShownAtStart && !reduce,
+                onTitleTap = {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    titleTaps = if (now - lastTitleTap <= 1500L) titleTaps + 1 else 1
+                    lastTitleTap = now
+                    if (titleTaps >= 14) {
+                        titleTaps = 0
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        vm.revealFullName()
+                    } else if (titleTaps >= 10) {
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    }
+                },
                 titles = tabTitles,
                 position = pagePosition,
                 titleOverride = selectionTitle,
