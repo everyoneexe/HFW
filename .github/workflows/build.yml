@@ -11,14 +11,28 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Check the tag matches versionName
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION_NAME=$(awk -F '"' '/^[[:space:]]*versionName[[:space:]]*=/ {print $2; exit}' app/build.gradle.kts)
+          if [ "${GITHUB_REF_NAME}" != "v${VERSION_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match versionName ${VERSION_NAME} in app/build.gradle.kts."
+            exit 1
+          fi
 
       - name: Set up JDK 21
         uses: actions/setup-java@3a4f6e1af504cf6a31855fa899c6aa5355ba6c12 # v4.7.0
@@ -46,8 +60,17 @@ jobs:
             exit 1
           fi
 
-      - name: Run API 101 Check, Unit Tests & Debug APK
-        run: ./gradlew --no-configuration-cache :app:verifyApi101Core test assembleDebug
+      - name: Run API 101 Check, Unit Tests, Lint & Debug APK
+        run: ./gradlew --no-configuration-cache :app:verifyApi101Core test lintDebug assembleDebug
+
+      - name: Upload lint report
+        if: failure()
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Build Release APK
         env:
@@ -88,11 +111,13 @@ jobs:
         with:
           name: HFW-apks
           path: dist/*.apk
+          retention-days: 14
 
   release:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -105,9 +130,32 @@ jobs:
           name: HFW-apks
           path: dist
 
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        run: |
+          # Uses the "## [x.y.z]" section of CHANGELOG.md; falls back to generated notes if there is none.
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ -f CHANGELOG.md ]; then
+            awk -v v="$VERSION" '
+              $0 ~ "^## \\[" v "\\]" { found = 1; next }
+              found && /^## \[/ { exit }
+              found && /^\[[^]]+\]: / { next }
+              found { print }
+            ' CHANGELOG.md > release_notes.md
+          else
+            : > release_notes.md
+          fi
+          if grep -q '[^[:space:]]' release_notes.md; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish GitHub Release on Tag
         uses: softprops/action-gh-release@c062e08bd532815e2082a85e87e3ef29c3e6d191 # v2.0.8
         with:
-          files: dist/*.apk
+          # Only the release APK is published; the debug APK stays a workflow artifact.
+          files: dist/*-release.apk
           name: HFW ${{ github.ref_name }}
-          generate_release_notes: true
+          body_path: ${{ steps.notes.outputs.has_notes == 'true' && 'release_notes.md' || '' }}
+          generate_release_notes: ${{ steps.notes.outputs.has_notes != 'true' }}

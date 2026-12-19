@@ -108,12 +108,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * The system splash is not animated here. The intro draws the same picture itself (background and lettering at the
-     * spot read from the splash), and once that is on screen the system splash is removed without anyone noticing.
-     * The intro then moves the lettering to its place.
-     */
-    @RequiresApi(31)
     /** Leaving the app (home, another app) is where a waiting icon switch goes unseen; a rotation is not leaving. */
     override fun onStop() {
         super.onStop()
@@ -123,6 +117,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * The system splash is not animated here. The intro draws the same picture itself (background and lettering at the
+     * spot read from the splash), and once that is on screen the system splash is removed without anyone noticing.
+     * The intro then moves the lettering to its place.
+     */
+    @RequiresApi(31)
     private fun handOffSplash(splash: android.window.SplashScreenView, handoff: SplashHandoff) {
         var removed = false
         fun remove() {
