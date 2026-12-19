@@ -116,6 +116,7 @@ fun AppHeader(
                         fontSize = 40.sp,
                         color = cs.primary,
                         alignStart = true,
+                        bold = 0f, // thin and fine
                     )
                 } else {
                     Text(

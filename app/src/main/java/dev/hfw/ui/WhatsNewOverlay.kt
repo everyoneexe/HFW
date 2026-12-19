@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -110,6 +111,8 @@ fun WhatsNewOverlay(vm: HfwViewModel, handoff: SplashHandoff?) {
                         .graphicsLayer { alpha = cardAlpha }
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(28.dp)),
                 )
+                // The card is not a Surface, so say which colour its text has (the default is dark, lost on a dark card).
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
                 Column(Modifier.padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     // The lettering is not part of the faded card, so it can fly in over the splash first.
                     Box(Modifier.padding(top = 28.dp).onGloballyPositioned { handoff?.target = it.boundsInWindow() }) {
@@ -147,6 +150,7 @@ fun WhatsNewOverlay(vm: HfwViewModel, handoff: SplashHandoff?) {
                             Text(stringResource(R.string.whatsnew_got_it))
                         }
                     }
+                }
                 }
             }
         }

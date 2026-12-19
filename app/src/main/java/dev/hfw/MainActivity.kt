@@ -117,7 +117,10 @@ class MainActivity : ComponentActivity() {
     /** Leaving the app (home, another app) is where a waiting icon switch goes unseen; a rotation is not leaving. */
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) vm.applyPendingIcon()
+        if (!isChangingConfigurations) {
+            vm.applyPendingIcon()
+            vm.endFullNameSession()
+        }
     }
 
     private fun handOffSplash(splash: android.window.SplashScreenView, handoff: SplashHandoff) {

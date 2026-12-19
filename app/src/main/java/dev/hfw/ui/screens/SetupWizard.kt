@@ -601,6 +601,8 @@ internal fun HandwrittenTitle(
     fontSize: TextUnit = 44.sp,
     color: Color = MaterialTheme.colorScheme.onSurface,
     alignStart: Boolean = false,
+    /** Extra stroke around every letter as a share of the font size; 0 keeps the face as thin as it is drawn. */
+    bold: Float = HAND_BOLD,
 ) {
     if (!text.all { it.code < 0x250 || !it.isLetter() }) {
         Text(
@@ -633,7 +635,7 @@ internal fun HandwrittenTitle(
                 strokeCap = android.graphics.Paint.Cap.ROUND
             }
         }
-        val boldPx = sizePx * HAND_BOLD
+        val boldPx = sizePx * bold
         val width = with(density) { glyphs.widthPx.toDp() }
         val height = with(density) { glyphs.heightPx.toDp() }
         Canvas(Modifier.size(width, height).semantics { contentDescription = text }) {
@@ -641,6 +643,7 @@ internal fun HandwrittenTitle(
             val t = progress.value * (glyphs.letters.size + overlap)
             fillPaint.color = color.toArgb()
             fillPaint.strokeWidth = boldPx
+            fillPaint.style = if (boldPx > 0f) android.graphics.Paint.Style.FILL_AND_STROKE else android.graphics.Paint.Style.FILL
             drawIntoCanvas { canvas ->
                 val native = canvas.nativeCanvas
                 glyphs.letters.forEachIndexed { i, letter ->

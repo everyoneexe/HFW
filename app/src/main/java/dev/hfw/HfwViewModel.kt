@@ -170,16 +170,27 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     private var _reduce by mutableStateOf(prefs.reduceMotion)
     private var _fullNameUnlocked by mutableStateOf(prefs.fullNameUnlocked)
     private var _fullNameOn by mutableStateOf(prefs.fullNameUnlocked && prefs.fullNameOn)
+    /** Only until the app is left: the name shows although the switch is off. Never saved. */
+    private var fullNameSession by mutableStateOf(false)
     /** The hidden "show full name" setting exists (the title was tapped enough times once). */
     val fullNameUnlocked: Boolean get() = _fullNameUnlocked
-    /** The home title shows the full name, handwritten, instead of the short one. */
+    /** The switch: the home title shows the full name, handwritten, every time. */
     var fullNameOn: Boolean
         get() = _fullNameOn
         set(v) {
             _fullNameOn = v
             prefs.fullNameOn = v
-            if (v && !_fullNameUnlocked) { _fullNameUnlocked = true; prefs.fullNameUnlocked = true }
+            if (!v) fullNameSession = false
         }
+    /** What the home title shows right now: the switch, or the one-time reveal of this visit. */
+    val fullNameShown: Boolean get() = _fullNameOn || fullNameSession
+    /** The title was tapped enough: the setting appears and the name shows for this visit only (the switch stays off). */
+    fun revealFullName() {
+        if (!_fullNameUnlocked) { _fullNameUnlocked = true; prefs.fullNameUnlocked = true }
+        fullNameSession = true
+    }
+    /** Called when the app is left: a reveal that was not kept with the switch ends here. */
+    fun endFullNameSession() { fullNameSession = false }
     var reduceMotion: Boolean get() = _reduce; set(v) { _reduce = v; prefs.reduceMotion = v }
     private var _navStyle by mutableStateOf(prefs.navStyle)
     var navStyle: Int get() = _navStyle; set(v) { _navStyle = v; prefs.navStyle = v }
