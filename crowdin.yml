@@ -2,7 +2,8 @@ preserve_hierarchy: true
 files:
   - source: /app/src/main/res/values/strings.xml
     translation: /app/src/main/res/values-%android_code%/strings.xml
+    # Export only translated strings; Android falls back to the default (English) resources for the rest.
     skip_untranslated_files: true
-    languages_mapping:
-      android_code:
-        tr: tr
+    skip_untranslated_strings: true
+    # Keep existing translations (marked unapproved) when a source string is only reworded.
+    update_option: update_as_unapproved

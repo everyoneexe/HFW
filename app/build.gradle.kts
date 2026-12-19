@@ -46,6 +46,11 @@ android {
         generateLocaleConfig = true
     }
 
+    lint {
+        // Crowdin exports only translated strings; missing ones fall back to the default resources.
+        disable += "MissingTranslation"
+    }
+
     val customKeystore = (System.getenv("HFW_KEYSTORE")?.takeIf { it.isNotEmpty() }
         ?: System.getenv("FADALIAS_KEYSTORE")?.takeIf { it.isNotEmpty() })
         ?.takeIf { file(it).exists() }
