@@ -6,3 +6,9 @@ files:
     languages_mapping:
       android_code:
         tr: tr
+  - source: /app/src/main/res/values/icon_names.xml
+    translation: /app/src/main/res/values-%android_code%/icon_names.xml
+    skip_untranslated_files: true
+    languages_mapping:
+      android_code:
+        tr: tr

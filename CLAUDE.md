@@ -23,16 +23,16 @@ This is an Xposed module that hooks `system_server`. Every code path runs inside
 
 ## Layout
 
-- `app/src/main`: UI, state and the shared module core. It must compile against libxposed API 101 only.
+- `app/src/main`: UI, state and the shared module core. Hook-facing code must compile against libxposed API 101 only.
 - `app/src/api101`, `app/src/api102`: the API-specific module entry points. 102 adds hot reload.
-- Nothing from API 102 may leak into `main`. `:app:verifyApi101Core` enforces this.
+- `:app:verifyApi101Core` compiles `core/`, `state/`, `Identity.kt`, `DurableFiles.kt` and `src/api101` against API 101 only. It does not cover `ui/` or the rest of `main`, so do not import API 102 classes from any `main` source outside the API-gated entry points.
 - `sepolicy-module/` is bundled as `app/src/main/assets/hfw_sepolicy.zip`.
 
 ## Conventions
 
 - Kotlin, Jetpack Compose, Material 3.
 - Everything in the repository is in English: code, comments, commit messages and documentation. No emojis.
-- User-facing text goes in `res/values/strings.xml`. Crowdin reads only that file; translations are managed there.
+- User-facing text goes in `res/values/strings.xml`. Background icon names are the generated exception in `res/values/icon_names.xml` (owned by `scripts/gen_icons.py`); Crowdin reads both files and translations are managed there.
 - `res/values/private_strings.xml` is intentionally outside `strings.xml`. Leave its strings where they are.
 - Run `./scripts/pack-sepolicy.sh` after editing `sepolicy-module/`. CI enforces zip freshness.
 - Run `python3 scripts/gen_icons.py` after editing `BACKGROUNDS` in that script.

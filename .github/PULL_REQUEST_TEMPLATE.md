@@ -11,6 +11,6 @@
 - [ ] Core check and unit tests pass (`./gradlew :app:verifyApi101Core :app:testDebugUnitTest`)
 - [ ] Builds without errors (`./gradlew assembleDebug`)
 - [ ] SELinux zip is up to date (ran `./scripts/pack-sepolicy.sh` if needed)
-- [ ] New user-facing strings added to `res/values/strings.xml`
+- [ ] New user-facing strings added to `res/values/strings.xml` (background icon names are generated into `res/values/icon_names.xml` by `scripts/gen_icons.py`)
 - [ ] `CHANGELOG.md` updated (and `ui/WhatsNew.kt` if the change is user-visible)
 - [ ] No performance regressions in hook code paths
