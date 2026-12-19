@@ -1035,11 +1035,16 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Leaves the wizard without applying anything that was not already applied live (theme). */
     fun skipSetup() {
-        markWhatsNewSeen()
         if (SETUP_DEMO) { endSetupDemo(); return }
+        markWhatsNewSeen()
         endSetupPlay()
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { prefs.setupDone = true }
+            val saved = withContext(Dispatchers.IO) { prefs.saveSetupDone(true) }
+            if (!saved) {
+                _messages.trySend(R.string.msg_save_failed)
+                setupSaveFailed = true
+                return@launch
+            }
             setupPending = false
             setupReplay = false
         }
@@ -1123,12 +1128,16 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Applies the wizard's choices in one go. "Setup done" is written only after the hide rules were saved, so a failed
-     * save leaves a wizard that can be finished again. The launcher icon goes last and only waits to be switched on.
+     * save leaves a wizard that can be finished again. The launcher icon is queued right away and only waits to be
+     * switched on; it is dropped again if the save fails.
      */
     fun completeSetup(c: SetupChoices) {
-        if (SETUP_DEMO) { markWhatsNewSeen(); endSetupDemo(); return }
+        if (SETUP_DEMO) { endSetupDemo(); return }
         if (completing) return
         completing = true
+        // Queued before the coroutine suspends, so a stop during the save still finds the waiting icon.
+        val previousIcon = _pendingIcon
+        c.icon?.let { queueAppIcon(it) }
         viewModelScope.launch {
             try {
                 if (c.network != networkAccess) chooseNetworkAccess(c.network)
@@ -1141,18 +1150,23 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     val saved = withContext(Dispatchers.IO) { apply(ops) }
                     if (!saved) {
                         // Nothing is marked as done: the wizard stays open and finishing can be tried again.
+                        restorePendingIcon(previousIcon)
                         setupSaveFailed = true
                         return@launch
                     }
                 }
+                val markerSaved = withContext(Dispatchers.IO) { prefs.saveSetupDone(true) }
+                if (!markerSaved) {
+                    restorePendingIcon(previousIcon)
+                    _messages.trySend(R.string.msg_save_failed)
+                    setupSaveFailed = true
+                    return@launch
+                }
                 endSetupPlay()
                 markWhatsNewSeen()
-                withContext(Dispatchers.IO) { prefs.setupDone = true }
                 setupPending = false
                 setupReplay = false
-                if (Caps.hide && dev.hfw.state.HideCategory.active(c.categories)) scanCategories()
-                // The launcher icon waits until the app is left (see applyPendingIcon): switching it restarts the app.
-                c.icon?.let { queueAppIcon(it) }
+                if (Caps.hide) scanCategories()
             } finally {
                 completing = false
             }
@@ -1583,6 +1597,11 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     fun queueAppIcon(icon: AppIcon) {
         _pendingIcon = icon.takeIf { it.id != _appIcon.id }
         prefs.pendingIcon = _pendingIcon?.id ?: ""
+    }
+
+    private fun restorePendingIcon(previous: AppIcon?) {
+        _pendingIcon = previous
+        prefs.pendingIcon = previous?.id ?: ""
     }
 
     /** Switches on the waiting icon. Called when the app is left, where the restart it causes cannot be seen. */

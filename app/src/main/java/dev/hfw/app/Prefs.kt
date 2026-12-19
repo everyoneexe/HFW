@@ -127,6 +127,9 @@ class Prefs(ctx: Context) {
     var setupDone: Boolean
         get() = sp.getBoolean("setupDone", false)
         set(v) { sp.edit().putBoolean("setupDone", v).commit() }
+
+    /** Writes the setup marker and reports whether Android persisted it. */
+    fun saveSetupDone(value: Boolean): Boolean = sp.edit().putBoolean("setupDone", value).commit()
     /** Launcher icon picked in the wizard that is applied when the app is left (switching it restarts the app); empty = none. */
     var pendingIcon: String
         get() = sp.getString("pendingIcon", "")!!
