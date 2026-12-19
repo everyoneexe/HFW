@@ -32,7 +32,7 @@ This is an Xposed module that hooks `system_server`. Every code path runs inside
 
 - Kotlin, Jetpack Compose, Material 3.
 - Everything in the repository is in English: code, comments, commit messages and documentation. No emojis.
-- User-facing text goes in `res/values/strings.xml`. Background icon names are the generated exception in `res/values/icon_names.xml` (owned by `scripts/gen_icons.py`); Crowdin reads both files and translations are managed there.
+- User-facing text goes in `res/values/strings.xml`. The launcher icon names (backgrounds and mark labels) are the generated exception in `res/values/icon_names.xml` (owned by `scripts/gen_icons.py`); Crowdin reads both files and translations are managed there.
 - `res/values/private_strings.xml` is intentionally outside `strings.xml`. Leave its strings where they are.
 - Run `./scripts/pack-sepolicy.sh` after editing `sepolicy-module/`. CI enforces zip freshness.
 - Run `python3 scripts/gen_icons.py` after editing `BACKGROUNDS` in that script.
