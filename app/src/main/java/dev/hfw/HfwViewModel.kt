@@ -94,15 +94,19 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var refreshing by mutableStateOf(false)
 
     // A channel, not a shared flow: a message sent before the UI starts collecting (e.g. a failed first load) waits for it instead of being dropped.
-    private val _messages = Channel<Int>(Channel.BUFFERED)
+    data class Message(val res: Int, val args: Array<out Any> = emptyArray())
+    private val _messages = Channel<Message>(Channel.BUFFERED)
     /** String resource ids to show once (snackbar). */
-    val messages: Flow<Int> get() = _messages.receiveAsFlow()
+    val messages: Flow<Message> get() = _messages.receiveAsFlow()
+    private fun msg(res: Int, vararg args: Any) { _messages.trySend(Message(res, args)) }
 
     // ---- live status ---------------------------------------------------------------
     var link by mutableStateOf(Syncer.Link.UNKNOWN); private set
     var hookVersion by mutableStateOf(0); private set
     var hookApi by mutableStateOf(0); private set
     var reloadState by mutableStateOf(""); private set
+    /** The launcher missed the last hide/show change: its own app list is out of date until it is restarted. */
+    var launcherStale by mutableStateOf(false); private set
     var hooksOk by mutableStateOf(0); private set
     /** Epoch ms when the module's hooks were installed in this boot's system_server; 0 when unknown or unreachable. */
     var hookLoadedAt by mutableStateOf(0L); private set
@@ -235,6 +239,11 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     var autoHideCategories: Int
         get() { changes; return store.state.autoHideCategories }
         set(v) { apply(listOf(Op.Auto(null, null, autoHideCategories = withSystemBit(v)))); scanCategories() }
+    var autoRestartLauncher: Boolean
+        get() { changes; return store.state.autoRestartLauncher }
+        set(v) { apply(listOf(Op.Auto(null, null, autoRestartLauncher = v))) }
+    /** True after a hide/show change when auto-restart is off; cleared by manual restart or the next refresh. */
+    var launcherNeedsRestart by mutableStateOf(false); private set
 
     /** Category hiding reaches built-in system apps only while "Show system apps" is on; the hook reads that from this bit. */
     private fun withSystemBit(v: Int): Int = when {
@@ -363,6 +372,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch { syncer.hookApi.collect { hookApi = it; updateUpdateState() } }
         viewModelScope.launch { syncer.reload.collect { reloadState = it; updateUpdateState() } }
+        viewModelScope.launch { syncer.launcherStale.collect { launcherStale = it } }
         viewModelScope.launch { syncer.hookApps.collect { scheduleRebuild(); updateIconHealth() } }
         viewModelScope.launch { syncer.hookUserApps.collect { scheduleRebuild(); updateIconHealth() } }
         viewModelScope.launch { syncer.overlayBlocked.collect { overlayBlocked = it; updateIconHealth() } }
@@ -372,7 +382,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { syncer.sepolicyPendingVersion.collect { sepolicyPendingVersion = it; updateIconHealth() } }
         viewModelScope.launch { LegacyIconHealth.heartbeats.collect { legacyHeartbeat = it; updateLegacyIconHealth() } }
         viewModelScope.launch { while (true) { delay(15_000L); updateLegacyIconHealth() } }
-        viewModelScope.launch { syncer.reverted.collect { if (it > 0) _messages.trySend(R.string.msg_reverted) } }
+        viewModelScope.launch { syncer.reverted.collect { if (it > 0) msg(R.string.msg_reverted) } }
         refresh()
     }
 
@@ -532,7 +542,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 scanCategories()
             } catch (_: Throwable) {
                 // Keep the UI responsive and say so: without this the first load would stay on the loading state for good.
-                _messages.trySend(R.string.msg_refresh_failed)
+                msg(R.string.msg_refresh_failed)
                 loaded = true
             } finally {
                 refreshing = false
@@ -713,11 +723,12 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
         val batch = ops.distinct()
         clearSelection()
-        if (batch.isEmpty()) { _messages.trySend(R.string.msg_bulk_nothing); return }
+        if (batch.isEmpty()) { msg(R.string.msg_bulk_nothing); return }
         if (apply(batch, extraIcons = extraIcons)) {
             if (action == BulkAction.RESET_ICON || action == BulkAction.RESET_ALL) untagPackIcons(items)
             touched.take(5).forEach { (kind, item) -> log(kind, item) }
-            _messages.trySend(R.string.msg_bulk_done)
+            if ((action == BulkAction.HIDE || action == BulkAction.SHOW) && !store.state.autoRestartLauncher) launcherNeedsRestart = true
+            msg(R.string.msg_bulk_done)
         }
     }
 
@@ -748,7 +759,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         fromScan: Boolean = false,
     ): Boolean {
         val ok = store.apply(ops, icon, extraIcons)
-        if (!ok) _messages.trySend(R.string.msg_save_failed) else syncer.syncAsync()
+        if (!ok) msg(R.string.msg_save_failed) else syncer.syncAsync()
         if (ok && !fromScan) {
             // A hide or show the person asks for is theirs from now on, even where it matches what a category scan wrote.
             val own = prefs.playHides
@@ -766,6 +777,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             .shouldHide(item.pkg, item.userId, item.isModule, item.categoryMask)
         if (apply(listOf(Op.Hide(item.userId, item.pkg, if (hidden == default) null else hidden), Op.HideScope(item.userId, item.pkg, null)))) {
             log(if (hidden) ActivityKind.HIDDEN else ActivityKind.UNHIDDEN, item)
+            if (!store.state.autoRestartLauncher) launcherNeedsRestart = true
         }
     }
 
@@ -780,7 +792,9 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setHideScope(item: AppItem, mask: Int?) {
-        apply(listOf(Op.HideScope(item.userId, item.pkg, mask)))
+        if (apply(listOf(Op.HideScope(item.userId, item.pkg, mask)))) {
+            if (!store.state.autoRestartLauncher) launcherNeedsRestart = true
+        }
     }
 
     fun toggleHideScope(item: AppItem, flag: Int) {
@@ -866,7 +880,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 apply(ops, extraIcons = icons)
             }
             when (applied) {
-                null -> _messages.trySend(R.string.msg_icon_unreadable)
+                null -> msg(R.string.msg_icon_unreadable)
                 true -> {
                     untagPackIcons(list)
                     log(ActivityKind.ICON_CHANGED, item)
@@ -1198,7 +1212,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         val ctx = getApplication<Application>()
         if (!dev.hfw.app.UpdateInstaller.mayInstall(ctx)) {
             dev.hfw.app.UpdateInstaller.openInstallPermission(ctx)
-            _messages.trySend(R.string.update_allow_install)
+            msg(R.string.update_allow_install)
             return
         }
         updateJob = viewModelScope.launch {
@@ -1213,13 +1227,13 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             val asset = found.apk
             if (asset == null) {
                 appUpdate = available
-                _messages.trySend(R.string.update_no_apk)
+                msg(R.string.update_no_apk)
                 return@launch
             }
             if (asset.sha256 == null) {
                 // The release has an APK but no verifiable digest: offer the release page instead of downloading unverified bytes.
                 appUpdate = available
-                _messages.trySend(R.string.update_no_digest)
+                msg(R.string.update_no_digest)
                 return@launch
             }
             appUpdate = AppUpdate.Downloading(0)
@@ -1440,7 +1454,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             packProgress = null
             packPlan = null
             watchOverlay()
-            _messages.trySend(if (failed == 0) R.string.msg_pack_done else R.string.msg_pack_partial)
+            msg(if (failed == 0) R.string.msg_pack_done else R.string.msg_pack_partial)
         }
     }
 
@@ -1476,7 +1490,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             prefs.packIcons = tags
             packProgress = null
             packPlan = null
-            _messages.trySend(if (failed == 0) R.string.msg_pack_removed else R.string.msg_pack_partial)
+            msg(if (failed == 0) R.string.msg_pack_removed else R.string.msg_pack_partial)
         }
     }
 
@@ -1521,7 +1535,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     fgBmp?.recycle(); bgBmp?.recycle(); monoBmp?.recycle()
                 }
             }
-            if (png == null) { _messages.trySend(R.string.msg_icon_unreadable); return@withLock }
+            if (png == null) { msg(R.string.msg_icon_unreadable); return@withLock }
             // One batch for every profile, like setIconFromUri: either all of them change or none does.
             val ops = ArrayList<Op>()
             val icons = ArrayList<Pair<String, ByteArray>>()
@@ -1671,12 +1685,26 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Asks the hook to re-apply and re-announce every customized package, rebuilding overlays too. */
+    fun pollLauncherStatus() = syncer.refreshStatusAsync()
+
+    /** Force-stops the launcher through the hook so it rebuilds its app list; the system starts it again at once. */
+    fun restartLauncher() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = sv.client.restartLauncher(android.os.Process.myUid() / 100_000)
+            launcherNeedsRestart = false
+            msg(if (ok) R.string.msg_launcher_restarted else R.string.msg_launcher_restart_failed)
+            delay(1500)
+            syncer.refreshStatusAsync()
+        }
+    }
+
     fun refreshLaunchers() {
-        val pkgs = store.state.apps.keys.toList() +
+        val pkgs = (store.state.apps.keys.toList() +
             store.state.hide.values.flatMap { it.keys } +
+            store.state.hideScopes.values.flatMap { it.keys } +
             store.state.labels.values.flatMap { it.keys } +
-            store.state.icons.values.flatMap { it.keys }
-        if (apply(listOf(Op.Refresh(pkgs.distinct(), true)))) { _messages.trySend(R.string.msg_refresh_sent); watchOverlay() }
+            store.state.icons.values.flatMap { it.keys }).distinct()
+        if (apply(listOf(Op.Refresh(pkgs, true)))) { launcherNeedsRestart = false; msg(R.string.msg_refresh_sent, pkgs.size); watchOverlay() }
     }
 
     /** Overlay building happens asynchronously in system_server: poll its ledger for a few seconds. */
@@ -1713,7 +1741,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     } ?: ExportResult(ExportFailure.IO)
                 }.getOrDefault(ExportResult(ExportFailure.IO))
             }
-            _messages.trySend(
+            msg(
                 when (result.failure) {
                     null -> R.string.msg_backup_exported
                     ExportFailure.TOO_MANY_ENTRIES -> R.string.msg_backup_export_too_many
@@ -1736,7 +1764,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 }.getOrDefault(ImportResult(ImportFailure.NOT_A_BACKUP))
             }
             if (result.ok) refresh()
-            _messages.trySend(
+            msg(
                 when (result.failure) {
                     null -> if (result.droppedIcons > 0) R.string.msg_backup_imported_partial else R.string.msg_backup_imported
                     ImportFailure.NOT_A_BACKUP -> R.string.msg_backup_import_failed

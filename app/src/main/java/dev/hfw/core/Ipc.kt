@@ -76,6 +76,10 @@ internal object Ipc {
                     reply(param, JSONObject().put("pkg", pkg ?: "").toString())
                 }
             }
+            cmd.startsWith("launcher.restart:") -> {
+                val uid = cmd.removePrefix("launcher.restart:").toIntOrNull()
+                if (uid == null || uid < 0 || uid > Limits.MAX_USER_ID) reject(param) else reply(param, restartLauncher(impl, uid))
+            }
             cmd == "reload" -> {
                 synchronized(Coordinator.stateMutationLock) {
                     StateStore.load()
@@ -303,6 +307,28 @@ internal object Ipc {
         }
     }
 
+    /**
+     * Force-stops the default launcher of [uid]. The launcher keeps its own copy of the app list and rebuilds it from the
+     * live queries when it starts again, which repairs a list that missed a hide/show signal. The system starts the home
+     * app again right away. Runs off the caller's binder transaction so the system identity applies.
+     */
+    private fun restartLauncher(impl: Any?, uid: Int): String {
+        val pkg = resolveLauncher(impl, uid)
+        val reply = JSONObject().put("pkg", pkg ?: "")
+        if (pkg == null || pkg == "android" || pkg == Identity.PACKAGE) return reply.put("ok", false).toString()
+        val ctx = Runtime.contextOf(impl) ?: return reply.put("ok", false).toString()
+        HealthLog.event("restarting launcher $pkg (user $uid)")
+        Work.execute {
+            runCatching {
+                val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE)
+                if (am != null) Runtime.be().callMethod(am, "forceStopPackageAsUser", pkg, uid)
+            }.onFailure { HealthLog.event("launcher restart failed: ${it.javaClass.simpleName}: ${it.message}") }
+            launcherCache.remove(uid)
+        }
+        Notifier.clearStale()
+        return reply.put("ok", true).toString()
+    }
+
     fun ping(): String = JSONObject().apply {
         put("proto", Identity.PROTOCOL)
         put("schema", Identity.SCHEMA)
@@ -348,5 +374,6 @@ internal object Ipc {
         put("explicitHides", StateStore.snapshot.explicitHideCount)
         put("modules", ModuleCache.getDetectedModulePackages().size)
         put("moduleWarmupRejections", ModuleCache.asyncWarmupRejectionCount())
+        put("launcherSync", Notifier.launcherSyncJson())
     }.toString()
 }
