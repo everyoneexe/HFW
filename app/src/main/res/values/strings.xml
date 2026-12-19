@@ -558,7 +558,7 @@
     <string name="wiz_status_icons_legacy_detail">Add your launcher and Settings to the module scope, then restart them.</string>
     <string name="wiz_status_scope">Module scope</string>
     <string name="wiz_net_title">Use the internet?</string>
-    <string name="wiz_net_sub">Only Google Play is contacted, for exact app categories. Update checks stay a separate switch in Settings.</string>
+    <string name="wiz_net_sub">During setup only Google Play is contacted, for exact app categories. Finishing with Allow lets update checks reach GitHub too if they are already on in Settings.</string>
     <string name="wiz_net_yes">Allow</string>
     <string name="wiz_net_no">Not now</string>
     <string name="wiz_back">Back</string>

@@ -146,6 +146,42 @@ class PlayCategoryBackendTest {
         }
     }
 
+    @Test fun previewFetchUsesOnlyPreviewAuthorityAndDoesNotLeakIntoRegularReads() {
+        val dir = Files.createTempDirectory("hfw-play-preview").toFile()
+        try {
+            val file = File(dir, "categories.json")
+            var previewAllowed = true
+            var regularAllowed = false
+            val requests = mutableListOf<List<String>>()
+            val backend = PlayCategoryBackend(
+                file,
+                enabled = { regularAllowed },
+                previewEnabled = { previewAllowed },
+                details = { names ->
+                    requests += names
+                    listOf(app("com.example.social", "Social"))
+                },
+            )
+            val previewResult = runBlocking { backend.categories(listOf("com.example.social"), preview = true) }
+            assertEquals(HideCategory.SOCIAL, previewResult["com.example.social"])
+            assertFalse("preview must not persist its results", file.exists())
+            assertTrue("regular call must not reuse preview results", categories(backend, listOf("com.example.social")).isEmpty())
+            assertEquals(1, requests.size)
+            // A second preview request is served from the in-memory preview map, not the network.
+            assertEquals(HideCategory.SOCIAL, runBlocking { backend.categories(listOf("com.example.social"), preview = true) }["com.example.social"])
+            assertEquals(1, requests.size)
+
+            // A fresh offline backend cannot see the preview result; only real network access can authorize a fetch.
+            val offline = PlayCategoryBackend(file, enabled = { false }, details = { error("offline network") })
+            assertTrue(categories(offline, listOf("com.example.social")).isEmpty())
+            regularAllowed = true
+            assertEquals(HideCategory.SOCIAL, categories(backend, listOf("com.example.social"))["com.example.social"])
+            assertEquals(2, requests.size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun entryCountLimitEvictsOldestAndAllowsOfflineReload() {
         val dir = Files.createTempDirectory("hfw-play-count-limit").toFile()
         try {

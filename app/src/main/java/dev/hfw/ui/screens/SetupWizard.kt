@@ -12,6 +12,8 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import dev.hfw.ui.SplashHandoff
 import dev.hfw.ui.components.ChoiceSegments
+import dev.hfw.ui.components.ProtectedDialog
+import dev.hfw.ui.components.RiskKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -84,6 +86,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -206,6 +209,7 @@ fun SetupWizard(vm: HfwViewModel, handoff: SplashHandoff? = null) {
     val reduce = vm.reduceMotion
     // While the answer is "allow", Google Play categories are looked up in the background so the hide counts are exact.
     LaunchedEffect(netAnswer) { vm.setupPlayLookup(netAnswer == true) }
+    DisposableEffect(Unit) { onDispose { vm.endSetupPreview() } }
     // Messages (such as "could not save") would otherwise wait for the app behind the wizard.
     val toastCtx = LocalContext.current
     LaunchedEffect(Unit) {
@@ -885,6 +889,7 @@ private fun HidePage(
     onNext: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    var confirmHideSelf by remember { mutableStateOf(false) }
     // The app list may still be loading when the page opens: look again for a few seconds.
     val gen = vm.inventoryGen
     val play = vm.setupPlay
@@ -976,7 +981,11 @@ private fun HidePage(
                     selected = hideSelf,
                     compact = false,
                     modifier = Modifier.fillMaxWidth(),
-                ) { tap { onHideSelf(!hideSelf) } }
+                ) {
+                    tap {
+                        if (!hideSelf && !vm.hideSelfWarning) confirmHideSelf = true else onHideSelf(!hideSelf)
+                    }
+                }
                 Text(
                     stringResource(R.string.wiz_hide_self_note),
                     style = MaterialTheme.typography.bodySmall,
@@ -985,6 +994,17 @@ private fun HidePage(
                 )
             }
         }
+    }
+    if (confirmHideSelf) {
+        ProtectedDialog(
+            kind = RiskKind.SELF_HIDE,
+            onCancel = { confirmHideSelf = false },
+            onConfirm = { dontShow ->
+                if (dontShow) vm.hideSelfWarning = true
+                confirmHideSelf = false
+                onHideSelf(true)
+            },
+        )
     }
 }
 

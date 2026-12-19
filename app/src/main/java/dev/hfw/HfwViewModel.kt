@@ -962,15 +962,17 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     fun chooseNetworkAccess(on: Boolean) {
         networkAccess = on
         prefs.networkAccess = on
-        if (!on) {
-            // Turning access off stops what is already running: a download, an update lookup and a category lookup.
-            updateJob?.cancel()
-            scanJob?.cancel()
-            categoryScan = null
-            if (appUpdate is AppUpdate.Checking || appUpdate is AppUpdate.Downloading) appUpdate = AppUpdate.Idle
-        }
+        if (!on) stopNetworkWork()
         if (on && updateCheck) checkForUpdate(auto = true)
         scanCategories()
+    }
+
+    private fun stopNetworkWork() {
+        // Turning access off stops what is already running: a download, an update lookup and a category lookup.
+        updateJob?.cancel()
+        scanJob?.cancel()
+        categoryScan = null
+        if (appUpdate is AppUpdate.Checking || appUpdate is AppUpdate.Downloading) appUpdate = AppUpdate.Idle
     }
 
     var updateCheck by mutableStateOf(prefs.updateCheck); private set
@@ -1061,6 +1063,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             }
             setupPending = false
             setupReplay = false
+            if (Caps.hide) scanCategories()
         }
     }
 
@@ -1092,8 +1095,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Looks the categories up while the person is still choosing what to hide, so the counts are exact. It runs only while
-     * the answer in the wizard is "allow" (the answer itself is saved at the end); the results land in the same cache the
-     * real scan uses afterwards.
+     * the answer in the wizard is "allow" (the answer itself is saved at the end); preview results stay in memory and are
+     * never written to the cache the real scan trusts.
      */
     fun setupPlayLookup(on: Boolean) {
         setupPlayJob?.cancel()
@@ -1116,7 +1119,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 var done = 0
                 setupPlayProgress = 0 to pkgs.size
                 for (chunk in pkgs.chunked(30)) {
-                    found.putAll(withContext(Dispatchers.IO) { sv.playCategories.categories(chunk) })
+                    found.putAll(withContext(Dispatchers.IO) { sv.playCategories.categories(chunk, preview = true) })
                     done += chunk.size
                     setupPlay = HashMap(found)
                     setupPlayProgress = done to pkgs.size
@@ -1131,6 +1134,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun endSetupPreview() = endSetupPlay()
+
     private fun endSetupPlay() {
         setupPlayJob?.cancel()
         setupPlayGen++
@@ -1141,20 +1146,17 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Applies the wizard's choices in one go. "Setup done" is written only after the hide rules were saved, so a failed
-     * save leaves a wizard that can be finished again. The launcher icon is queued right away and only waits to be
-     * switched on; it is dropped again if the save fails.
+     * Applies the wizard's choices in one go. "Setup done" and the network answer are written together only after the
+     * hide rules were saved, so a failed save leaves a wizard that can be finished again. The launcher icon is queued
+     * after all choices are persisted and only waits to be switched on.
      */
     fun completeSetup(c: SetupChoices) {
         if (SETUP_DEMO) { endSetupDemo(); return }
         if (completing) return
         completing = true
-        // Queued before the coroutine suspends, so a stop during the save still finds the waiting icon.
-        val previousIcon = _pendingIcon
-        c.icon?.let { queueAppIcon(it) }
         viewModelScope.launch {
             try {
-                if (c.network != networkAccess) chooseNetworkAccess(c.network)
+                var hideSaved = false
                 if (Caps.hide) {
                     val ownUser = android.os.Process.myUid() / 100_000
                     val ops = ArrayList<Op>()
@@ -1164,23 +1166,31 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                     val saved = withContext(Dispatchers.IO) { apply(ops) }
                     if (!saved) {
                         // Nothing is marked as done: the wizard stays open and finishing can be tried again.
-                        restorePendingIcon(previousIcon)
                         setupSaveFailed = true
                         return@launch
                     }
+                    hideSaved = true
                 }
-                val markerSaved = withContext(Dispatchers.IO) { prefs.saveSetupDone(true) }
-                if (!markerSaved) {
-                    restorePendingIcon(previousIcon)
+                val persisted = withContext(Dispatchers.IO) { prefs.saveSetupCompletion(c.network) }
+                if (!persisted) {
+                    // The hide rules may already be saved: reconcile them even though the marker did not persist.
+                    if (hideSaved) scanCategories()
                     msg(R.string.msg_save_failed)
                     setupSaveFailed = true
                     return@launch
                 }
                 endSetupPlay()
+                val networkChanged = c.network != networkAccess
+                if (networkChanged) {
+                    networkAccess = c.network
+                    if (!c.network) stopNetworkWork()
+                    if (c.network && updateCheck) checkForUpdate(auto = true)
+                }
+                c.icon?.let { queueAppIcon(it) }
                 markWhatsNewSeen()
                 setupPending = false
                 setupReplay = false
-                if (Caps.hide) scanCategories()
+                if (Caps.hide || networkChanged) scanCategories()
             } finally {
                 completing = false
             }
@@ -1595,16 +1605,10 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
      * enable the new one with flag 0 so the system restarts the process cleanly instead of leaving it half-switched.
      */
     fun setAppIcon(icon: AppIcon) {
-        _appIcon = icon
+        // A direct choice replaces any queued one; the queued record is cleared only after the switch succeeds.
         _pendingIcon = null
-        viewModelScope.launch {
-            iconMutex.withLock {
-                withContext(Dispatchers.IO) {
-                    prefs.pendingIcon = ""
-                    switchLauncherAlias(icon, restart = true)
-                }
-            }
-        }
+        prefs.pendingIcon = ""
+        switchAppIcon(icon, expectedPendingId = null)
     }
 
     /** Remembers an icon to switch on later; nothing visible changes now. Picking the current icon clears the wait. */
@@ -1613,15 +1617,28 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         prefs.pendingIcon = _pendingIcon?.id ?: ""
     }
 
-    private fun restorePendingIcon(previous: AppIcon?) {
-        _pendingIcon = previous
-        prefs.pendingIcon = previous?.id ?: ""
-    }
-
     /** Switches on the waiting icon. Called when the app is left, where the restart it causes cannot be seen. */
     fun applyPendingIcon() {
         val icon = _pendingIcon ?: return
-        setAppIcon(icon)
+        switchAppIcon(icon, expectedPendingId = icon.id)
+    }
+
+    private fun switchAppIcon(icon: AppIcon, expectedPendingId: String?) {
+        viewModelScope.launch {
+            iconMutex.withLock {
+                if (expectedPendingId != null && _pendingIcon?.id != expectedPendingId) return@withLock
+                val switched = withContext(Dispatchers.IO) {
+                    runCatching { switchLauncherAlias(icon, restart = true) }.isSuccess.also { ok ->
+                        // Acknowledge only the selection this switch consumed; a newer choice keeps its record.
+                        if (ok && expectedPendingId != null && prefs.pendingIcon == expectedPendingId) prefs.pendingIcon = ""
+                    }
+                }
+                if (switched) {
+                    _appIcon = icon
+                    if (expectedPendingId != null && _pendingIcon?.id == expectedPendingId) _pendingIcon = null
+                }
+            }
+        }
     }
 
     private fun readCurrentIcon(): AppIcon {

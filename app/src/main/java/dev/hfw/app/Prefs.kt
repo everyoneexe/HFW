@@ -130,6 +130,10 @@ class Prefs(ctx: Context) {
 
     /** Writes the setup marker and reports whether Android persisted it. */
     fun saveSetupDone(value: Boolean): Boolean = sp.edit().putBoolean("setupDone", value).commit()
+
+    /** Persists the setup marker and the network answer together; both stay unchanged if the commit fails. */
+    fun saveSetupCompletion(networkAccess: Boolean): Boolean =
+        sp.edit().putBoolean("setupDone", true).putBoolean("networkAccess", networkAccess).commit()
     /** Launcher icon picked in the wizard that is applied when the app is left (switching it restarts the app); empty = none. */
     var pendingIcon: String
         get() = sp.getString("pendingIcon", "")!!
