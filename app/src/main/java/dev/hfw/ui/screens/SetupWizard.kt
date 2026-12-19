@@ -212,8 +212,9 @@ fun SetupWizard(vm: HfwViewModel, handoff: SplashHandoff? = null) {
     DisposableEffect(Unit) { onDispose { vm.endSetupPreview() } }
     // Messages (such as "could not save") would otherwise wait for the app behind the wizard.
     val toastCtx = LocalContext.current
+    val toastRes = androidx.compose.ui.platform.LocalResources.current
     LaunchedEffect(Unit) {
-        vm.messages.collect { m -> android.widget.Toast.makeText(toastCtx, toastCtx.getString(m.res, *m.args), android.widget.Toast.LENGTH_SHORT).show() }
+        vm.messages.collect { m -> android.widget.Toast.makeText(toastCtx, toastRes.getString(m.res, *m.args), android.widget.Toast.LENGTH_SHORT).show() }
     }
     // Saving the hide choices failed: back to the last page, where Finish can be tried again.
     LaunchedEffect(vm.setupSaveFailed) {
