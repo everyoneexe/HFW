@@ -1014,7 +1014,8 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun markWhatsNewSeen() {
-        if (!WHATS_NEW_DEMO) prefs.whatsNewSeen = WhatsNew.latest.number
+        // The write is synchronous (commit), so it runs off the UI thread.
+        if (!WHATS_NEW_DEMO) viewModelScope.launch(Dispatchers.IO) { prefs.whatsNewSeen = WhatsNew.latest.number }
     }
 
     /** True while the wizard runs again from Settings: it starts from the current settings and the Internet page keeps the current answer. */
@@ -1063,18 +1064,26 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     /** Leaves the wizard without applying anything that was not already applied live (theme). */
     fun skipSetup() {
         if (SETUP_DEMO) { endSetupDemo(); return }
+        // Skip and Finish share one guard: only the first of the two runs, so Skip cannot close the wizard while Finish
+        // goes on saving the choices Skip was meant to discard (or the other way round).
+        if (completing) return
+        completing = true
         viewModelScope.launch {
-            val saved = withContext(Dispatchers.IO) { prefs.saveSetupDone(true) }
-            if (!saved) {
-                msg(R.string.msg_save_failed)
-                setupSaveFailed = true
-                return@launch
+            try {
+                val saved = withContext(Dispatchers.IO) { prefs.saveSetupDone(true) }
+                if (!saved) {
+                    msg(R.string.msg_save_failed)
+                    setupSaveFailed = true
+                    return@launch
+                }
+                endSetupPlay()
+                markWhatsNewSeen()
+                setupPending = false
+                setupReplay = false
+                if (Caps.hide) scanCategories()
+            } finally {
+                completing = false
             }
-            endSetupPlay()
-            markWhatsNewSeen()
-            setupPending = false
-            setupReplay = false
-            if (Caps.hide) scanCategories()
         }
     }
 
