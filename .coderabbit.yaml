@@ -42,7 +42,7 @@ reviews:
         Jetpack Compose companion app.
         - Flag work on the main thread (PackageManager queries, file I/O, IPC).
         - Protected and risky package classification must come from state/Limits.kt (Pkg), never be duplicated in UI code.
-        - All user-facing strings must exist in res/values/strings.xml (EN). Turkish translations are managed in Crowdin and are not currently required in the repository.
+        - All user-facing strings must exist in res/values/strings.xml (EN). The one exception is the launcher icon background names, which scripts/gen_icons.py generates into res/values/icon_names.xml; do not ask for them to be duplicated in strings.xml. Crowdin reads both files. Turkish translations are managed in Crowdin and are not currently required in the repository.
     - path: "**/*"
       instructions: |
         Project rules: all code, comments, commit messages, and documentation must be in English. No emojis anywhere.
