@@ -1006,7 +1006,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         get() = store.state.hide[android.os.Process.myUid() / 100_000]?.get(Identity.PACKAGE) == true
 
     /** The "What's new" window: after an update, once. Never while the wizard is due (it marks the release as seen). */
-    var whatsNewOpen by mutableStateOf(!setupPending && (WHATS_NEW_DEMO || WhatsNew.latest.number > prefs.whatsNewSeen)); private set
+    var whatsNewOpen by mutableStateOf(!setupPending && (WHATS_NEW_DEMO || (WhatsNew.current != null && prefs.whatsNewSeenVersion != BuildConfig.VERSION_NAME))); private set
 
     fun dismissWhatsNew() {
         whatsNewOpen = false
@@ -1015,7 +1015,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun markWhatsNewSeen() {
         // The write is synchronous (commit), so it runs off the UI thread.
-        if (!WHATS_NEW_DEMO) viewModelScope.launch(Dispatchers.IO) { prefs.whatsNewSeen = WhatsNew.latest.number }
+        if (!WHATS_NEW_DEMO) viewModelScope.launch(Dispatchers.IO) { prefs.whatsNewSeenVersion = BuildConfig.VERSION_NAME }
     }
 
     /** True while the wizard runs again from Settings: it starts from the current settings and the Internet page keeps the current answer. */

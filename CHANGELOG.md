@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
 ### Added
 - First-run setup wizard, which can be run again from Settings
 - "What's new" window shown after an update
@@ -27,4 +29,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Large state synchronization support
 - English strings polished (grammar, consistency, typography)
 
-[Unreleased]: https://github.com/everyoneexe/HFW/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/everyoneexe/HFW/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/everyoneexe/HFW/compare/v0.1.0...v0.2.0

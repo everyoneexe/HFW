@@ -1,6 +1,7 @@
 package dev.hfw.ui
 
 import androidx.annotation.StringRes
+import dev.hfw.BuildConfig
 import dev.hfw.R
 
 /** One group of lines in a release note, such as "New" or "Fixed". */
@@ -8,16 +9,17 @@ class WhatsNewGroup(@StringRes val title: Int, val items: List<Int>)
 
 /**
  * The notes for one update, written by hand from CHANGELOG.md in plain words (added = New, changed = Improved, fixed =
- * Fixed; internal work such as reviews, lint and dependency updates is left out). [number] only has to grow from release
- * to release: the window opens when the newest number is higher than the one the person has seen, so updates without
- * notes stay quiet and skipped updates show only the newest. The lines live in strings.xml like everything else.
+ * Fixed; internal work such as reviews, lint and dependency updates is left out). [version] is the versionName the notes
+ * belong to: the window opens once when the installed version has notes the person has not seen, so updates without
+ * notes stay quiet and skipped updates show only the notes of the installed version. WhatsNewTest fails when the current
+ * versionName has no notes or no CHANGELOG.md section. The lines live in strings.xml like everything else.
  */
-class WhatsNewRelease(val number: Int, val groups: List<WhatsNewGroup>)
+class WhatsNewRelease(val version: String, val groups: List<WhatsNewGroup>)
 
 object WhatsNew {
     val releases = listOf(
         WhatsNewRelease(
-            number = 1,
+            version = "0.2.0",
             groups = listOf(
                 WhatsNewGroup(
                     R.string.whatsnew_group_new,
@@ -41,5 +43,8 @@ object WhatsNew {
             ),
         ),
     )
-    val latest: WhatsNewRelease get() = releases.maxBy { it.number }
+    /** The notes for the installed version, or null when this version has none. */
+    val current: WhatsNewRelease? get() = releases.firstOrNull { it.version == BuildConfig.VERSION_NAME }
+    /** What the window shows: the installed version's notes (the newest ones in demo mode, where there may be none). */
+    val shown: WhatsNewRelease get() = current ?: releases.first()
 }

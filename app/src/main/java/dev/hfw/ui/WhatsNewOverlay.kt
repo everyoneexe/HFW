@@ -59,7 +59,7 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun WhatsNewOverlay(vm: HfwViewModel, handoff: SplashHandoff?) {
-    val release = WhatsNew.latest
+    val release = WhatsNew.shown
     val reduce = vm.reduceMotion
     val scope = rememberCoroutineScope()
     val enter = remember { Animatable(if (handoff != null || reduce) 1f else 0f) }

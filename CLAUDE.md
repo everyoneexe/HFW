@@ -36,7 +36,7 @@ This is an Xposed module that hooks `system_server`. Every code path runs inside
 - `res/values/private_strings.xml` is intentionally outside `strings.xml`. Leave its strings where they are.
 - Run `./scripts/pack-sepolicy.sh` after editing `sepolicy-module/`. CI enforces zip freshness.
 - Run `python3 scripts/gen_icons.py` after editing `BACKGROUNDS` in that script.
-- When preparing a release, update `CHANGELOG.md` and the notes in `ui/WhatsNew.kt` together.
+- When preparing a release, bump `versionName`, add its `## [x.y.z]` section to `CHANGELOG.md` and its notes to `ui/WhatsNew.kt` (keyed by the same version). `WhatsNewTest` fails if either is missing.
 
 ## Checks before a PR
 

@@ -138,10 +138,10 @@ class Prefs(ctx: Context) {
     var pendingIcon: String
         get() = sp.getString("pendingIcon", "")!!
         set(v) { sp.edit().putString("pendingIcon", v).commit() }
-    /** Number of the newest "What's new" release the person has seen (see WhatsNew). */
-    var whatsNewSeen: Int
-        get() = sp.getInt("whatsNewSeen", 0)
-        set(v) { sp.edit().putInt("whatsNewSeen", v).commit() }
+    /** The versionName whose "What's new" notes the person has seen (see WhatsNew). */
+    var whatsNewSeenVersion: String
+        get() = sp.getString("whatsNewSeenVersion", "") ?: ""
+        set(v) { sp.edit().putString("whatsNewSeenVersion", v).commit() }
     /** Hidden feature: the setting row exists once the title was tapped enough times; the switch shows the full name. */
     var fullNameUnlocked: Boolean
         get() = sp.getBoolean("fullNameUnlocked", false)
