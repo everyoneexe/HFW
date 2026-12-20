@@ -1035,7 +1035,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
     val shownDynamicColor: Boolean get() = demoDynamicColor ?: dynamicColor
     fun chooseSetupTheme(mode: ThemeMode) { if (SETUP_DEMO) demoThemeMode = mode else themeMode = mode }
     fun chooseSetupDynamic(on: Boolean) { if (SETUP_DEMO) demoDynamicColor = on else dynamicColor = on }
-    private var demoPalette by mutableStateOf<Int?>(if (SETUP_DEMO) 0 else null)
+    private var demoPalette by mutableStateOf<Int?>(if (SETUP_DEMO) dev.hfw.ui.theme.Palettes.DEFAULT else null)
     private var demoCustomColor by mutableStateOf<Int?>(if (SETUP_DEMO) 0xFF4F7CAC.toInt() else null)
     private var demoAmoled by mutableStateOf<Boolean?>(if (SETUP_DEMO) true else null)
     val shownPalette: Int get() = demoPalette ?: palette

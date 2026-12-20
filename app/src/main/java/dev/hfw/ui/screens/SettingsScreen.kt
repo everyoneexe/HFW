@@ -1191,9 +1191,9 @@ private fun PaletteRow(vm: HfwViewModel) {
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
             ) {
-                items(dev.hfw.ui.theme.Palettes.list.size) { i ->
+                items(dev.hfw.ui.theme.Palettes.displayOrder) { i ->
                     val p = dev.hfw.ui.theme.Palettes.list[i]
-                    Swatch(dev.hfw.ui.theme.Palettes.swatch(p), vm.palette == i && palettesInUse, true, stringResource(p.nameRes)) { vm.palette = i; vm.dynamicColor = false }
+                    Swatch(dev.hfw.ui.theme.Palettes.swatch(p), vm.palette == i && palettesInUse, true, stringResource(p.nameRes), colors = p.swatchColors) { vm.palette = i; vm.dynamicColor = false }
                 }
                 item {
                     val custom = dev.hfw.ui.theme.Palettes.fromColor(vm.customColor)
@@ -1224,13 +1224,14 @@ internal fun Swatch(
     enabled: Boolean,
     description: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    colors: List<Color>? = null,
     onClick: () -> Unit,
 ) {
     androidx.compose.foundation.layout.Box(
         Modifier
             .size(40.dp)
             .clip(androidx.compose.foundation.shape.CircleShape)
-            .background(color)
+            .background(if (colors != null) androidx.compose.ui.graphics.Brush.linearGradient(colors) else androidx.compose.ui.graphics.SolidColor(color))
             .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, androidx.compose.foundation.shape.CircleShape) else Modifier)
             .semantics {
                 contentDescription = description

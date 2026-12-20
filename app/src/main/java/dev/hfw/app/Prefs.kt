@@ -70,7 +70,7 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("customColor", 0xFF4F7CAC.toInt())
         set(v) = sp.edit().putInt("customColor", v).apply()
     var palette: Int
-        get() = sp.getInt("palette", 0)
+        get() = sp.getInt("palette", dev.hfw.ui.theme.Palettes.DEFAULT)
         set(v) = sp.edit().putInt("palette", v).apply()
     var reduceMotion: Boolean
         get() = sp.getBoolean("reduceMotion", false)

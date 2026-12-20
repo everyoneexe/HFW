@@ -16,7 +16,13 @@ data class Palette(
     /** 0 = fully neutral, 1 = fully colored */
     val sat: Float = 1f,
     /** If given, the tertiary (accent) color uses this hue and is vivid */
-    val tertiaryHue: Float? = null
+    val tertiaryHue: Float? = null,
+    /** If given, the secondary color uses this hue instead of the default (main hue + 25). */
+    val secondaryHue: Float? = null,
+    /** If given, overrides the saturation of the tertiary color (otherwise vivid when [tertiaryHue] is set). */
+    val tertiarySat: Float? = null,
+    /** If given, the picker swatch shows these colors as a gradient instead of one color. */
+    val swatchColors: List<Color>? = null
 )
 
 object Palettes {
@@ -32,8 +38,19 @@ object Palettes {
         Palette(R.string.pal_lavender, 265f),
         Palette(R.string.pal_night, 235f, 0.7f),
         Palette(R.string.pal_nothing, 0f, 0f, 4f),
-        Palette(R.string.pal_graphite, 210f, 0.2f)
+        Palette(R.string.pal_graphite, 210f, 0.2f),
+        // The three hues of the HFW icon: blue, violet and pink on a neutral base.
+        Palette(
+            R.string.pal_hfw, 210f, 0.8f, tertiaryHue = 336f, secondaryHue = 261f, tertiarySat = 0.60f,
+            swatchColors = listOf(Color(0xFF4F9BE6), Color(0xFF9A74E0), Color(0xFFE06C9A)),
+        ),
     )
+
+    /** The palette used until the person picks another one. Added last so that saved indexes stay valid. */
+    const val DEFAULT = 12
+
+    /** Order of the pickers: the default first, then the rest as listed. */
+    val displayOrder: List<Int> = listOf(DEFAULT) + list.indices.filter { it != DEFAULT }
 
     /** Index stored in the settings for the user's own color. */
     const val CUSTOM = -1
@@ -81,11 +98,11 @@ object Palettes {
     fun scheme(p: Palette, dark: Boolean): ColorScheme {
         val h = p.hue
         val k = p.sat
-        val h2 = h + 25f
+        val h2 = p.secondaryHue ?: (h + 25f)
         val th = p.tertiaryHue ?: (h + 60f)
         val sP = 0.62f * k
         val sS = 0.30f * k
-        val sT = if (p.tertiaryHue != null) 0.80f else 0.40f * k
+        val sT = p.tertiarySat ?: if (p.tertiaryHue != null) 0.80f else 0.40f * k
         val n = 0.04f + 0.06f * k // slight tint of the neutral surfaces
         val lightSurfaceHigh = c(h, n + 0.03f, 0.92f)
         val primary = readableOnLight(h, sP, 0.38f, lightSurfaceHigh)

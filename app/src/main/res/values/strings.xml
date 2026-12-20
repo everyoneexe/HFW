@@ -442,6 +442,7 @@
     <string name="pal_night">Night</string>
     <string name="pal_nothing">Nothing</string>
     <string name="pal_graphite">Graphite</string>
+    <string name="pal_hfw">HFW</string>
     <string name="set_palette">Color palette</string>
     <string name="set_app_icon">App icon</string>
     <string name="icon_background">Background</string>

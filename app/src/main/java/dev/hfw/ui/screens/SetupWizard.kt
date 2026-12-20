@@ -1076,8 +1076,9 @@ private fun LookPage(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(stringResource(R.string.set_palette), style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Palettes.list.forEachIndexed { i, p ->
-                        Swatch(Palettes.swatch(p), vm.shownPalette == i, true, stringResource(p.nameRes)) {
+                    Palettes.displayOrder.forEach { i ->
+                        val p = Palettes.list[i]
+                        Swatch(Palettes.swatch(p), vm.shownPalette == i, true, stringResource(p.nameRes), colors = p.swatchColors) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             vm.chooseSetupPalette(i)
                         }
