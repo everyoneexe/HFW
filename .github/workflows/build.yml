@@ -152,7 +152,7 @@ jobs:
           fi
 
       - name: Publish GitHub Release on Tag
-        uses: softprops/action-gh-release@c062e08bd532815e2082a85e87e3ef29c3e6d191 # v2.0.8
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           # Only the release APK is published; the debug APK stays a workflow artifact.
           files: dist/*-release.apk
