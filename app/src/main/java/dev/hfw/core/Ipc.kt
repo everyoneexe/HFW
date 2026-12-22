@@ -1,6 +1,7 @@
 package dev.hfw.core
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.os.Binder
 import android.os.Build
 import android.os.UserHandle
@@ -288,7 +289,9 @@ internal object Ipc {
     }
 
     /** Resolves the default launcher for [uid]. Runs PM queries under system identity — call off hot paths. */
-    private fun resolveLauncher(impl: Any?, uid: Int): String? {
+    private fun resolveLauncher(impl: Any?, uid: Int): String? = resolveHome(impl, uid)?.packageName
+
+    private fun resolveHome(impl: Any?, uid: Int): ActivityInfo? {
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         val pm = Runtime.contextOf(impl)?.packageManager ?: return null
         val identity = Binder.clearCallingIdentity()
@@ -296,10 +299,10 @@ internal object Ipc {
             val resolved = runCatching {
                 Runtime.be().callMethod(pm, "resolveActivityAsUser", home, 0, uid) as? android.content.pm.ResolveInfo
             }.getOrNull()
-            resolved?.activityInfo?.packageName ?: runCatching {
+            resolved?.activityInfo ?: runCatching {
                 val infos = Runtime.be().callMethod(pm, "queryIntentActivitiesAsUser", home, 0, uid) as? List<*>
                 infos?.firstOrNull()?.let {
-                    (it as? android.content.pm.ResolveInfo)?.activityInfo?.packageName
+                    (it as? android.content.pm.ResolveInfo)?.activityInfo
                 }
             }.getOrNull()
         } finally {
@@ -308,14 +311,16 @@ internal object Ipc {
     }
 
     /**
-     * Force-stops the default launcher of [uid]. The launcher keeps its own copy of the app list and rebuilds it from the
+     * Force-stops the default launcher that shows the apps of [requesterId] (the parent's, for a profile). The launcher keeps its own copy of the app list and rebuilds it from the
      * live queries when it starts again, which repairs a list that missed a hide/show signal. The system starts the home
      * app again right away. Runs off the caller's binder transaction so the system identity applies.
      */
-    private fun restartLauncher(impl: Any?, uid: Int): String {
-        val pkg = resolveLauncher(impl, uid)
+    private fun restartLauncher(impl: Any?, requesterId: Int): String {
+        val uid = LauncherRestart.launcherUserOf(requesterId) { id -> impl?.let { Notifier.profileParentOf(it, id) } }
+        val info = resolveHome(impl, uid)
+        val pkg = info?.packageName
         val reply = JSONObject().put("pkg", pkg ?: "")
-        if (pkg == null || pkg == "android" || pkg == Identity.PACKAGE) return reply.put("ok", false).toString()
+        if (pkg == null || !LauncherRestart.mayForceStop(pkg, info.name)) return reply.put("ok", false).toString()
         val ctx = Runtime.contextOf(impl) ?: return reply.put("ok", false).toString()
         HealthLog.event("restarting launcher $pkg (user $uid)")
         Work.execute {
@@ -324,6 +329,7 @@ internal object Ipc {
                 if (am != null) Runtime.be().callMethod(am, "forceStopPackageAsUser", pkg, uid)
             }.onFailure { HealthLog.event("launcher restart failed: ${it.javaClass.simpleName}: ${it.message}") }
             launcherCache.remove(uid)
+            launcherCache.remove(requesterId)
         }
         Notifier.clearStale()
         return reply.put("ok", true).toString()

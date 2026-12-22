@@ -610,21 +610,32 @@ internal object Notifier {
 
     // ---- launcher restart --------------------------------------------------------------------------------------------
 
-    private const val RESTART_COOLDOWN_NANOS = 60_000_000_000L // 1 minute
-    private const val RESTART_DELAY_MS = 500L
     private val lastRestartNanos = ConcurrentHashMap<Int, Long>()
 
+    /** The user whose launcher shows the apps of [userId]: the profile parent, or null when there is none or it is unknown. */
+    fun profileParentOf(impl: Any, userId: Int): Int? {
+        val be = Runtime.be()
+        val ctx = Runtime.contextOf(impl) ?: return null
+        val token = Binder.clearCallingIdentity()
+        return try {
+            val um = ctx.getSystemService(Context.USER_SERVICE) as? UserManager
+            um?.let { be.callMethod(it, "getProfileParent", userId) }?.let { be.getIntField(it, "id") }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
     /**
-     * Force-stops the default launcher so it restarts and reads fresh data from the hook.
+     * Force-stops the default launcher of [userId] so it restarts and reads fresh data from the hook.
      * Rate-limited to once per minute per user to prevent restart loops.
      * Returns true when the launcher was actually restarted.
      */
-    fun restartDefaultLauncher(impl: Any, profile: UserHandle): Boolean {
+    fun restartDefaultLauncher(impl: Any, userId: Int): Boolean {
         val be = Runtime.be()
-        val userId = userIdOf(profile, be)
         val now = System.nanoTime()
-        val last = lastRestartNanos[userId] ?: 0L
-        if (now - last < RESTART_COOLDOWN_NANOS) {
+        if (LauncherRestart.coolingDown(lastRestartNanos[userId], now)) {
             HealthLog.event("launcher restart skipped (cooldown, user $userId)")
             return false
         }
@@ -633,7 +644,7 @@ internal object Notifier {
         val token = android.os.Binder.clearCallingIdentity()
         return try {
             val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE)
-            be.callMethod(am, "forceStopPackage", launcherPkg)
+            be.callMethod(am, "forceStopPackageAsUser", launcherPkg, userId)
             lastRestartNanos[userId] = now
             HealthLog.event("launcher restarted: $launcherPkg (user $userId)")
             true
@@ -650,7 +661,7 @@ internal object Notifier {
         val token = android.os.Binder.clearCallingIdentity()
         return try {
             val ri = be.callMethod(ctx.packageManager, "resolveActivityAsUser", home, 0, userId) as? android.content.pm.ResolveInfo
-            ri?.activityInfo?.packageName?.takeIf { it != "android" }
+            ri?.activityInfo?.takeIf { LauncherRestart.mayForceStop(it.packageName, it.name) }?.packageName
         } catch (_: Throwable) {
             null
         } finally {

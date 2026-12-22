@@ -310,12 +310,7 @@ internal object Coordinator {
             for ((id, pkgs) in nameSignals) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
         }
         // Auto-restart launcher after user-initiated hide/show changes, or when explicitly requested.
-        val shouldRestart = u.restartLauncher || (after.autoRestartLauncher && hideShow.isNotEmpty())
-        if (shouldRestart && impl != null) {
-            Work.schedule(RESTART_DELAY_MS) {
-                for ((id, _) in byId) byId[id]?.let { Notifier.restartDefaultLauncher(impl, it) }
-            }
-        }
+        if (impl != null) scheduleRestart(impl, u.restartLauncher, requesterId, after.autoRestartLauncher, hideShow.keys.toList())
         val deferredHideShow = LinkedHashMap<Int, List<String>>()
         if (impl != null) {
             for ((id, pkgs) in hideShow) {
@@ -359,7 +354,19 @@ internal object Coordinator {
                 }
                 for ((id, pkgs) in catHideShow) byId[id]?.let { Notifier.hideShow(impl, it, pkgs) }
                 for ((id, pkgs) in catWidgetRefresh) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
+                // An explicit request was already scheduled above. If that restart ran first, the cooldown skips this one;
+                // the launcher then already read the new state, which was published before any of this work.
+                scheduleRestart(impl, requested = false, requesterId, after.autoRestartLauncher, catHideShow.keys.toList())
             }
+        }
+    }
+
+    /** Restarts the launchers that show [changedUsers] (when [auto]) or the requester's apps (when [requested]). */
+    private fun scheduleRestart(impl: Any, requested: Boolean, requesterId: Int, auto: Boolean, changedUsers: List<Int>) {
+        if (!requested && (!auto || changedUsers.isEmpty())) return
+        Work.schedule(RESTART_DELAY_MS) {
+            LauncherRestart.targetUsers(requested, requesterId, auto, changedUsers) { Notifier.profileParentOf(impl, it) }
+                .forEach { Notifier.restartDefaultLauncher(impl, it) }
         }
     }
 
