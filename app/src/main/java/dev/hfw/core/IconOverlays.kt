@@ -51,7 +51,7 @@ internal class IconOverlays {
 
     private companion object {
         const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
-        val LAYER_TAGS = listOf("fg", "bg", "mono", "fgc")
+        val LAYER_TAGS = listOf("fg", "bg", "mono", "fgc", "fgf")
     }
 
     /** idmap2d died on our file descriptor (SELinux). Reset per round with [beginRound]; every package would fail alike. */
@@ -219,7 +219,7 @@ internal class IconOverlays {
             }
             val targets = runCatching { iconTargets(ctx, pkg, users) }
                 .onFailure { HealthLog.event("$pkg: icon resource lookup failed", it) }.getOrNull()
-                ?.takeIf { it.second.isNotEmpty() } ?: return Outcome(Overlay.FAILED, 0L)
+                ?.takeIf { it.ids.isNotEmpty() } ?: return Outcome(Overlay.FAILED, 0L)
             val dir = iconDir()
             dir.mkdirs()
             dir.setExecutable(true, false)
@@ -238,7 +238,8 @@ internal class IconOverlays {
             }
             for (tag in LAYER_TAGS) if (tag !in layerFiles) runCatching { File(dir, layerFileName(pkg, scopedUserId, tag)).delete() }
             val composedFg = File(dir, layerFileName(pkg, scopedUserId, "fgc"))
-            val (entries, how) = buildPlan(pkg, targets.first, targets.second, file, layers, layerFiles, a.setColor != null, composedFg)
+            val insetFlat = File(dir, layerFileName(pkg, scopedUserId, "fgf"))
+            val (entries, how) = buildPlan(pkg, targets, file, layers, layerFiles, a.setColor != null, composedFg, insetFlat)
             if (entries.isEmpty()) return Outcome(Overlay.FAILED, 0L)
 
             val sdk = Build.VERSION.SDK_INT
@@ -400,11 +401,34 @@ internal class IconOverlays {
         return png to (b.getLong(Identity.PROVIDER_EXTRA_REV, 0L))
     }
 
+    /** [base] is null when the app has no split APKs. */
+    private class Targets(val res: Resources, val base: Resources?, val ids: List<Int>) {
+        /**
+         * The system maps overlays against the base APK only. A resource that exists solely in a split (Play delivers
+         * density-specific drawables that way) cannot be replaced; when nothing else can be, the overlay stays off.
+         */
+        fun inBase(id: Int): Boolean {
+            val b = base ?: return true
+            return try { b.getResourceName(id); true } catch (_: Resources.NotFoundException) { false }
+        }
+    }
+
+    private fun baseResources(pm: PackageManager, ai: android.content.pm.ApplicationInfo): Resources? {
+        if (ai.splitSourceDirs.isNullOrEmpty() && ai.splitPublicSourceDirs.isNullOrEmpty()) return null
+        val baseOnly = android.content.pm.ApplicationInfo(ai).apply {
+            splitNames = null
+            splitSourceDirs = null
+            splitPublicSourceDirs = null
+        }
+        return runCatching { pm.getResourcesForApplication(baseOnly) }
+            .onFailure { HealthLog.event("${ai.packageName}: base resources not readable", it) }.getOrNull()
+    }
+
     /**
      * The app's resources and the ids of every icon the launcher can show for [pkg]: the application icon plus
      * the icon of each enabled launcher entry (activities and aliases often declare their own android:icon).
      */
-    private fun iconTargets(ctx: Context, pkg: String, users: List<UserHandle>): Pair<Resources, List<Int>> {
+    private fun iconTargets(ctx: Context, pkg: String, users: List<UserHandle>): Targets {
         val pm = ctx.packageManager
         val be = Runtime.be()
         // the app may exist only in the work profile: ask per user instead of assuming user 0
@@ -434,7 +458,7 @@ internal class IconOverlays {
             if (effectivelyEnabled(pm, be, info, uid)) ids.add(info.icon)
         }
         if (ids.isEmpty()) HealthLog.event("$pkg has no icon resource; nothing to overlay")
-        return res to ids.toList()
+        return Targets(res, baseResources(pm, ai), ids.toList())
     }
 
     /** Enabled state of a launcher entry for [userId]: the runtime override wins, the manifest value only when there is none. */
@@ -479,6 +503,28 @@ internal class IconOverlays {
         }
     }
 
+    /** Paints the flat icon into [out] so that it fills the visible part of an adaptive icon's foreground layer. */
+    private fun insetFlatIcon(flat: File, out: File): Boolean {
+        val src = BitmapFactory.decodeFile(flat.path) ?: return false
+        var result: Bitmap? = null
+        return try {
+            val box = FlatIconInset.of(src.width, src.height) ?: return false
+            val bmp = Bitmap.createBitmap(box.side, box.side, Bitmap.Config.ARGB_8888)
+            result = bmp
+            val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+            Canvas(bmp).drawBitmap(src, null, Rect(box.left, box.top, box.right, box.bottom), paint)
+            val bytes = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, bytes)
+            DurableFiles.writeAtomically(out.path, bytes.toByteArray(), worldReadable = true)
+            true
+        } catch (t: Throwable) {
+            HealthLog.event("could not fit the icon into the foreground layer: ${root(t)}")
+            false
+        } finally {
+            src.recycle(); result?.recycle()
+        }
+    }
+
     private class Slots(val bg: Int, val fg: Int, val mono: Int)
 
     /**
@@ -518,27 +564,39 @@ internal class IconOverlays {
     /**
      * Decides which resources get which file. Plain icons replace the whole icon resource with the flat PNG. Layered icons
      * replace only the layer resources of icons that are adaptive XML, so the app's own mask, insets and shape logic stay;
-     * an icon whose layers cannot all be placed falls back to the flat PNG for that icon.
+     * an icon whose layers cannot all be placed falls back to the flat PNG for that icon. Only resources in the base APK can
+     * be replaced: when the icon itself is not there, the flat PNG goes into its foreground layer instead.
      */
     private fun buildPlan(
         pkg: String,
-        res: Resources,
-        ids: List<Int>,
+        targets: Targets,
         flat: File,
         layers: LayeredIcon.Layers?,
         layerFiles: Map<String, File>,
         canColor: Boolean,
         composedFg: File,
+        insetFlat: File,
     ): Pair<List<Entry>, String> {
+        val res = targets.res
         val out = LinkedHashMap<String, Entry>()
         val notes = ArrayList<String>()
         fun nameOf(id: Int) = runCatching { res.getResourceName(id) }
             .onFailure { HealthLog.event("$pkg: no name for icon 0x${Integer.toHexString(id)}", it) }.getOrNull()
         fun flatFor(id: Int) {
             val n = nameOf(id) ?: return
+            if (!targets.inBase(id)) {
+                val fg = readSlots(res, id)?.fg ?: 0
+                val fgName = if (fg != 0 && targets.inBase(fg)) nameOf(fg)?.takeIf { it.startsWith("$pkg:") } else null
+                if (fgName != null && insetFlatIcon(flat, insetFlat)) {
+                    if (fgName !in out) out[fgName] = Entry(fgName, insetFlat, null)
+                    notes.add("flat-in-fg($n)")
+                    return
+                }
+                notes.add("not-in-base($n)") // tried anyway: another entry of this plan may still work
+            }
             if (n !in out) out[n] = Entry(n, flat, null)
         }
-        for (id in ids) {
+        for (id in targets.ids) {
             if (layers == null) { flatFor(id); continue }
             val slots = readSlots(res, id)
             if (slots == null) {
@@ -553,7 +611,7 @@ internal class IconOverlays {
             var ok = true
             var compose = false
             if (fgFile != null) {
-                val n = if (slots.fg != 0) nameOf(slots.fg) else null
+                val n = if (slots.fg != 0 && targets.inBase(slots.fg)) nameOf(slots.fg) else null
                 if (n != null) planned.add(Entry(n, fgFile, null)) else ok = false
             }
             if (ok && (bgFile != null || layers.bgColor != null)) {
@@ -562,8 +620,8 @@ internal class IconOverlays {
                 when {
                     n == null -> ok = false
                     // the app takes its background from another package (e.g. @android:color/black): an overlay on the app
-                    // cannot change that, so the background is painted into the foreground layer instead
-                    !n.startsWith("$pkg:") -> compose = true
+                    // cannot change that, so the background is painted into the foreground layer instead; same when only a split has it
+                    !n.startsWith("$pkg:") || !targets.inBase(slots.bg) -> compose = true
                     isColor -> if (layers.bgColor != null && canColor) planned.add(Entry(n, null, layers.bgColor)) else ok = false
                     bgFile != null -> planned.add(Entry(n, bgFile, null))
                     else -> ok = false
@@ -584,7 +642,7 @@ internal class IconOverlays {
                 flatFor(id)
                 continue
             }
-            if (slots.mono != 0 && monoFile != null) {
+            if (slots.mono != 0 && monoFile != null && targets.inBase(slots.mono)) {
                 val n = nameOf(slots.mono)
                 val isColor = runCatching { res.getResourceTypeName(slots.mono) == "color" }.getOrDefault(false)
                 if (n != null && !isColor) {

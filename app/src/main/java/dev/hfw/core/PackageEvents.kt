@@ -207,7 +207,7 @@ internal object PackageEvents {
                 val iconDir = File(StateStore.dir, "icons")
                 val activeRules = StateStore.snapshot.apps.keys
                 runCatching { File(iconDir, "$pkg.png").delete() }
-                for (suffix in listOf(".fg", ".bg", ".mono", ".fgc")) {
+                for (suffix in listOf(".fg", ".bg", ".mono", ".fgc", ".fgf")) {
                     val candidatePkg = "$pkg$suffix" // package name that would own this file as its base icon
                     if (candidatePkg !in activeRules) {
                         runCatching { File(iconDir, "$candidatePkg.png").delete() }
