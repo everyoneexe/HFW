@@ -219,7 +219,10 @@ internal object Coordinator {
             // 1) hide / show transitions (explicit changes, plus every detected module or category match when auto-hide flipped)
             val candidates = LinkedHashSet<Pair<Int, String>>(d.hide)
             if (d.autoChanged) {
-                for (pkg in ModuleCache.getDetectedModulePackages()) for (id in byId.keys) candidates.add(id to pkg)
+                for (pkg in ModuleCache.getDetectedModulePackages()) for (id in byId.keys) {
+                    // A user without the app has nothing to update, and must not get their launcher restarted.
+                    if (Notifier.installedIn(ctx, pkg, id)) candidates.add(id to pkg)
+                }
             }
             if (before.hideWidgets != after.hideWidgets) {
                 for ((uid, pkgs) in after.hide) for (pkg in pkgs.keys) candidates.add(uid to pkg)
@@ -345,6 +348,8 @@ internal object Coordinator {
                     for ((id, profile) in byId) {
                         val key = id to pkg
                         if (key in handledTransitioned || key in handledWidgets) continue
+                        // catPkgs is the union over all users
+                        if (!Notifier.installedIn(ctx, pkg, id)) continue
                         val mod = if (needModule) ModuleCache.isXposedModule(pkg, null, ctx, profile, be) else false
                         val cat = ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be)
                         if (before.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat) != after.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat)) {
