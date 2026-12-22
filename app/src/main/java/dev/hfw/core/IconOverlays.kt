@@ -413,6 +413,19 @@ internal class IconOverlays {
         }
     }
 
+    /**
+     * A copy of [ai] whose resources load without any overlay. With our own overlay enabled, the icon would otherwise resolve
+     * to the PNG we put there: it no longer looks adaptive, and re-applying in another style falls back to a flat picture.
+     */
+    private fun withoutOverlays(ai: android.content.pm.ApplicationInfo, be: HookBackend): android.content.pm.ApplicationInfo {
+        val copy = android.content.pm.ApplicationInfo(ai)
+        for (field in listOf("resourceDirs", "overlayPaths")) {
+            runCatching { be.setObjectField(copy, field, null) }
+                .onFailure { HealthLog.event("${ai.packageName}: $field not cleared, icon plan may see overlays", it) }
+        }
+        return copy
+    }
+
     private fun baseResources(pm: PackageManager, ai: android.content.pm.ApplicationInfo): Resources? {
         if (ai.splitSourceDirs.isNullOrEmpty() && ai.splitPublicSourceDirs.isNullOrEmpty()) return null
         val baseOnly = android.content.pm.ApplicationInfo(ai).apply {
@@ -438,7 +451,8 @@ internal class IconOverlays {
             if (ai != null) break
         }
         if (ai == null) ai = pm.getApplicationInfo(pkg, 0)
-        val res = pm.getResourcesForApplication(ai!!)
+        val plain = withoutOverlays(ai!!, be)
+        val res = pm.getResourcesForApplication(plain)
         val ids = LinkedHashSet<Int>()
         if (ai.icon != 0) ids.add(ai.icon)
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg)
@@ -458,7 +472,7 @@ internal class IconOverlays {
             if (effectivelyEnabled(pm, be, info, uid)) ids.add(info.icon)
         }
         if (ids.isEmpty()) HealthLog.event("$pkg has no icon resource; nothing to overlay")
-        return Targets(res, baseResources(pm, ai), ids.toList())
+        return Targets(res, baseResources(pm, plain), ids.toList())
     }
 
     /** Enabled state of a launcher entry for [userId]: the runtime override wins, the manifest value only when there is none. */
