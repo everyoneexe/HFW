@@ -210,7 +210,55 @@ class BackupManagerTest {
         assertEquals(before, dst.hash())
         assertArrayEquals(byteArrayOf(1), dst.iconBytes("com.app")?.first)
         assertFalse(File(dstDir, "icons/com.new.png").exists())
+        assertFalse(File(dstDir, "restore-undo").exists())
         assertTrue(stagingDirs(dstDir).isEmpty())
+    }
+
+    @Test fun theBudgetAlsoCoversABackupWithoutIcons() = withDirs(1) { (dir) ->
+        val out = ByteArrayOutputStream()
+        assertEquals(ExportFailure.TOO_LARGE, BackupManager.exportZip(RuleStore(dir), out, maxTotalBytes = 1).failure)
+        assertEquals(0, out.size())
+    }
+
+    /** A store with an old icon, plus the undo log and new icon files of a restore that has replaced them. */
+    private fun interruptRestore(dir: File): RestoreUndo {
+        assertTrue(RuleStore(dir).apply(listOf(Op.Icon("com.app", 1L)), "com.app" to byteArrayOf(1)))
+        val undo = RestoreUndo(File(dir, "restore-undo"), File(dir, "icons"))
+        undo.begin("restore-1", listOf("com.app.png", "com.new.png"))
+        File(dir, "icons/com.app.png").writeBytes(byteArrayOf(9))
+        File(dir, "icons/com.new.png").writeBytes(byteArrayOf(8))
+        return undo
+    }
+
+    @Test fun aRestoreInterruptedBeforeTheRulesWereWrittenIsUndone() = withDirs(1) { (dir) ->
+        interruptRestore(dir)
+        val store = RuleStore(dir)
+        assertArrayEquals(byteArrayOf(1), store.iconBytes("com.app")?.first)
+        assertFalse(File(dir, "icons/com.new.png").exists())
+        assertFalse(File(dir, "restore-undo").exists())
+    }
+
+    @Test fun anInterruptedUndoCanBeRepeated() = withDirs(1) { (dir) ->
+        interruptRestore(dir).rollBack() // died before the journal was deleted
+        assertArrayEquals(byteArrayOf(1), RuleStore(dir).iconBytes("com.app")?.first)
+        assertFalse(File(dir, "restore-undo").exists())
+    }
+
+    @Test fun aRestoreInterruptedAfterTheRulesWereWrittenIsKept() = withDirs(1) { (dir) ->
+        interruptRestore(dir)
+        val rules = File(dir, "rules.json")
+        rules.writeText(JSONObject(rules.readText()).put("restore", "restore-1").toString())
+        val store = RuleStore(dir)
+        assertArrayEquals(byteArrayOf(9), store.iconBytes("com.app")?.first)
+        assertFalse(File(dir, "icons/com.new.png").exists()) // not referenced by these rules
+        assertFalse(File(dir, "restore-undo").exists())
+    }
+
+    @Test fun anUndoLogWithoutAJournalIsDropped() = withDirs(1) { (dir) ->
+        interruptRestore(dir)
+        assertTrue(File(dir, "restore-undo/journal.json").delete())
+        assertArrayEquals(byteArrayOf(9), RuleStore(dir).iconBytes("com.app")?.first)
+        assertFalse(File(dir, "restore-undo").exists())
     }
 
     @Test fun stagingLeftByADeadProcessIsRemoved() = withDirs(1) { (dir) ->

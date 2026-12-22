@@ -66,6 +66,7 @@ object BackupManager {
                 .put("icons", icons.size)
                 .toString().toByteArray(Charsets.UTF_8)
             var total = (rules.size + manifest.size).toLong()
+            if (total > maxTotalBytes) return ExportResult(ExportFailure.TOO_LARGE)
             for ((_, file) in icons) {
                 val length = file.length()
                 if (length == 0L || length > Limits.MAX_ICON_BYTES) return ExportResult(ExportFailure.ICON_TOO_LARGE)

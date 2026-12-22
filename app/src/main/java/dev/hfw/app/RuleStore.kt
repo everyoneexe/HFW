@@ -20,6 +20,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.Collections
 import java.util.IdentityHashMap
+import java.util.UUID
 
 /**
  * The manager's authoritative copy of what the user chose (hide choices, names, icon revisions), plus the icon PNGs
@@ -46,6 +47,11 @@ class RuleStore(private val dir: File) {
 
     @Volatile
     private var queue: List<Entry> = emptyList()
+
+    private val undo = RestoreUndo(File(dir, "restore-undo"), iconsDir())
+
+    /** Written into the rules file for as long as the undo journal of that restore exists: it marks the restore as complete. */
+    private var restoreId: String? = null
 
     @Volatile
     var everSynced: Boolean = false
@@ -79,12 +85,14 @@ class RuleStore(private val dir: File) {
         // Left behind only when the process died during an export or import.
         dir.listFiles()?.forEach { if (it.name.startsWith(STAGING_PREFIX)) it.deleteRecursively() }
         var embeddedQueue: org.json.JSONArray? = null
+        var completedRestore: String? = null
         for (f in listOf(rulesFile(), rulesBackupFile())) {
             val root = try { if (f.isFile) JSONObject(f.readText()) else null } catch (_: Throwable) { null }
             val d = root?.let { StateCodec.fromJson(it, strict = false) }
             if (d != null) {
                 state = local(d)
                 embeddedQueue = root.optJSONArray("pending")
+                completedRestore = root.optString(KEY_RESTORE)
                 break
             }
         }
@@ -98,6 +106,16 @@ class RuleStore(private val dir: File) {
             emptyList()
         }.map(::Entry)
         everSynced = syncedFile().exists()
+        finishInterruptedRestore(completedRestore)
+    }
+
+    /** The process died during a restore: keep the new icons if the new rules were written, otherwise bring the old ones back. */
+    private fun finishInterruptedRestore(completedRestore: String?) {
+        val id = undo.pendingId()
+        if (id != null) {
+            if (id == completedRestore) cleanupIcons(state) else undo.rollBack()
+        }
+        if (!undo.discard()) restoreId = id
     }
 
     private fun local(d: StateData) = d.copy(
@@ -390,42 +408,34 @@ class RuleStore(private val dir: File) {
         }.filterValues { it.isNotEmpty() }
         val next = base.copy(apps = cleanApps, icons = cleanIcons)
         iconsDir().mkdirs()
-        // Keep a copy of every icon file we overwrite so a failure halfway leaves the old icons exactly as they were.
-        val saved = try { newStagingDir() } catch (_: Throwable) { return null }
-        val previous = LinkedHashMap<File, File?>()
-        fun rollback() {
-            for ((f, old) in previous) {
-                val ok = runCatching { if (old == null) f.delete() else { DurableFiles.moveDurably(old, f.path); true } }
-                // Never leave mismatched bytes behind: without the old file the provider falls back to the original icon.
-                if (ok.isFailure) runCatching { f.delete() }
-            }
+        val files = icons.filterKeys { isReferencedIconFile(it, next) }
+        // The old files and a journal are on disk before the first icon changes, so a failure or a process death
+        // halfway leaves the old icons exactly as they were (see init).
+        val id = UUID.randomUUID().toString()
+        try {
+            undo.begin(id, files.keys)
+        } catch (_: Throwable) {
+            undo.discard()
+            return null
         }
+        restoreId = id
         try {
             iconGeneration++
-            for ((name, source) in icons) {
-                if (!isReferencedIconFile(name, next)) continue
-                val f = File(iconsDir(), name)
-                try {
-                    previous[f] = if (f.isFile) {
-                        File(saved, name).also { DurableFiles.writeAtomically(it.path, f.readBytes()) }
-                    } else {
-                        null
-                    }
-                    DurableFiles.moveDurably(source, f.path)
-                } catch (_: Throwable) {
-                    rollback()
-                    return null
-                }
-            }
             val q = listOf<Op>(Op.Replace(next))
-            if (!persist(next, q)) { rollback(); return null }
+            val written = runCatching {
+                for ((name, source) in files) DurableFiles.moveDurably(source, File(iconsDir(), name).path)
+            }.isSuccess && persist(next, q)
+            if (!written) {
+                undo.rollBack()
+                return null
+            }
             state = next
             queue = q.map(::Entry)
             cleanupIcons(next)
             _changes.value++
             dropped
         } finally {
-            saved.deleteRecursively()
+            if (undo.discard()) restoreId = null
         }
     }
 
@@ -475,6 +485,7 @@ class RuleStore(private val dir: File) {
                 if (!allowOversizedShrink || rulesOnly.size >= previousSize) return false
             }
             root.put("pending", OpCodec.encodeOps(q))
+            restoreId?.let { root.put(KEY_RESTORE, it) }
             val combined = root.toString().toByteArray(Charsets.UTF_8)
             dir.mkdirs()
             val rf = rulesFile()
@@ -497,5 +508,6 @@ class RuleStore(private val dir: File) {
 
     private companion object {
         const val STAGING_PREFIX = "staging-"
+        const val KEY_RESTORE = "restore"
     }
 }

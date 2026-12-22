@@ -38,6 +38,14 @@ internal object DurableFiles {
         targetFile.parentFile?.let { syncDirectory(it) }
     }
 
+    /** Deletes [file] so that it cannot reappear after a power loss. False when it still exists. */
+    fun deleteDurably(file: File): Boolean {
+        if (!file.exists()) return true
+        if (!file.delete()) return false
+        file.parentFile?.let { syncDirectory(it) }
+        return true
+    }
+
     /** Best effort: a failed directory sync must not turn a completed rename into an error. */
     private fun syncDirectory(dir: File) {
         try {
