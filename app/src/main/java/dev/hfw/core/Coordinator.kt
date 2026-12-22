@@ -652,7 +652,7 @@ internal object Coordinator {
         val announceUsers = LinkedHashSet<Pair<Int, String>>()
         // Records are committed in batches. The snapshot reads below may lag behind them, which is safe: each
         // (user, package) is processed once, and they depend on icon revisions and resets, which records never change.
-        val ledger = OverlayBatch()
+        val ledger = OverlayBatch(autoFlush = true)
         fun removeGlobal(pkg: String, guardRevision: Boolean) {
             if (guardRevision && isStaleRemoval(update, StateStore.snapshot, pkg, null)) return
             if (overlays.remove(ctx, pkg)) {
@@ -769,7 +769,8 @@ internal object Coordinator {
                     if (ok) announceUsers.add(uid to pkg)
                 }
             } finally {
-                ledger.flush()
+                ledger.close()
+                retryLegacyRemovals()
             }
             syncProbeFromRealOverlay(ctx)
         }
