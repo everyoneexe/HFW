@@ -33,6 +33,10 @@ internal object OverlayNames {
         if (hasSeparateLegacy(pkg)) listOf(current(pkg, scopedUserId), legacy(pkg, scopedUserId))
         else listOf(current(pkg, scopedUserId))
 
+    /** How many [targets] (package and user scope) still have an overlay among [found]. A target with two names counts once. */
+    fun stillRegistered(targets: Collection<Pair<String, Int?>>, found: Set<String>): Int =
+        targets.count { (pkg, scopedUserId) -> all(pkg, scopedUserId).any { it in found } }
+
     private fun hash(pkg: String): String =
         MessageDigest.getInstance("SHA-256").digest(pkg.toByteArray(Charsets.UTF_8))
             .take(HASH_BYTES).joinToString("") { "%02x".format(it.toInt() and 0xff) }

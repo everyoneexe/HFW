@@ -56,6 +56,15 @@ class OverlayNamesTest {
         }
     }
 
+    @Test
+    fun aTargetWithTwoRegisteredNamesCountsOnce() {
+        val found = (OverlayNames.all("com.foo_bar") + OverlayNames.all("com.app", 10)).toSet()
+        assertEquals(3, found.size)
+        val targets = listOf("com.foo_bar" to null, "com.app" to 10, "com.app" to null)
+        assertEquals(2, OverlayNames.stillRegistered(targets, found))
+        assertEquals(0, OverlayNames.stillRegistered(targets, emptySet()))
+    }
+
     private fun sha256Prefix(value: String) =
         java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
             .take(8).joinToString("") { "%02x".format(it.toInt() and 0xff) }
