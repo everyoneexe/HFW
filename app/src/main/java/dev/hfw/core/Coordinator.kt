@@ -746,7 +746,7 @@ internal object Coordinator {
                     if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK &&
                         targets.all { overlays.isEnabled(ctx, pkg, it) == true } && resetTargets.values.all { overlays.isEnabled(ctx, pkg, it) == false }
                     ) {
-                        overlays.removeForgottenLegacy(ctx, pkg, targets.first())
+                        overlays.removeForgottenLegacy(ctx, pkg, targets)
                         continue
                     }
                     val out = overlays.apply(ctx, pkg, targets)
@@ -778,7 +778,7 @@ internal object Coordinator {
                     }
                     val targetHandle = byId[uid] ?: if (uid == requesterId) user else continue
                     if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK && overlays.isEnabled(ctx, pkg, targetHandle, uid) == true) {
-                        overlays.removeForgottenLegacy(ctx, pkg, targetHandle, uid)
+                        overlays.removeForgottenLegacy(ctx, pkg, listOf(targetHandle), uid)
                         continue
                     }
                     val out = overlays.apply(ctx, pkg, listOf(targetHandle), uid)

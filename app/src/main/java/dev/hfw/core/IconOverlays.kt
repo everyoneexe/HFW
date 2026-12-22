@@ -88,15 +88,15 @@ internal class IconOverlays {
 
     /**
      * Removes the legacy overlay of an already migrated package, for a failed removal that a restart made us forget.
-     * Does nothing while the current name is not active: the legacy overlay is then the one the user sees.
+     * Does nothing unless the current name is active for all [users]: the others still see the legacy overlay.
      */
-    fun removeForgottenLegacy(ctx: Context, pkg: String, user: UserHandle, scopedUserId: Int? = null) {
+    fun removeForgottenLegacy(ctx: Context, pkg: String, users: List<UserHandle>, scopedUserId: Int? = null) {
         if (!OverlayNames.hasSeparateLegacy(pkg)) return
         val a = api ?: return
         val om = overlayManager(ctx) ?: return
         val identity = Binder.clearCallingIdentity()
         try {
-            if (enabledByName(a, om, overlayName(pkg, scopedUserId), user) != true) return
+            if (users.any { enabledByName(a, om, overlayName(pkg, scopedUserId), it) != true }) return
             if (!removeLegacy(a, om, pkg, scopedUserId)) legacyLeftovers.add(pkg to scopedUserId)
         } finally {
             Binder.restoreCallingIdentity(identity)
@@ -361,9 +361,10 @@ internal class IconOverlays {
                 HealthLog.event("overlay enable failed for $pkg in user $uid: ${root(t)}")
             }
         }
+        // Users the new overlay did not reach may still see the legacy one, so an earlier queued removal must not run.
+        if (enabledUsers.size != targets.size) legacyLeftovers.remove(pkg to scopedUserId)
         if (enabledUsers.isEmpty()) {
             removeOverlay(ctx, pkg, scopedUserId, withLegacy = false) // a legacy overlay keeps working
-            legacyLeftovers.remove(pkg to scopedUserId) // and is needed again
             return Outcome(Overlay.FAILED, 0L)
         }
         if (recordVerification) lastResult = 1
