@@ -201,6 +201,8 @@ internal object Coordinator {
         val d = u.diff
         val before = u.before
         val after = u.after
+        // Loads the persisted verdicts before the transition below reads the detected modules.
+        if (after.autoHide && !before.autoHide && ctx != null) ModuleCache.onAutoHideEnabled(ctx, be)
 
         val moduleVerdicts = HashMap<Pair<Int, String>, Boolean>()
         fun isModule(id: Int, pkg: String, profile: UserHandle) =

@@ -117,6 +117,7 @@ internal object PackageEvents {
         HealthLog.event("package events registered (allUsers=$allUsers)")
         // The icon probe runs now, while the system boots, not after BOOT_COMPLETED: the SELinux module is applied before system_server starts.
         Coordinator.ensureBootProbeAsync(context)
+        ModuleCache.prescan(context, be)
     }
 
     private fun handle(intent: Intent) {
@@ -127,6 +128,11 @@ internal object PackageEvents {
             intent.action == Intent.ACTION_PACKAGE_CHANGED
         ) {
             ModuleCache.invalidateCategory(pkg)
+        }
+        if (intent.action == Intent.ACTION_PACKAGE_ADDED || intent.action == Intent.ACTION_PACKAGE_REPLACED) {
+            val uid = intent.getIntExtra(Intent.EXTRA_UID, -1)
+            val user = if (uid >= 0) UserHandle.getUserHandleForUid(uid) else null
+            ModuleCache.onPackageInstalled(pkg, Runtime.contextOf(null), user, Runtime.be())
         }
         if (pkg == Identity.PACKAGE) {
             Callers.invalidate()

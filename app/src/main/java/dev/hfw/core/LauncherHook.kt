@@ -64,6 +64,8 @@ object LauncherHook {
         val state = StateStore.load()
         HealthLog.event("state loaded from ${StateStore.loadedFrom} (rev ${state.rev}, ${state.explicitHideCount} hide choices, ${state.apps.size} app rules)")
 
+        if (state.autoHide) ModuleCache.loadPersisted(hookBackend)
+
         val clazz = hookBackend.findClassIfExists(TARGET_CLASS, classLoader)
         if (clazz == null) {
             HealthLog.event("target class not found: $TARGET_CLASS")

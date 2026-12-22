@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Binder
+import android.os.Build
 import android.os.Process
 import android.os.UserHandle
 import dev.hfw.data.DurableFiles
@@ -24,8 +25,10 @@ import java.util.concurrent.atomic.AtomicLong
  * 2. Classic Xposed API (`assets/xposed_init` inside base or split APK)
  * 3. Modern LibXposed API 100 (`META-INF/xposed/module.prop`, `java_init.list`, `scope.list`)
  *
- * Keyed by `packageName|sourceDir` so package updates automatically invalidate stale entries
- * without requiring broadcast receivers or locking PackageManager.
+ * Keyed by `packageName|sourceDir` so package updates automatically invalidate stale entries.
+ *
+ * Hook callbacks only read the in-memory verdicts ([cachedModuleVerdict]); APKs and the persisted
+ * cache are read on the "hfw-modcache" thread or by background workers ([isXposedModule]).
  */
 object ModuleCache {
     private const val TAG = dev.hfw.Identity.TAG
@@ -44,7 +47,13 @@ object ModuleCache {
     private val asyncWarmupRejections = AtomicLong()
     private val asyncRejectionLogged = AtomicBoolean(false)
 
-    // Verdicts are persisted to disk so each boot does not re-open every APK on Binder threads.
+    // Modules found after a launcher could already have listed them are announced together.
+    private const val SIGNAL_DELAY_MS = 1_000L
+    private val pendingSignals = ConcurrentHashMap.newKeySet<String>()
+    private val signalScheduled = AtomicBoolean(false)
+    private val prescanRunning = AtomicBoolean(false)
+
+    // Verdicts are persisted to disk so each boot does not re-open every APK.
     // Writes are debounced so the burst of first-boot detections lands in a single file write.
     private const val PERSIST_DELAY_MS = 5_000L
 
@@ -75,6 +84,9 @@ object ModuleCache {
         asyncWarmups.clear()
         asyncCategoryWarmups.clear()
         asyncRejectionLogged.set(false)
+        prescanRunning.set(false)
+        signalScheduled.set(false)
+        if (pendingSignals.isNotEmpty()) scheduleSignal()
     }
 
     private fun asyncWarmupRejected(error: Throwable) {
@@ -195,18 +207,17 @@ object ModuleCache {
         val resolvedAppInfo = (appInfo ?: resolveAppInfoSafely(packageName, context, userHandle, backend)) ?: return false
         val sourceDir = resolvedAppInfo.sourceDir ?: resolvedAppInfo.publicSourceDir ?: return false
 
-        // Skip unmodified built-in ROM partition apps (/system, /product, /system_ext, /vendor, /apex)
-        // while allowing any user-installed or updated app in /data/ (even if named com.android.*)
-        val isPureRomSystemApp = (resolvedAppInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
-            (resolvedAppInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0 &&
-            !sourceDir.startsWith("/data/")
-        if (isPureRomSystemApp) {
+        if (isPureRomSystemApp(resolvedAppInfo.flags, sourceDir)) {
+            putPackageVerdict(packageName, false)
             return false
         }
 
         val cacheKey = "$packageName|$sourceDir"
         ensurePersistedLoaded()
-        apkModuleCache[cacheKey]?.let { return it }
+        apkModuleCache[cacheKey]?.let {
+            putPackageVerdict(packageName, it)
+            return it
+        }
 
         // A failed APK read is not a verdict: return the safe default without caching it, so a
         // transient I/O error cannot persist a module as "not a module" across boots.
@@ -224,7 +235,7 @@ object ModuleCache {
             }
         }
         apkModuleCache[cacheKey] = detected
-        pkgVerdictCache[packageName] = detected
+        putPackageVerdict(packageName, detected)
         schedulePersist()
         if (detected) {
             backend?.log("[$TAG] Detected Xposed module: $packageName ($sourceDir)")
@@ -233,37 +244,219 @@ object ModuleCache {
     }
 
     /**
-     * Lock-free, non-blocking module lookup for latency-sensitive paths holding system locks.
-     * Returns any cached verdict immediately; on a cache miss, schedules asynchronous detection
-     * and returns `false` (fail-safe fallback to original behavior).
+     * Unmodified built-in ROM partition apps (/system, /product, /system_ext, /vendor, /apex) are never modules.
+     * Any user-installed or updated app in /data/ is checked, even if named com.android.*.
      */
-    internal fun isCachedModuleOrWarmAsync(
+    internal fun isPureRomSystemApp(flags: Int, sourceDir: String): Boolean =
+        (flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+            (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0 &&
+            !sourceDir.startsWith("/data/")
+
+    internal data class Lookup(val isModule: Boolean, val needsScan: Boolean)
+
+    /**
+     * [exact] is the `package|sourceDir` entry, [byPackage] the last verdict for the package name. When the
+     * APK path is known but not scanned yet, a positive package verdict keeps an updated module hidden.
+     */
+    internal fun lookup(hasSourceDir: Boolean, exact: Boolean?, byPackage: Boolean?): Lookup = when {
+        exact != null -> Lookup(exact, needsScan = false)
+        else -> Lookup(byPackage == true, needsScan = hasSourceDir || byPackage == null)
+    }
+
+    /** Users for which the module verdict alone takes [packageName] out of the launcher. */
+    internal fun usersNewlyHiding(snap: dev.hfw.state.StateData, packageName: String, userIds: Collection<Int>): List<Int> =
+        userIds.filter {
+            val scope = dev.hfw.state.HideScope.LAUNCHER
+            snap.shouldHideScope(packageName, it, true, scope) && !snap.shouldHideScope(packageName, it, false, scope)
+        }
+
+    /**
+     * Non-blocking lookup for hook callbacks: never opens an APK or the persisted cache. On a miss the scan is
+     * scheduled and the answer is `false` (original behaviour).
+     */
+    internal fun cachedModuleVerdict(
         packageName: String,
+        appInfo: ApplicationInfo?,
         context: Context?,
         userHandle: UserHandle?,
         backend: HookBackend,
     ): Boolean {
         ensureInitialized(backend)
         if (packageName == "android") return false
-        if (persistedLoaded) {
-            pkgVerdictCache[packageName]?.let { return it }
-        }
-        if (!acceptingReload && asyncWarmups.add(packageName)) {
-            try {
-                persistExecutor.execute {
-                    try {
-                        isXposedModule(packageName, null, context, userHandle, backend)
-                    } catch (_: Throwable) {
-                    } finally {
-                        asyncWarmups.remove(packageName)
+        val sourceDir = appInfo?.let { it.sourceDir ?: it.publicSourceDir }
+        if (sourceDir != null && isPureRomSystemApp(appInfo.flags, sourceDir)) return false
+        val result = lookup(
+            sourceDir != null,
+            sourceDir?.let { apkModuleCache["$packageName|$it"] },
+            pkgVerdictCache[packageName],
+        )
+        if (result.needsScan && !acceptingReload && asyncWarmups.add(packageName)) {
+            val known = appInfo?.takeIf { sourceDir != null }
+            val submitted = submit {
+                try {
+                    // Told "not a module" above: a positive result has to be announced to the launcher.
+                    if (isXposedModule(packageName, known, context, userHandle, backend) && !result.isModule) {
+                        queueSignal(packageName)
                     }
+                } finally {
+                    asyncWarmups.remove(packageName)
                 }
+            }
+            if (!submitted) asyncWarmups.remove(packageName)
+        }
+        return result.isModule
+    }
+
+    private fun submit(task: () -> Unit): Boolean = try {
+        persistExecutor.execute {
+            try {
+                task()
             } catch (t: Throwable) {
-                asyncWarmups.remove(packageName)
-                asyncWarmupRejected(t)
+                backend?.log("[$TAG] Module scan failed: ${t.message}")
             }
         }
-        return false
+        true
+    } catch (t: Throwable) {
+        asyncWarmupRejected(t)
+        false
+    }
+
+    private fun putPackageVerdict(packageName: String, isModule: Boolean) {
+        if (pkgVerdictCache.size >= MAX_CACHE_ENTRIES && !pkgVerdictCache.containsKey(packageName)) {
+            pkgVerdictCache.entries.removeIf { !it.value }
+            if (pkgVerdictCache.size >= MAX_CACHE_ENTRIES) return
+        }
+        pkgVerdictCache[packageName] = isModule
+    }
+
+    private fun mayScan(): Boolean = !acceptingReload && !StateStore.wiped && StateStore.snapshot.autoHide
+
+    /** A package was installed or replaced: a negative verdict is stale, a positive one holds until the rescan. */
+    internal fun onPackageInstalled(packageName: String, context: Context?, userHandle: UserHandle?, backend: HookBackend) {
+        ensureInitialized(backend)
+        pkgVerdictCache.remove(packageName, false)
+        if (packageName == dev.hfw.Identity.PACKAGE || !mayScan()) return
+        submit {
+            if (!mayScan()) return@submit
+            val wasModule = pkgVerdictCache[packageName] == true
+            if (isXposedModule(packageName, null, context, userHandle, backend) && !wasModule) queueSignal(packageName)
+        }
+    }
+
+    /** Called while the hooks are installed, so modules known from the last boot are hidden from the first query on. */
+    internal fun loadPersisted(backend: HookBackend) {
+        ensureInitialized(backend)
+        ensurePersistedLoaded()
+    }
+
+    /** Background workers only (reads the persisted cache on the calling thread), then pre-scans. */
+    internal fun onAutoHideEnabled(context: Context, backend: HookBackend) {
+        ensureInitialized(backend)
+        ensurePersistedLoaded()
+        prescan(context, backend)
+    }
+
+    /** Loads the persisted verdicts and scans what they do not cover, one package per task so queries interleave. */
+    internal fun prescan(context: Context, backend: HookBackend) {
+        ensureInitialized(backend)
+        if (!mayScan() || !prescanRunning.compareAndSet(false, true)) return
+        val submitted = submit {
+            var started = false
+            try {
+                ensurePersistedLoaded()
+                started = prescanNext(unscannedApps(context, backend).iterator(), context, backend)
+            } finally {
+                if (!started) prescanRunning.set(false)
+            }
+        }
+        if (!submitted) prescanRunning.set(false)
+    }
+
+    private fun prescanNext(apps: Iterator<ApplicationInfo>, context: Context, backend: HookBackend): Boolean {
+        if (!mayScan() || !apps.hasNext()) return false
+        return submit {
+            var more = false
+            try {
+                if (mayScan()) {
+                    val ai = apps.next()
+                    val wasModule = pkgVerdictCache[ai.packageName] == true
+                    val user = UserHandle.getUserHandleForUid(ai.uid)
+                    if (isXposedModule(ai.packageName, ai, context, user, backend) && !wasModule) queueSignal(ai.packageName)
+                    more = prescanNext(apps, context, backend)
+                }
+            } finally {
+                if (!more) prescanRunning.set(false)
+            }
+        }
+    }
+
+    /** Installed packages of all users that still need a scan, at most [MAX_CACHE_ENTRIES]. */
+    private fun unscannedApps(context: Context, backend: HookBackend): List<ApplicationInfo> {
+        val token = Binder.clearCallingIdentity()
+        return try {
+            val pm = context.packageManager
+            val userIds = runCatching {
+                val um = context.getSystemService(Context.USER_SERVICE)!!
+                (backend.callMethod(um, "getUsers") as List<*>).map { backend.getIntField(it!!, "id") }
+            }.getOrDefault(listOf(0))
+            val out = LinkedHashMap<String, ApplicationInfo>()
+            for (userId in userIds) {
+                val apps = runCatching {
+                    @Suppress("UNCHECKED_CAST")
+                    backend.callMethod(pm, "getInstalledApplicationsAsUser", 0, userId) as List<ApplicationInfo>
+                }.getOrNull() ?: continue
+                for (ai in apps) {
+                    if (out.size >= MAX_CACHE_ENTRIES) break
+                    val sourceDir = ai.sourceDir ?: continue
+                    if (ai.packageName == "android" || ai.packageName == dev.hfw.Identity.PACKAGE) continue
+                    if (isPureRomSystemApp(ai.flags, sourceDir)) continue
+                    if (apkModuleCache.containsKey("${ai.packageName}|$sourceDir")) continue
+                    out.putIfAbsent(ai.packageName, ai)
+                }
+            }
+            out.values.toList()
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    private fun queueSignal(packageName: String) {
+        pendingSignals.add(packageName)
+        scheduleSignal()
+    }
+
+    private fun scheduleSignal() {
+        if (acceptingReload || !signalScheduled.compareAndSet(false, true)) return
+        try {
+            persistExecutor.schedule({ sendSignals() }, SIGNAL_DELAY_MS, TimeUnit.MILLISECONDS)
+        } catch (t: Throwable) {
+            signalScheduled.set(false)
+            asyncWarmupRejected(t)
+        }
+    }
+
+    /** Sends the normal hide signal so launchers drop modules they may have listed before the verdict was known. */
+    private fun sendSignals() {
+        signalScheduled.set(false)
+        try {
+            val packages = pendingSignals.toList()
+            pendingSignals.removeAll(packages.toSet())
+            val snap = StateStore.snapshot
+            if (packages.isEmpty() || StateStore.wiped || !snap.autoHide || Build.VERSION.SDK_INT < 30) return
+            // No instance yet means no launcher has queried, so there is nothing to take back.
+            val impl = Runtime.impl() ?: return
+            val be = backend ?: return
+            val context = Runtime.contextOf(impl)
+            for (profile in Notifier.userHandles(impl, null)) {
+                val userId = userIdOf(profile, be)
+                val hidden = packages.filter {
+                    usersNewlyHiding(snap, it, listOf(userId)).isNotEmpty() && Notifier.installedIn(context, it, userId)
+                }
+                Notifier.hideShow(impl, profile, hidden)
+            }
+        } catch (t: Throwable) {
+            HealthLog.event("could not announce detected modules", t)
+        }
     }
 
     private fun categoryGenOf(packageName: String): java.util.concurrent.atomic.AtomicLong =
@@ -390,6 +583,7 @@ object ModuleCache {
         }
     }
 
+    /** For hook callbacks. [asyncOnly] applies to categories; the module verdict is always cache-only. */
     internal fun matchesAutoHide(
         packageName: String,
         appInfo: ApplicationInfo?,
@@ -411,11 +605,7 @@ object ModuleCache {
             if (dev.hfw.state.HideCategory.matches(catMask, snap.autoHideCategories)) return true
         }
         if (!snap.autoHide) return false
-        return if (asyncOnly) {
-            isCachedModuleOrWarmAsync(packageName, context, userHandle, backend)
-        } else {
-            isXposedModule(packageName, appInfo, context, userHandle, backend)
-        }
+        return cachedModuleVerdict(packageName, appInfo, context, userHandle, backend)
     }
 
     private fun resolveAppInfoSafely(
