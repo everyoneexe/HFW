@@ -31,6 +31,7 @@ object PendingQueue {
                     op.hideSuggestions ?: prev?.hideSuggestions,
                     op.hideSearch ?: prev?.hideSearch,
                     op.autoHideCategories ?: prev?.autoHideCategories,
+                    autoRestartLauncher = op.autoRestartLauncher ?: prev?.autoRestartLauncher,
                 ))
             }
             is Op.Forget -> {
@@ -44,10 +45,18 @@ object PendingQueue {
             is Op.Refresh -> {
                 val previous = m.entries.filter { it.key == "r" || it.key.startsWith("r:") }
                 val force = previous.any { (it.value as Op.Refresh).force } || op.force
+                val restart = previous.any { (it.value as Op.Refresh).restart } || op.restart
                 val packages = (previous.flatMap { (it.value as Op.Refresh).pkgs } + op.pkgs).distinct()
                 m.keys.removeAll { it == "r" || it.startsWith("r:") }
-                packages.chunked(Limits.MAX_OPS).forEachIndexed { index, chunk ->
-                    put(if (index == 0) "r" else "r:$index", Op.Refresh(chunk, force))
+                if (packages.isEmpty()) {
+                    // An empty refresh only survives when it still asks for a launcher restart.
+                    if (restart) put("r", Op.Refresh(emptyList(), force, restart = true))
+                } else {
+                    val chunks = packages.chunked(Limits.MAX_OPS)
+                    // The launcher is restarted once, by the last chunk.
+                    chunks.forEachIndexed { index, chunk ->
+                        put(if (index == 0) "r" else "r:$index", Op.Refresh(chunk, force, restart = restart && index == chunks.lastIndex))
+                    }
                 }
             }
             is Op.Replace -> { m.clear(); put("x", op) }

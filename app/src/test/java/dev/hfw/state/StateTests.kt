@@ -31,6 +31,13 @@ class StateTests {
         assertEquals(4L, s.apps[Identityless.SELF]?.iconRev)
     }
 
+    @Test fun autoRestartLauncherChangesTheCanonicalHash() {
+        val off = StateData()
+        val on = StateData(autoRestartLauncher = true)
+        assertNotEquals(Canonical.hash(off), Canonical.hash(on))
+        assertEquals(Canonical.hash(off), Canonical.hash(StateData(autoRestartLauncher = false)))
+    }
+
     @Test fun forgetRemovesEverythingOfAPackage() {
         var s = reduce(StateData(), Op.Hide(0, "p.q", true), Op.Hide(10, "p.q", true), Op.Name("p.q", "N"))
         s = reduce(s, Op.Forget("p.q"))
