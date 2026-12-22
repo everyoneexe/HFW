@@ -190,14 +190,19 @@ internal object Notifier {
     @Volatile private var lastReachAt = 0L
     @Volatile private var launcherStale = false
 
-    fun reset() {
+    /** Drops all queued work and returns the name/icon notifications (user -> packages) that were still waiting. */
+    fun reset(): Map<Int, Set<String>> {
         generation.incrementAndGet()
         lastPulseNanos.clear()
         unconfirmed.clear()
         profileCheckErrorLogged.set(false)
         launcherStale = false
         lastReached = -1
-        synchronized(pendingChanged) { pendingChanged.clear() }
+        synchronized(pendingChanged) {
+            val dropped = pendingChanged.mapValues { (_, p) -> LinkedHashSet(p.pkgs) }.filter { it.value.isNotEmpty() }
+            pendingChanged.clear()
+            return dropped
+        }
     }
 
     private fun recordReach(reached: Int) {
@@ -216,16 +221,6 @@ internal object Notifier {
         .put("reached", lastReached)
         .put("at", lastReachAt)
         .put("stale", launcherStale)
-
-    /**
-     * Snapshots packages that have pending show/change notifications so they can be reposted
-     * after an aborted hot-reload resume. Returns (userId → packages) for every pending user.
-     */
-    fun snapshotPending(): Map<Int, Set<String>> {
-        synchronized(pendingChanged) {
-            return pendingChanged.mapValues { (_, p) -> LinkedHashSet(p.pkgs) }.filter { it.value.isNotEmpty() }
-        }
-    }
 
     /**
      * Re-enqueues show/change notifications that were lost during a reload that aborted.
