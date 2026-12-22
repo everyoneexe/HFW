@@ -430,7 +430,7 @@ internal object Coordinator {
                         sweepRemoved = s.removed
                         checked = s.checked
                         // planned removals the queued job did not manage (it logs and swallows errors): the sweep found them still registered
-                        val planned = u.overlayRemove.map { overlays.overlayName(it) } + u.overlayRemoveUsers.map { (uid, pkg) -> overlays.overlayName(pkg, uid) }
+                        val planned = (u.overlayRemove.flatMap { OverlayNames.all(it) } + u.overlayRemoveUsers.flatMap { (uid, pkg) -> OverlayNames.all(pkg, uid) }).toSet()
                         stillRegisteredPlanned = planned.count { it in s.foundNames }
                     }
                 }

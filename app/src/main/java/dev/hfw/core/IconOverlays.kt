@@ -115,10 +115,8 @@ internal class IconOverlays {
         }.onFailure { HealthLog.event("overlay API not available on this Android version", it) }.getOrNull()
     }
 
-    /** The name of the overlay registered for [pkg] (per-profile when [scopedUserId] is set). */
-    internal fun overlayName(pkg: String, scopedUserId: Int? = null) =
-        if (scopedUserId != null) "hfw_u${scopedUserId}_" + pkg.replace('.', '_')
-        else "hfw_" + pkg.replace('.', '_')
+    /** The name of the overlay registered for [pkg] (per-profile when [scopedUserId] is set). See [OverlayNames]. */
+    internal fun overlayName(pkg: String, scopedUserId: Int? = null) = OverlayNames.current(pkg, scopedUserId)
 
     private fun iconFileName(pkg: String, scopedUserId: Int? = null) =
         if (scopedUserId != null) "${scopedUserId}_$pkg.png" else "$pkg.png"
@@ -138,17 +136,68 @@ internal class IconOverlays {
     /**
      * Returns `true` if the overlay is enabled, `false` if it is confirmed disabled or absent,
      * or `null` when the lookup itself fails (reflection error, service unreachable).
+     * A not yet migrated overlay under the legacy name counts, because it is what the user sees.
      */
     fun isEnabled(ctx: Context, pkg: String, user: UserHandle, scopedUserId: Int? = null): Boolean? {
         val a = api ?: return null
         val om = overlayManager(ctx) ?: return null
+        if (a.getInfo == null || a.isEnabled == null) return null
+        val current = enabledByName(a, om, overlayName(pkg, scopedUserId), user)
+        if (current != false || !OverlayNames.hasSeparateLegacy(pkg)) return current
+        val legacy = lookupLegacy(a, om, pkg, user, scopedUserId)
+        return when (legacy.owner) {
+            Owner.NONE -> false
+            Owner.THIS -> runCatching { a.isEnabled.invoke(legacy.info) as Boolean }.getOrNull()
+            Owner.UNKNOWN -> null
+        }
+    }
+
+    private fun enabledByName(a: Api, om: Any, name: String, user: UserHandle): Boolean? {
         val gi = a.getInfo ?: return null
         val en = a.isEnabled ?: return null
         return runCatching {
-            val id = a.idCtor.newInstance("android", overlayName(pkg, scopedUserId))
+            val id = a.idCtor.newInstance("android", name)
             val info = gi.invoke(om, id, user) ?: return false // absent → confirmed not enabled
             en.invoke(info) as Boolean
         }.getOrNull() // null on exception → unknown
+    }
+
+    /** NONE: no legacy overlay, or it belongs to the dotted sibling. UNKNOWN: it must be left alone. */
+    private enum class Owner { NONE, THIS, UNKNOWN }
+
+    private class Legacy(val owner: Owner, val info: Any? = null)
+
+    /** Who owns the overlay registered under the legacy name of [pkg]. Only for packages with a separate legacy name. */
+    private fun lookupLegacy(a: Api, om: Any, pkg: String, user: UserHandle, scopedUserId: Int?): Legacy = runCatching {
+        val gi = a.getInfo ?: throw IllegalStateException("overlay lookup not available")
+        val id = a.idCtor.newInstance("android", OverlayNames.legacy(pkg, scopedUserId))
+        val info = gi.invoke(om, id, user) ?: return Legacy(Owner.NONE)
+        val target = runCatching { info.javaClass.getMethod("getTargetPackageName").invoke(info) as String }
+            .getOrElse { info.javaClass.getField("targetPackageName").get(info) as String }
+        if (target == pkg) Legacy(Owner.THIS, info) else Legacy(Owner.NONE)
+    }.getOrElse {
+        HealthLog.event("$pkg: owner of the legacy overlay unknown, leaving it alone: ${root(it)}")
+        Legacy(Owner.UNKNOWN)
+    }
+
+    /** Unregisters the legacy-named overlay if it is this package's. False when it may still be registered for [pkg]. */
+    private fun removeLegacy(a: Api, om: Any, pkg: String, scopedUserId: Int?): Boolean {
+        if (!OverlayNames.hasSeparateLegacy(pkg)) return true
+        val user = if (scopedUserId != null) UserHandle.getUserHandleForUid(scopedUserId * 100_000) else android.os.Process.myUserHandle()
+        return when (lookupLegacy(a, om, pkg, user, scopedUserId).owner) {
+            Owner.NONE -> true
+            Owner.UNKNOWN -> false
+            Owner.THIS -> runCatching { unregister(a, om, OverlayNames.legacy(pkg, scopedUserId)) }
+                .onFailure { HealthLog.event("removing legacy overlay of $pkg failed: ${root(it)}") }
+                .isSuccess
+        }
+    }
+
+    private fun unregister(a: Api, om: Any, ovName: String) {
+        val id = a.idCtor.newInstance("android", ovName)
+        val tx = a.txBuilderCtor.newInstance()
+        a.txUnregister.invoke(tx, id)
+        a.commit.invoke(om, a.txBuild.invoke(tx))
     }
 
     /** Builds (or rebuilds) the overlay for [pkg] from the icon the manager provides. Must run off the binder thread. */
@@ -235,13 +284,22 @@ internal class IconOverlays {
         if (!supported) return false
         val a = api ?: return false
         val om = overlayManager(ctx) ?: return false
-        return runCatching {
-            val id = a.idCtor.newInstance("android", overlayName(pkg, scopedUserId))
+        fun commit(name: String) = runCatching {
+            val id = a.idCtor.newInstance("android", name)
             val tx = a.txBuilderCtor.newInstance()
             a.txSetEnabled.invoke(tx, id, enabled, userIdOf(user, Runtime.be()))
             a.commit.invoke(om, a.txBuild.invoke(tx))
-            true
-        }.onFailure { HealthLog.event("overlay enabled=$enabled failed for $pkg: ${root(it)}") }.getOrDefault(false)
+        }.onFailure { HealthLog.event("overlay enabled=$enabled failed for $pkg: ${root(it)}") }.isSuccess
+
+        val name = overlayName(pkg, scopedUserId)
+        if (!OverlayNames.hasSeparateLegacy(pkg)) return commit(name)
+        val legacy = lookupLegacy(a, om, pkg, user, scopedUserId).owner
+        // a transaction on an absent overlay fails, so skip the current name while only the legacy overlay exists
+        val onlyLegacy = legacy == Owner.THIS && a.getInfo != null &&
+            runCatching { a.getInfo.invoke(om, a.idCtor.newInstance("android", name), user) == null }.getOrDefault(false)
+        var ok = onlyLegacy || commit(name)
+        if (legacy == Owner.THIS) ok = commit(OverlayNames.legacy(pkg, scopedUserId)) && ok
+        return ok && legacy != Owner.UNKNOWN
     }
 
     private fun enableEverywhere(ctx: Context, a: Api, om: Any, pkg: String, users: List<UserHandle>, scopedUserId: Int?, id: Any?, rev: Long, desc: String, recordVerification: Boolean = true): Outcome {
@@ -255,7 +313,8 @@ internal class IconOverlays {
                 val tx = a.txBuilderCtor.newInstance()
                 a.txSetEnabled.invoke(tx, id, true, uid)
                 a.commit.invoke(om, a.txBuild.invoke(tx))
-                if (a.getInfo != null && a.isEnabled != null && isEnabled(ctx, pkg, user, scopedUserId) != true) {
+                // the current name only: an enabled legacy overlay must not vouch for the new one
+                if (a.getInfo != null && a.isEnabled != null && enabledByName(a, om, overlayName(pkg, scopedUserId), user) != true) {
                     HealthLog.event("overlay not active for $pkg in user $uid (no idmap)")
                 } else {
                     enabledUsers.add(uid)
@@ -265,7 +324,7 @@ internal class IconOverlays {
             }
         }
         if (enabledUsers.isEmpty()) {
-            remove(ctx, pkg, scopedUserId)
+            removeOverlay(ctx, pkg, scopedUserId, withLegacy = false) // a legacy overlay keeps working
             return Outcome(Overlay.FAILED, 0L)
         }
         if (recordVerification) lastResult = 1
@@ -273,6 +332,7 @@ internal class IconOverlays {
             HealthLog.event("icon overlay only enabled for ${enabledUsers.size}/${targets.size} user(s): $pkg")
             return Outcome(Overlay.FAILED, 0L, enabledUsers)
         }
+        removeLegacy(a, om, pkg, scopedUserId) // migrated; a failure is logged and retried by the next apply or remove
         HealthLog.event("icon overlay applied: $pkg -> $desc (rev $rev, ${enabledUsers.size} user(s))")
         return Outcome(Overlay.OK, rev, enabledUsers)
     }
@@ -300,19 +360,19 @@ internal class IconOverlays {
         return enableEverywhere(ctx, a, om, pkg, users, scopedUserId, id, rev, "launcher icon colours", recordVerification = false)
     }
 
-    fun remove(ctx: Context, pkg: String, scopedUserId: Int? = null): Boolean {
+    fun remove(ctx: Context, pkg: String, scopedUserId: Int? = null): Boolean =
+        removeOverlay(ctx, pkg, scopedUserId, withLegacy = true)
+
+    private fun removeOverlay(ctx: Context, pkg: String, scopedUserId: Int?, withLegacy: Boolean): Boolean {
         if (!supported) return true
         val a = api ?: return false
         val om = overlayManager(ctx) ?: return false
         val identity = Binder.clearCallingIdentity()
         var removed = false
         try {
-            val id = a.idCtor.newInstance("android", overlayName(pkg, scopedUserId))
-            val tx = a.txBuilderCtor.newInstance()
-            a.txUnregister.invoke(tx, id)
-            a.commit.invoke(om, a.txBuild.invoke(tx))
-            removed = true
-            HealthLog.event("icon overlay removed: $pkg${if (scopedUserId != null) " (user $scopedUserId)" else ""}")
+            unregister(a, om, overlayName(pkg, scopedUserId))
+            removed = !withLegacy || removeLegacy(a, om, pkg, scopedUserId)
+            if (removed) HealthLog.event("icon overlay removed: $pkg${if (scopedUserId != null) " (user $scopedUserId)" else ""}")
         } catch (t: Throwable) {
             HealthLog.event("removing overlay of $pkg failed: ${root(t)}")
         } finally {
@@ -743,12 +803,7 @@ internal class IconOverlays {
     }
 
     private fun unregisterByName(a: Api, om: Any, ovName: String) {
-        runCatching {
-            val id = a.idCtor.newInstance("android", ovName)
-            val tx = a.txBuilderCtor.newInstance()
-            a.txUnregister.invoke(tx, id)
-            a.commit.invoke(om, a.txBuild.invoke(tx))
-        }
+        runCatching { unregister(a, om, ovName) }
     }
 
     private fun probeRedPng(): ByteArray {
