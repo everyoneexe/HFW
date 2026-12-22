@@ -567,6 +567,7 @@ internal object Coordinator {
                         }
                     }
                 }
+                retryLegacyRemovals()
                 syncProbeFromRealOverlay(ctx)
             }
         }
@@ -590,6 +591,17 @@ internal object Coordinator {
             retry()
         }
         if (!scheduled) HealthLog.event("overlay retry deferred for $pkg (user $uid)")
+    }
+
+    /** Migrating an overlay to its new name can leave the old one registered; try again a few times without a new icon job. */
+    private fun retryLegacyRemovals(attempt: Int = 1) {
+        if (attempt > 3 || !overlays.hasLegacyLeftovers) return
+        Work.schedule(1_500L * attempt) {
+            if (removalInProgress || StateStore.wiped) return@schedule // "remove module" sweeps every overlay itself
+            val ctx = Runtime.contextOf(Runtime.impl()) ?: return@schedule
+            overlayLock.withLock { overlays.removeLegacyLeftovers(ctx) }
+            retryLegacyRemovals(attempt + 1)
+        }
     }
 
     fun flushPendingWork() {
@@ -733,7 +745,10 @@ internal object Coordinator {
                     }
                     if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK &&
                         targets.all { overlays.isEnabled(ctx, pkg, it) == true } && resetTargets.values.all { overlays.isEnabled(ctx, pkg, it) == false }
-                    ) continue
+                    ) {
+                        overlays.removeForgottenLegacy(ctx, pkg, targets.first())
+                        continue
+                    }
                     val out = overlays.apply(ctx, pkg, targets)
                     var resetDisabled = true
                     for ((uid, profile) in resetTargets) {
@@ -762,7 +777,10 @@ internal object Coordinator {
                         continue
                     }
                     val targetHandle = byId[uid] ?: if (uid == requesterId) user else continue
-                    if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK && overlays.isEnabled(ctx, pkg, targetHandle, uid) == true) continue
+                    if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK && overlays.isEnabled(ctx, pkg, targetHandle, uid) == true) {
+                        overlays.removeForgottenLegacy(ctx, pkg, targetHandle, uid)
+                        continue
+                    }
                     val out = overlays.apply(ctx, pkg, listOf(targetHandle), uid)
                     val ok = out.status == Overlay.OK
                     ledger.add(pkg, if (ok) out.rev else rule.overlayRev, out.status, uid)

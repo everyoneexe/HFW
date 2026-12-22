@@ -23,6 +23,7 @@ import dev.hfw.state.Limits
 import dev.hfw.state.Overlay
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -66,6 +67,40 @@ internal class IconOverlays {
 
     fun beginRound() {
         blocked = false
+    }
+
+    /** Migrated (package, user scope) pairs whose legacy overlay could not be removed yet. */
+    private val legacyLeftovers = ConcurrentHashMap.newKeySet<Pair<String, Int?>>()
+
+    val hasLegacyLeftovers: Boolean get() = legacyLeftovers.isNotEmpty()
+
+    /** Tries the failed legacy removals again; what fails once more stays queued. */
+    fun removeLegacyLeftovers(ctx: Context) {
+        val a = api ?: return
+        val om = overlayManager(ctx) ?: return
+        val identity = Binder.clearCallingIdentity()
+        try {
+            for ((pkg, scopedUserId) in legacyLeftovers.toList()) removeLegacy(a, om, pkg, scopedUserId)
+        } finally {
+            Binder.restoreCallingIdentity(identity)
+        }
+    }
+
+    /**
+     * Removes the legacy overlay of an already migrated package, for a failed removal that a restart made us forget.
+     * Does nothing while the current name is not active: the legacy overlay is then the one the user sees.
+     */
+    fun removeForgottenLegacy(ctx: Context, pkg: String, user: UserHandle, scopedUserId: Int? = null) {
+        if (!OverlayNames.hasSeparateLegacy(pkg)) return
+        val a = api ?: return
+        val om = overlayManager(ctx) ?: return
+        val identity = Binder.clearCallingIdentity()
+        try {
+            if (enabledByName(a, om, overlayName(pkg, scopedUserId), user) != true) return
+            if (!removeLegacy(a, om, pkg, scopedUserId)) legacyLeftovers.add(pkg to scopedUserId)
+        } finally {
+            Binder.restoreCallingIdentity(identity)
+        }
     }
 
     private fun iconDir() = File(StateStore.dir, "icons")
@@ -184,13 +219,15 @@ internal class IconOverlays {
     private fun removeLegacy(a: Api, om: Any, pkg: String, scopedUserId: Int?): Boolean {
         if (!OverlayNames.hasSeparateLegacy(pkg)) return true
         val user = if (scopedUserId != null) UserHandle.getUserHandleForUid(scopedUserId * 100_000) else android.os.Process.myUserHandle()
-        return when (lookupLegacy(a, om, pkg, user, scopedUserId).owner) {
+        val removed = when (lookupLegacy(a, om, pkg, user, scopedUserId).owner) {
             Owner.NONE -> true
             Owner.UNKNOWN -> false
             Owner.THIS -> runCatching { unregister(a, om, OverlayNames.legacy(pkg, scopedUserId)) }
                 .onFailure { HealthLog.event("removing legacy overlay of $pkg failed: ${root(it)}") }
                 .isSuccess
         }
+        if (removed) legacyLeftovers.remove(pkg to scopedUserId)
+        return removed
     }
 
     private fun unregister(a: Api, om: Any, ovName: String) {
@@ -326,6 +363,7 @@ internal class IconOverlays {
         }
         if (enabledUsers.isEmpty()) {
             removeOverlay(ctx, pkg, scopedUserId, withLegacy = false) // a legacy overlay keeps working
+            legacyLeftovers.remove(pkg to scopedUserId) // and is needed again
             return Outcome(Overlay.FAILED, 0L)
         }
         if (recordVerification) lastResult = 1
@@ -333,7 +371,8 @@ internal class IconOverlays {
             HealthLog.event("icon overlay only enabled for ${enabledUsers.size}/${targets.size} user(s): $pkg")
             return Outcome(Overlay.FAILED, 0L, enabledUsers)
         }
-        removeLegacy(a, om, pkg, scopedUserId) // migrated; a failure is logged and retried by the next apply or remove
+        // migrated; the coordinator retries a failed removal
+        if (!removeLegacy(a, om, pkg, scopedUserId)) legacyLeftovers.add(pkg to scopedUserId)
         HealthLog.event("icon overlay applied: $pkg -> $desc (rev $rev, ${enabledUsers.size} user(s))")
         return Outcome(Overlay.OK, rev, enabledUsers)
     }
