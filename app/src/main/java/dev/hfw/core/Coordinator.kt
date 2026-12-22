@@ -650,112 +650,126 @@ internal object Coordinator {
         val be = Runtime.be()
         val announce = LinkedHashSet<String>()
         val announceUsers = LinkedHashSet<Pair<Int, String>>()
+        // Records are committed in batches. The snapshot reads below may lag behind them, which is safe: each
+        // (user, package) is processed once, and they depend on icon revisions and resets, which records never change.
+        val ledger = OverlayBatch()
         fun removeGlobal(pkg: String, guardRevision: Boolean) {
             if (guardRevision && isStaleRemoval(update, StateStore.snapshot, pkg, null)) return
             if (overlays.remove(ctx, pkg)) {
-                StateStore.recordOverlay(pkg, 0L, Overlay.NONE)
+                ledger.add(pkg, 0L, Overlay.NONE)
                 resetRetryCounts.remove(-1 to pkg)
                 announce.add(pkg)
             } else {
                 val old = StateStore.snapshot.apps[pkg]
-                StateStore.recordOverlay(pkg, old?.overlayRev ?: 0L, Overlay.FAILED)
+                ledger.add(pkg, old?.overlayRev ?: 0L, Overlay.FAILED)
                 retryReset(-1, pkg) { afterUpdate(update, impl, user) }
             }
         }
         overlayLock.withLock {
-            overlays.beginRound()
-            for (pkg in removals) removeGlobal(pkg, guardRevision = true)
-            for ((uid, pkg) in userRemovals) {
-                if (isStaleRemoval(update, StateStore.snapshot, pkg, uid)) continue
-                val profile = byId[uid] ?: if (uid == requesterId) user else null
-                val old = StateStore.snapshot.icons[uid]?.get(pkg)
-                val disabled = if (Build.VERSION.SDK_INT >= 34) {
-                    if (profile == null) {
-                        false
-                    } else if (!LegacyIconTransitions.isExplicitReset(old)) {
-                        // Plain removal of the profile override: the profile inherits the global icon, so only the
-                        // scoped overlay goes away and the global overlay stays enabled.
-                        true
-                    } else {
-                        val enabled = overlays.isEnabled(ctx, pkg, profile)
-                        when (enabled) {
-                            false -> true          // confirmed disabled or absent
-                            true -> overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)
-                            null -> false          // unknown → treat as not disabled, retry later
+            // Commit in a finally (finished packages survive a failure) and before launchers are told: they read the ledger.
+            try {
+                overlays.beginRound()
+                for (pkg in removals) {
+                    ledger.flushIfDue()
+                    removeGlobal(pkg, guardRevision = true)
+                }
+                for ((uid, pkg) in userRemovals) {
+                    ledger.flushIfDue()
+                    if (isStaleRemoval(update, StateStore.snapshot, pkg, uid)) continue
+                    val profile = byId[uid] ?: if (uid == requesterId) user else null
+                    val old = StateStore.snapshot.icons[uid]?.get(pkg)
+                    val disabled = if (Build.VERSION.SDK_INT >= 34) {
+                        if (profile == null) {
+                            false
+                        } else if (!LegacyIconTransitions.isExplicitReset(old)) {
+                            // Plain removal of the profile override: the profile inherits the global icon, so only the
+                            // scoped overlay goes away and the global overlay stays enabled.
+                            true
+                        } else {
+                            val enabled = overlays.isEnabled(ctx, pkg, profile)
+                            when (enabled) {
+                                false -> true          // confirmed disabled or absent
+                                true -> overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)
+                                null -> false          // unknown → treat as not disabled, retry later
+                            }
                         }
+                    } else {
+                        true
                     }
-                } else {
-                    true
-                }
-                if (!disabled) {
-                    StateStore.recordOverlay(pkg, old?.overlayRev ?: 0L, Overlay.FAILED, uid)
-                    retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
-                    continue
-                }
-                if (!overlays.remove(ctx, pkg, uid)) {
-                    StateStore.recordOverlay(pkg, old?.overlayRev ?: 0L, Overlay.FAILED, uid)
-                    retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
-                    continue
-                }
-                resetRetryCounts.remove(uid to pkg)
-                StateStore.recordOverlay(pkg, 0L, Overlay.NONE, uid)
-                announceUsers.add(uid to pkg)
-            }
-            for (pkg in apply) {
-                val rule = StateStore.snapshot.apps[pkg] ?: continue
-                if (rule.iconRev == 0L) continue
-                if (Build.VERSION.SDK_INT < 34) {
-                    // Launcher-process hooks read the manager PNG directly; there is no overlay to verify or build.
-                    announce.add(pkg)
-                    continue
-                }
-                val snapshot = StateStore.snapshot
-                val resetTargets = byId.filter { (id, _) ->
-                    Notifier.installedIn(ctx, pkg, id) && LegacyIconTransitions.isExplicitReset(snapshot.icons[id]?.get(pkg))
-                }
-                val targets = byId.filter { (id, _) ->
-                    Notifier.installedIn(ctx, pkg, id) && resetTargets[id] == null
-                }.values.toList().ifEmpty { if (resetTargets.isEmpty()) listOf(user) else emptyList() }
-                if (targets.isEmpty()) {
-                    // Every installed profile explicitly reset this package: no global overlay may remain enabled.
-                    removeGlobal(pkg, guardRevision = false)
-                    continue
-                }
-                if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK &&
-                    targets.all { overlays.isEnabled(ctx, pkg, it) == true } && resetTargets.values.all { overlays.isEnabled(ctx, pkg, it) == false }
-                ) continue
-                val out = overlays.apply(ctx, pkg, targets)
-                var resetDisabled = true
-                for ((uid, profile) in resetTargets) {
-                    if (!overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)) resetDisabled = false
-                    if (!overlays.remove(ctx, pkg, uid)) resetDisabled = false
-                }
-                val ok = out.status == Overlay.OK && resetDisabled
-                if (!resetDisabled) {
-                    for (uid in resetTargets.keys) retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
-                } else {
-                    for (uid in resetTargets.keys) resetRetryCounts.remove(uid to pkg)
-                }
-                StateStore.recordOverlay(pkg, if (ok) out.rev else rule.overlayRev, if (ok) Overlay.OK else Overlay.FAILED)
-                if (ok) {
-                    announce.add(pkg)
-                } else {
-                    for (uid in out.enabledUsers) announceUsers.add(uid to pkg)
-                }
-            }
-            for ((uid, pkg) in userApply) {
-                val rule = StateStore.snapshot.icons[uid]?.get(pkg) ?: continue
-                if (rule.iconRev == 0L) continue
-                if (Build.VERSION.SDK_INT < 34) {
+                    if (!disabled) {
+                        ledger.add(pkg, old?.overlayRev ?: 0L, Overlay.FAILED, uid)
+                        retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
+                        continue
+                    }
+                    if (!overlays.remove(ctx, pkg, uid)) {
+                        ledger.add(pkg, old?.overlayRev ?: 0L, Overlay.FAILED, uid)
+                        retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
+                        continue
+                    }
+                    resetRetryCounts.remove(uid to pkg)
+                    ledger.add(pkg, 0L, Overlay.NONE, uid)
                     announceUsers.add(uid to pkg)
-                    continue
                 }
-                val targetHandle = byId[uid] ?: if (uid == requesterId) user else continue
-                if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK && overlays.isEnabled(ctx, pkg, targetHandle, uid) == true) continue
-                val out = overlays.apply(ctx, pkg, listOf(targetHandle), uid)
-                val ok = out.status == Overlay.OK
-                StateStore.recordOverlay(pkg, if (ok) out.rev else rule.overlayRev, out.status, uid)
-                if (ok) announceUsers.add(uid to pkg)
+                for (pkg in apply) {
+                    ledger.flushIfDue()
+                    val rule = StateStore.snapshot.apps[pkg] ?: continue
+                    if (rule.iconRev == 0L) continue
+                    if (Build.VERSION.SDK_INT < 34) {
+                        // Launcher-process hooks read the manager PNG directly; there is no overlay to verify or build.
+                        announce.add(pkg)
+                        continue
+                    }
+                    val snapshot = StateStore.snapshot
+                    val resetTargets = byId.filter { (id, _) ->
+                        Notifier.installedIn(ctx, pkg, id) && LegacyIconTransitions.isExplicitReset(snapshot.icons[id]?.get(pkg))
+                    }
+                    val targets = byId.filter { (id, _) ->
+                        Notifier.installedIn(ctx, pkg, id) && resetTargets[id] == null
+                    }.values.toList().ifEmpty { if (resetTargets.isEmpty()) listOf(user) else emptyList() }
+                    if (targets.isEmpty()) {
+                        // Every installed profile explicitly reset this package: no global overlay may remain enabled.
+                        removeGlobal(pkg, guardRevision = false)
+                        continue
+                    }
+                    if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK &&
+                        targets.all { overlays.isEnabled(ctx, pkg, it) == true } && resetTargets.values.all { overlays.isEnabled(ctx, pkg, it) == false }
+                    ) continue
+                    val out = overlays.apply(ctx, pkg, targets)
+                    var resetDisabled = true
+                    for ((uid, profile) in resetTargets) {
+                        if (!overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)) resetDisabled = false
+                        if (!overlays.remove(ctx, pkg, uid)) resetDisabled = false
+                    }
+                    val ok = out.status == Overlay.OK && resetDisabled
+                    if (!resetDisabled) {
+                        for (uid in resetTargets.keys) retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
+                    } else {
+                        for (uid in resetTargets.keys) resetRetryCounts.remove(uid to pkg)
+                    }
+                    ledger.add(pkg, if (ok) out.rev else rule.overlayRev, if (ok) Overlay.OK else Overlay.FAILED)
+                    if (ok) {
+                        announce.add(pkg)
+                    } else {
+                        for (uid in out.enabledUsers) announceUsers.add(uid to pkg)
+                    }
+                }
+                for ((uid, pkg) in userApply) {
+                    ledger.flushIfDue()
+                    val rule = StateStore.snapshot.icons[uid]?.get(pkg) ?: continue
+                    if (rule.iconRev == 0L) continue
+                    if (Build.VERSION.SDK_INT < 34) {
+                        announceUsers.add(uid to pkg)
+                        continue
+                    }
+                    val targetHandle = byId[uid] ?: if (uid == requesterId) user else continue
+                    if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK && overlays.isEnabled(ctx, pkg, targetHandle, uid) == true) continue
+                    val out = overlays.apply(ctx, pkg, listOf(targetHandle), uid)
+                    val ok = out.status == Overlay.OK
+                    ledger.add(pkg, if (ok) out.rev else rule.overlayRev, out.status, uid)
+                    if (ok) announceUsers.add(uid to pkg)
+                }
+            } finally {
+                ledger.flush()
             }
             syncProbeFromRealOverlay(ctx)
         }

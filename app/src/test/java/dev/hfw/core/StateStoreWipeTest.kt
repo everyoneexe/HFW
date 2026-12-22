@@ -111,6 +111,46 @@ class StateStoreWipeTest {
         }
     }
 
+    @Test fun a3_batchedOverlayRecordsCommitOnceOntoTheCurrentState() {
+        val dir = Files.createTempDirectory("hfw-hook-batch").toFile()
+        try {
+            val initial = StateData(
+                apps = mapOf("com.a" to AppRule(iconRev = 3L), "com.gone" to AppRule(iconRev = 1L)),
+                icons = mapOf(10 to mapOf("com.b" to AppRule(iconRev = 0L, overlayRev = 2L, overlayStatus = Overlay.OK))),
+            )
+            File(dir, "state").writeText(StateCodec.encodeText(initial))
+            StateStore.dir = dir.path
+            StateStore.load()
+            // an update that lands while the job is still collecting must survive the commit
+            assertNotNull(StateStore.update(listOf(Op.Name("com.a", "New"), Op.Forget("com.gone"))))
+            val rev = StateStore.snapshot.rev
+
+            val records = listOf(
+                OverlayRecord("com.a", 3L, Overlay.OK),
+                OverlayRecord("com.gone", 1L, Overlay.OK),
+                OverlayRecord("com.b", 0L, Overlay.NONE, userId = 10),
+                OverlayRecord("com.unknown", 1L, Overlay.OK, userId = 11),
+            )
+            assertTrue(StateStore.recordOverlays(records))
+            assertEquals(rev + 1, StateStore.snapshot.rev)
+            assertEquals("New", StateStore.snapshot.apps["com.a"]?.label)
+            assertEquals(3L, StateStore.snapshot.apps["com.a"]?.overlayRev)
+            assertNull(StateStore.snapshot.apps["com.gone"])
+            assertTrue(StateStore.snapshot.icons.isEmpty()) // the emptied rule and its user map are gone
+            StateStore.load()
+            assertEquals(Overlay.OK, StateStore.snapshot.apps["com.a"]?.overlayStatus)
+
+            val written = File(dir, "state").readText()
+            val backup = File(dir, "state.bak").readText()
+            assertTrue(StateStore.recordOverlays(records))
+            assertEquals(rev + 1, StateStore.snapshot.rev)
+            assertEquals(written, File(dir, "state").readText())
+            assertEquals(backup, File(dir, "state.bak").readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun a_unreadableStateAndBackupStartFromDefaultsAndKeepTheBrokenFiles() {
         val dir = Files.createTempDirectory("hfw-hook-bad").toFile()
         try {
