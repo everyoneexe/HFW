@@ -314,6 +314,9 @@ internal object Ipc {
      * Force-stops the default launcher that shows the apps of [requesterId] (the parent's, for a profile). The launcher keeps its own copy of the app list and rebuilds it from the
      * live queries when it starts again, which repairs a list that missed a hide/show signal. The system starts the home
      * app again right away. Runs off the caller's binder transaction so the system identity applies.
+     *
+     * Not rate limited: only the manager can send this command, and the user expects every tap to work. The limit of one
+     * restart per minute applies to the automatic restart.
      */
     private fun restartLauncher(impl: Any?, requesterId: Int): String {
         val uid = LauncherRestart.launcherUserOf(requesterId) { id -> impl?.let { Notifier.profileParentOf(it, id) } }
