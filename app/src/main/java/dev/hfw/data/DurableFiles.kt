@@ -30,6 +30,14 @@ internal object DurableFiles {
         targetFile.parentFile?.let { syncDirectory(it) }
     }
 
+    /** Renames [source], whose data is already on disk, over [path]; same atomicity and permissions as [writeAtomically]. */
+    fun moveDurably(source: File, path: String) {
+        val targetFile = File(path)
+        applyPermissions(source, worldReadable = false)
+        if (!source.renameTo(targetFile)) throw IOException("Atomic replace failed: ${source.path} -> ${targetFile.path}")
+        targetFile.parentFile?.let { syncDirectory(it) }
+    }
+
     /** Best effort: a failed directory sync must not turn a completed rename into an error. */
     private fun syncDirectory(dir: File) {
         try {

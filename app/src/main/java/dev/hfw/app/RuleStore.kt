@@ -15,7 +15,9 @@ import dev.hfw.state.neutralState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
+import java.io.Closeable
 import java.io.File
+import java.nio.file.Files
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -34,6 +36,9 @@ class RuleStore(private val dir: File) {
         override val size: Int get() = entries.size
         override fun get(index: Int): Op = entries[index].op
     }
+
+    /** Bumped (under [lock]) before any icon file is written or deleted; lets [exportSnapshot] copy without the lock. */
+    private var iconGeneration = 0L
 
     @Volatile
     var state: StateData = StateData()
@@ -71,6 +76,8 @@ class RuleStore(private val dir: File) {
     init {
         dir.mkdirs()
         iconsDir().mkdirs()
+        // Left behind only when the process died during an export or import.
+        dir.listFiles()?.forEach { if (it.name.startsWith(STAGING_PREFIX)) it.deleteRecursively() }
         var embeddedQueue: org.json.JSONArray? = null
         for (f in listOf(rulesFile(), rulesBackupFile())) {
             val root = try { if (f.isFile) JSONObject(f.readText()) else null } catch (_: Throwable) { null }
@@ -141,6 +148,7 @@ class RuleStore(private val dir: File) {
                 }
             }
         }
+        if (allIcons.isNotEmpty()) iconGeneration++
         for ((k, bytes) in allIcons) {
             val f = iconFileForKey(k)
             if (f !in previous) previous[f] = try { if (f.isFile) f.readBytes() else null } catch (_: Throwable) { rollback(); return false }
@@ -261,6 +269,7 @@ class RuleStore(private val dir: File) {
         if (!persist(next, emptyList())) return false
         state = next
         queue = emptyList()
+        iconGeneration++
         iconsDir().listFiles()?.forEach { runCatching { it.delete() } }
         _changes.value++
         true
@@ -290,60 +299,75 @@ class RuleStore(private val dir: File) {
 
     fun fullReplace(): Op.Replace = Op.Replace(state)
 
-    /** Rules and active icon PNGs for backup export. [oversized] counts active icons that were too big to read (the export must fail, not drop them). */
+    /** A fresh private directory for backup staging; the caller deletes it. */
+    fun newStagingDir(): File {
+        dir.mkdirs()
+        return Files.createTempDirectory(dir.toPath(), STAGING_PREFIX).toFile()
+    }
+
+    /**
+     * Rules and private copies of the active icon PNGs for backup export; [close] deletes the copies.
+     * [oversized] counts active icons that were too big to copy (the export must fail, not drop them).
+     */
     class BackupSnapshot(
         val state: StateData,
-        val icons: Map<String, ByteArray>,
+        val icons: Map<String, File>,
         val oversized: Int,
-        val incomplete: Int = 0,
-        val tooLarge: Boolean = false,
-    )
+        val incomplete: Int,
+        val tooLarge: Boolean,
+        private val staging: File,
+    ) : Closeable {
+        override fun close() {
+            staging.deleteRecursively()
+        }
+    }
 
-    /** Consistent snapshot of rules and active icon PNGs for backup export. */
-    fun exportSnapshot(): BackupSnapshot = synchronized(lock) {
-        val snap = state
+    /**
+     * Consistent snapshot of rules and active icon PNGs. The files are copied without the lock and the copy is retried
+     * if any icon changed meanwhile; only repeated edits make the last attempt hold the lock.
+     */
+    fun exportSnapshot(maxTotalBytes: Int = BackupManager.MAX_TOTAL_BYTES): BackupSnapshot {
+        repeat(2) {
+            val (snap, generation) = synchronized(lock) { state to iconGeneration }
+            val copy = copyActiveIcons(snap, maxTotalBytes)
+            if (synchronized(lock) { generation == iconGeneration }) return copy
+            copy.close()
+        }
+        return synchronized(lock) { copyActiveIcons(state, maxTotalBytes) }
+    }
+
+    private fun copyActiveIcons(snap: StateData, maxTotalBytes: Int): BackupSnapshot {
+        val staging = newStagingDir()
         var oversized = 0
         var tooLarge = false
         var totalBytes = 0L
-        val out = LinkedHashMap<String, ByteArray>()
+        val out = LinkedHashMap<String, File>()
         iconsDir().listFiles()?.forEach { f ->
-            if (!f.isFile || !f.name.endsWith(".png")) return@forEach
-            val base = f.name.removeSuffix(".png")
-            val sep = base.indexOf('_')
-            val userPrefix = if (sep > 0) base.substring(0, sep).toIntOrNull() else null
-            val active = if (userPrefix != null) {
-                (snap.icons[userPrefix]?.get(base.substring(sep + 1))?.iconRev ?: 0L) > 0L
-            } else {
-                (snap.apps[base]?.iconRev ?: 0L) > 0L
-            }
-            if (!active) return@forEach
-            if (f.length() > Limits.MAX_ICON_BYTES) { oversized++; return@forEach }
+            if (!f.isFile || !isReferencedIconFile(f.name, snap)) return@forEach
+            val length = f.length()
+            if (length > Limits.MAX_ICON_BYTES) { oversized++; return@forEach }
             if (tooLarge) return@forEach
-            if (out.size + 2 >= BackupManager.MAX_ENTRIES || totalBytes + f.length() > BackupManager.MAX_TOTAL_BYTES) {
+            if (out.size + 2 >= BackupManager.MAX_ENTRIES || totalBytes + length > maxTotalBytes) {
                 tooLarge = true
                 return@forEach
             }
-            val bytes = runCatching { f.readBytes() }.getOrNull() ?: return@forEach
-            totalBytes += bytes.size
-            if (totalBytes > BackupManager.MAX_TOTAL_BYTES) {
-                tooLarge = true
-            } else {
-                out[f.name] = bytes
-            }
+            val copy = runCatching { f.copyTo(File(staging, f.name)) }.getOrNull() ?: return@forEach
+            totalBytes += copy.length()
+            out[f.name] = copy
         }
         var incomplete = 0
         for ((pkg, rule) in snap.apps) if (rule.iconRev > 0L && "$pkg.png" !in out) incomplete++
         for ((uid, byPkg) in snap.icons) for ((pkg, rule) in byPkg) {
             if (rule.iconRev > 0L && "${uid}_$pkg.png" !in out) incomplete++
         }
-        BackupSnapshot(snap, out, oversized, incomplete, tooLarge)
+        return BackupSnapshot(snap, out, oversized, incomplete, tooLarge, staging)
     }
 
     /**
-     * Restores a validated backup, writes its icons, and queues a full Replace for system_server.
+     * Restores a validated backup, moves its staged icon files (already durably written) into place, and queues a full Replace for system_server.
      * Returns how many icon rules had to be dropped because the file held no usable icon for them, or null when nothing could be written.
      */
-    fun restoreBackup(imported: StateData, icons: Map<String, ByteArray>): Int? = synchronized(lock) {
+    fun restoreBackup(imported: StateData, icons: Map<String, File>): Int? = synchronized(lock) {
         val base = local(imported)
         var dropped = 0
         for ((pkg, rule) in base.apps) if (rule.iconRev > 0L && "$pkg.png" !in icons) dropped++
@@ -366,24 +390,43 @@ class RuleStore(private val dir: File) {
         }.filterValues { it.isNotEmpty() }
         val next = base.copy(apps = cleanApps, icons = cleanIcons)
         iconsDir().mkdirs()
-        // Remember every icon file we overwrite so a failure halfway leaves the old icons exactly as they were.
-        val previous = LinkedHashMap<File, ByteArray?>()
+        // Keep a copy of every icon file we overwrite so a failure halfway leaves the old icons exactly as they were.
+        val saved = try { newStagingDir() } catch (_: Throwable) { return null }
+        val previous = LinkedHashMap<File, File?>()
         fun rollback() {
-            for ((f, old) in previous) runCatching { if (old == null) f.delete() else DurableFiles.writeAtomically(f.path, old) }
+            for ((f, old) in previous) {
+                val ok = runCatching { if (old == null) f.delete() else { DurableFiles.moveDurably(old, f.path); true } }
+                // Never leave mismatched bytes behind: without the old file the provider falls back to the original icon.
+                if (ok.isFailure) runCatching { f.delete() }
+            }
         }
-        for ((name, bytes) in icons) {
-            if (!isReferencedIconFile(name, next)) continue
-            val f = File(iconsDir(), name)
-            previous[f] = try { if (f.isFile) f.readBytes() else null } catch (_: Throwable) { rollback(); return null }
-            try { DurableFiles.writeAtomically(f.path, bytes) } catch (_: Throwable) { rollback(); return null }
+        try {
+            iconGeneration++
+            for ((name, source) in icons) {
+                if (!isReferencedIconFile(name, next)) continue
+                val f = File(iconsDir(), name)
+                try {
+                    previous[f] = if (f.isFile) {
+                        File(saved, name).also { DurableFiles.writeAtomically(it.path, f.readBytes()) }
+                    } else {
+                        null
+                    }
+                    DurableFiles.moveDurably(source, f.path)
+                } catch (_: Throwable) {
+                    rollback()
+                    return null
+                }
+            }
+            val q = listOf<Op>(Op.Replace(next))
+            if (!persist(next, q)) { rollback(); return null }
+            state = next
+            queue = q.map(::Entry)
+            cleanupIcons(next)
+            _changes.value++
+            dropped
+        } finally {
+            saved.deleteRecursively()
         }
-        val q = listOf(Op.Replace(next))
-        if (!persist(next, q)) { rollback(); return null }
-        state = next
-        queue = q.map(::Entry)
-        cleanupIcons(next)
-        _changes.value++
-        dropped
     }
 
     private fun isReferencedIconFile(fileName: String, s: StateData): Boolean {
@@ -408,7 +451,10 @@ class RuleStore(private val dir: File) {
             } else {
                 (next.apps[base]?.iconRev ?: 0L) > 0L
             }
-            if (!keep) f.delete()
+            if (!keep) {
+                iconGeneration++
+                f.delete()
+            }
         }
     }
 
@@ -447,5 +493,9 @@ class RuleStore(private val dir: File) {
         } catch (_: Throwable) {
             false
         }
+    }
+
+    private companion object {
+        const val STAGING_PREFIX = "staging-"
     }
 }
