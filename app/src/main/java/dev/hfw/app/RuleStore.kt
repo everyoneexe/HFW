@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 import java.io.File
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * The manager's authoritative copy of what the user chose (hide choices, names, icon revisions), plus the icon PNGs
@@ -24,12 +26,21 @@ import java.io.File
 class RuleStore(private val dir: File) {
     private val lock = Any()
 
+    /** One queued edit. The instance is its identity: an equal edit queued again is a different entry. */
+    private class Entry(val op: Op)
+
+    /** What [batch] hands out: the ops, remembering which queue entries they are so [ack] removes only those. */
+    private class Batch(val entries: List<Entry>) : AbstractList<Op>() {
+        override val size: Int get() = entries.size
+        override fun get(index: Int): Op = entries[index].op
+    }
+
     @Volatile
     var state: StateData = StateData()
         private set
 
     @Volatile
-    private var queue: List<Op> = emptyList()
+    private var queue: List<Entry> = emptyList()
 
     @Volatile
     var everSynced: Boolean = false
@@ -78,7 +89,7 @@ class RuleStore(private val dir: File) {
         } catch (_: Throwable) {
             // The embedded queue stays authoritative, including when it is malformed; never replay a stale mirror.
             emptyList()
-        }
+        }.map(::Entry)
         everSynced = syncedFile().exists()
     }
 
@@ -136,7 +147,7 @@ class RuleStore(private val dir: File) {
             try { DurableFiles.writeAtomically(f.path, bytes); replaced.add(f) } catch (_: Throwable) { rollback(); return false }
         }
         val next = local(reduced.data)
-        var q = PendingQueue.coalesce(queue + ops)
+        var q = PendingQueue.coalesce(queue.map { it.op } + ops)
         if (q.size > PendingQueue.MAX) {
             // Replace carries the state, but not the forced launcher work. Keep the bounded refresh chunks behind it.
             q = listOf(Op.Replace(next)) + q.filterIsInstance<Op.Refresh>()
@@ -145,10 +156,25 @@ class RuleStore(private val dir: File) {
         }
         if (!persist(next, q, allowOversizedShrink = true)) { rollback(); return false }
         state = next
-        queue = q
+        queue = entriesFor(q, ops)
         cleanupIcons(next)
         _changes.value++
         true
+    }
+
+    /**
+     * Queue entries for the coalesced [q]: an op that stayed queued keeps its entry, anything in [added] gets a new one.
+     * Coalescing rebuilds Auto and Refresh each time, so those also keep their entry when [added] cannot have changed them.
+     */
+    private fun entriesFor(q: List<Op>, added: List<Op>): List<Entry> {
+        val kept = IdentityHashMap<Op, Entry>()
+        for (e in queue) kept[e.op] = e
+        for (op in added) kept.remove(op)
+        val rebuilt = queue.filter {
+            (it.op is Op.Auto && added.none { op -> op is Op.Auto }) ||
+                (it.op is Op.Refresh && added.none { op -> op is Op.Refresh })
+        }
+        return q.map { op -> kept[op] ?: rebuilt.firstOrNull { it.op == op } ?: Entry(op) }
     }
 
     /** What the provider hands to system_server: the PNG and the revision it belongs to. */
@@ -177,30 +203,35 @@ class RuleStore(private val dir: File) {
 
     /** Next ops to send, bounded by count and encoded size. */
     fun batch(maxOps: Int, maxChars: Int): List<Op> {
-        val out = ArrayList<Op>()
+        val pending = synchronized(lock) { queue } // immutable; encoded outside the lock
+        val out = ArrayList<Entry>()
         var size = 0
-        for (op in queue) {
-            val n = OpCodec.encodeOps(listOf(op)).toString().length
+        for (entry in pending) {
+            val n = OpCodec.encodeOps(listOf(entry.op)).toString().length
             if (out.isNotEmpty() && (out.size >= maxOps || size + n > maxChars)) break
-            out.add(op)
+            out.add(entry)
             size += n
         }
-        return out
+        return Batch(out)
     }
 
-    /** Commits state and acknowledgment in one file. Legacy oversized stores are encoded without the new size rejection. */
+    /**
+     * Removes the sent edits that are still queued unchanged; anything queued since [batch] stays. A list not obtained
+     * from [batch] is matched by op instance. Commits state and acknowledgment in one file. Legacy oversized stores are
+     * encoded without the new size rejection.
+     */
     fun ack(sent: List<Op>): Boolean = synchronized(lock) {
-        // Drop the first N entries that were sent; newer entries (even if content-equal due to
-        // coalescing) stay in the queue. This avoids removing a re-queued op that equals a sent one.
-        val next = queue.drop(sent.size)
+        val done = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
+        if (sent is Batch) done.addAll(sent.entries) else done.addAll(sent)
+        val next = queue.filterNot { it in done || (sent !is Batch && it.op in done) }
         val root = StateCodec.toJson(state, includeRuntime = false)
-        root.put("pending", OpCodec.encodeOps(next))
+        root.put("pending", OpCodec.encodeOps(next.map { it.op }))
         val bytes = root.toString().toByteArray(Charsets.UTF_8)
         try {
             // Backup first: a failed primary write then leaves either the old primary or the new backup recoverable.
             DurableFiles.writeAtomically(rulesBackupFile().path, bytes)
             DurableFiles.writeAtomically(rulesFile().path, bytes)
-            writeLegacyPendingMirror(next)
+            writeLegacyPendingMirror(next.map { it.op })
         } catch (_: Throwable) {
             return false
         }
@@ -247,12 +278,12 @@ class RuleStore(private val dir: File) {
 
     fun recoverOversizedQueue(): Boolean = synchronized(lock) {
         if (!StateTransfer.rulesWithinLimit(state)) return false
-        val hasStaleReplace = queue.any { it is Op.Replace && !StateTransfer.rulesWithinLimit(it.data) }
+        val hasStaleReplace = queue.any { it.op is Op.Replace && !StateTransfer.rulesWithinLimit(it.op.data) }
         if (!hasStaleReplace) return false
         val next = listOf(Op.Replace(state))
         // The current state already contains every covered edit; committing one file swaps only the queue snapshot.
         if (!persist(state, next)) return false
-        queue = next
+        queue = next.map(::Entry)
         _changes.value++
         true
     }
@@ -349,7 +380,7 @@ class RuleStore(private val dir: File) {
         val q = listOf(Op.Replace(next))
         if (!persist(next, q)) { rollback(); return null }
         state = next
-        queue = q
+        queue = q.map(::Entry)
         cleanupIcons(next)
         _changes.value++
         dropped
