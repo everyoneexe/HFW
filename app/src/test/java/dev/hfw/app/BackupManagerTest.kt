@@ -10,6 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -252,6 +253,23 @@ class BackupManagerTest {
         assertArrayEquals(byteArrayOf(9), store.iconBytes("com.app")?.first)
         assertFalse(File(dir, "icons/com.new.png").exists()) // not referenced by these rules
         assertFalse(File(dir, "restore-undo").exists())
+    }
+
+    @Test fun aSyncKeepsACompletedRestoreWhoseJournalCannotBeDeleted() = withDirs(1) { (dir) ->
+        interruptRestore(dir)
+        val rules = File(dir, "rules.json")
+        rules.writeText(JSONObject(rules.readText()).put("restore", "restore-1").toString())
+        val undoDir = File(dir, "restore-undo")
+        undoDir.setWritable(false)
+        try {
+            val store = RuleStore(dir)
+            assumeTrue(File(undoDir, "journal.json").exists()) // root ignores the permission
+            assertTrue(store.ack(store.batch(10, 10_000)))
+            assertEquals(0, store.pendingCount)
+            assertArrayEquals(byteArrayOf(9), RuleStore(dir).iconBytes("com.app")?.first)
+        } finally {
+            undoDir.setWritable(true)
+        }
     }
 
     @Test fun anUndoLogWithoutAJournalIsDropped() = withDirs(1) { (dir) ->

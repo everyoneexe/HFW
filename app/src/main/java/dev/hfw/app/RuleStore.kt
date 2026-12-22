@@ -252,6 +252,8 @@ class RuleStore(private val dir: File) {
         val next = queue.filterNot { it in done || (sent !is Batch && it.op in done) }
         val root = StateCodec.toJson(state, includeRuntime = false)
         root.put("pending", OpCodec.encodeOps(next.map { it.op }))
+        // Without the marker the next start would undo a completed restore whose journal could not be deleted.
+        restoreId?.let { root.put(KEY_RESTORE, it) }
         val bytes = root.toString().toByteArray(Charsets.UTF_8)
         try {
             // Backup first: a failed primary write then leaves either the old primary or the new backup recoverable.
