@@ -3,6 +3,7 @@ package dev.hfw.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -56,7 +57,9 @@ private class MorphShape(private val morph: Morph, private val progress: Float) 
 
 /**
  * Status badge built from the official Material Expressive shapes. It morphs between
- * them when the hook state changes (checking -> active / inactive) and slowly rotates.
+ * them when the hook state changes (checking -> active / inactive). It turns for as long as the state is being checked;
+ * otherwise it makes one turn when it appears or the state changes and then rests, because every animated frame redraws
+ * the whole window and an endless turn kept more than half a CPU core busy.
  */
 @Composable
 fun HookStatusBadge(
@@ -89,21 +92,18 @@ fun HookStatusBadge(
         }
     }
 
-    // Spins only while the Home tab is on screen; the pager keeps neighbouring tabs composed,
-    // and an infinite animation there would keep producing frames for nothing.
+    // Turns only while Home is on screen: the pager keeps neighbouring tabs composed.
     val rotation = remember { Animatable(0f) }
-    LaunchedEffect(active, reduceMotion) {
-        if (!active || reduceMotion) {
-            rotation.snapTo(0f)
-            return@LaunchedEffect
+    LaunchedEffect(active, reduceMotion, state) {
+        if (reduceMotion) rotation.snapTo(0f)
+        // Paused, it keeps its angle: the badge can still be partly visible when it stops and must not jump.
+        if (!active || reduceMotion) return@LaunchedEffect
+        while (state == null) {
+            rotation.snapTo(rotation.value % 360f)
+            rotation.animateTo(rotation.value + 360f, tween(9000, easing = LinearEasing))
         }
-        while (true) {
-            val angle = rotation.value % 360f
-            rotation.snapTo(angle)
-            val remaining = ((360f - angle) / 360f * 9000f).toInt().coerceAtLeast(1)
-            rotation.animateTo(360f, tween(remaining, easing = LinearEasing))
-            rotation.snapTo(0f)
-        }
+        rotation.snapTo(rotation.value % 360f)
+        rotation.animateTo(360f + rotation.value, tween(5000, easing = LinearOutSlowInEasing))
     }
 
     Box(

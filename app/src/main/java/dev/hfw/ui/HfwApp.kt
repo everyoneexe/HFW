@@ -379,9 +379,10 @@ private fun MainShell(
         withFrameNanos { }
         preloadPages = MainTab.entries.size - 1
     }
-    // Home's endless decoration (the drifting eyes) only runs while Home is at least partly on screen.
+    // Home's endless decoration (the turning status badge) only runs while Home is at least partly on screen.
+    // The System screen covers it completely, so it counts as off screen then too.
     val homeActive by remember(interactive) {
-        derivedStateOf { interactive && pagerState.currentPage + pagerState.currentPageOffsetFraction < 1f }
+        derivedStateOf { interactive && !showSystem && pagerState.currentPage + pagerState.currentPageOffsetFraction < 1f }
     }
     var backActive by remember { mutableStateOf(false) }
     var fastSettle by remember { mutableStateOf(false) }
