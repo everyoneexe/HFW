@@ -34,11 +34,24 @@ class ModuleCacheLookupTest {
 
     @Test fun signalsOnlyUsersWhereTheModuleVerdictChangesVisibility() {
         val users = listOf(0, 10)
-        assertEquals(users, ModuleCache.usersNewlyHiding(StateData(), "a.b", users))
-        assertEquals(listOf(0), ModuleCache.usersNewlyHiding(StateData(autoHideClone = false), "a.b", users))
-        assertTrue(ModuleCache.usersNewlyHiding(StateData(autoHide = false), "a.b", users).isEmpty())
-        assertTrue(ModuleCache.usersNewlyHiding(StateData(hideLauncher = false), "a.b", users).isEmpty())
+        assertEquals(users, ModuleCache.usersDecidedByVerdict(StateData(), "a.b", users))
+        assertEquals(listOf(0), ModuleCache.usersDecidedByVerdict(StateData(autoHideClone = false), "a.b", users))
+        assertTrue(ModuleCache.usersDecidedByVerdict(StateData(autoHide = false), "a.b", users).isEmpty())
+        assertTrue(ModuleCache.usersDecidedByVerdict(StateData(hideLauncher = false), "a.b", users).isEmpty())
         val explicit = StateData(hide = mapOf(0 to mapOf("a.b" to true), 10 to mapOf("a.b" to false)))
-        assertTrue(ModuleCache.usersNewlyHiding(explicit, "a.b", users).isEmpty())
+        assertTrue(ModuleCache.usersDecidedByVerdict(explicit, "a.b", users).isEmpty())
+    }
+
+    @Test fun verdictChangesAreAnnouncedInBothDirections() {
+        assertTrue(ModuleCache.verdictChanged(wasModule = false, scanned = true, stored = true))
+        assertTrue(ModuleCache.verdictChanged(wasModule = true, scanned = false, stored = false))
+        assertFalse(ModuleCache.verdictChanged(wasModule = true, scanned = true, stored = true))
+        assertFalse(ModuleCache.verdictChanged(wasModule = false, scanned = false, stored = false))
+    }
+
+    @Test fun aFailedScanIsNotAVerdictChange() {
+        assertFalse(ModuleCache.verdictChanged(wasModule = true, scanned = false, stored = true))
+        assertFalse(ModuleCache.verdictChanged(wasModule = true, scanned = false, stored = null))
+        assertFalse(ModuleCache.verdictChanged(wasModule = false, scanned = false, stored = null))
     }
 }

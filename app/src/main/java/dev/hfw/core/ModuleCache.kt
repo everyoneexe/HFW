@@ -47,7 +47,7 @@ object ModuleCache {
     private val asyncWarmupRejections = AtomicLong()
     private val asyncRejectionLogged = AtomicBoolean(false)
 
-    // Modules found after a launcher could already have listed them are announced together.
+    // Verdicts that differ from what a launcher may already have been told are announced together.
     private const val SIGNAL_DELAY_MS = 1_000L
     private val pendingSignals = ConcurrentHashMap.newKeySet<String>()
     private val signalScheduled = AtomicBoolean(false)
@@ -263,8 +263,8 @@ object ModuleCache {
         else -> Lookup(byPackage == true, needsScan = hasSourceDir || byPackage == null)
     }
 
-    /** Users for which the module verdict alone takes [packageName] out of the launcher. */
-    internal fun usersNewlyHiding(snap: dev.hfw.state.StateData, packageName: String, userIds: Collection<Int>): List<Int> =
+    /** Users for which the module verdict alone decides whether [packageName] is in the launcher. */
+    internal fun usersDecidedByVerdict(snap: dev.hfw.state.StateData, packageName: String, userIds: Collection<Int>): List<Int> =
         userIds.filter {
             val scope = dev.hfw.state.HideScope.LAUNCHER
             snap.shouldHideScope(packageName, it, true, scope) && !snap.shouldHideScope(packageName, it, false, scope)
@@ -294,10 +294,8 @@ object ModuleCache {
             val known = appInfo?.takeIf { sourceDir != null }
             val submitted = submit {
                 try {
-                    // Told "not a module" above: a positive result has to be announced to the launcher.
-                    if (isXposedModule(packageName, known, context, userHandle, backend) && !result.isModule) {
-                        queueSignal(packageName)
-                    }
+                    // The launcher was given result.isModule above: a different result has to be announced.
+                    rescan(packageName, known, context, userHandle, backend, result.isModule)
                 } finally {
                     asyncWarmups.remove(packageName)
                 }
@@ -306,6 +304,26 @@ object ModuleCache {
         }
         return result.isModule
     }
+
+    /** Scans [packageName] and announces it when the verdict is no longer [wasModule]. Background worker only. */
+    private fun rescan(
+        packageName: String,
+        appInfo: ApplicationInfo?,
+        context: Context?,
+        userHandle: UserHandle?,
+        backend: HookBackend,
+        wasModule: Boolean,
+    ) {
+        val isModule = isXposedModule(packageName, appInfo, context, userHandle, backend)
+        if (verdictChanged(wasModule, isModule, pkgVerdictCache[packageName])) queueSignal(packageName)
+    }
+
+    /**
+     * Whether a scan changed what launchers were told. [scanned] is also false when the APK could not be read, so an
+     * app only stops being a module when the scan stored that verdict ([stored]).
+     */
+    internal fun verdictChanged(wasModule: Boolean, scanned: Boolean, stored: Boolean?): Boolean =
+        if (wasModule) !scanned && stored == false else scanned
 
     private fun submit(task: () -> Unit): Boolean = try {
         persistExecutor.execute {
@@ -339,7 +357,7 @@ object ModuleCache {
         submit {
             if (!mayScan()) return@submit
             val wasModule = pkgVerdictCache[packageName] == true
-            if (isXposedModule(packageName, null, context, userHandle, backend) && !wasModule) queueSignal(packageName)
+            rescan(packageName, null, context, userHandle, backend, wasModule)
         }
     }
 
@@ -381,7 +399,7 @@ object ModuleCache {
                     val ai = apps.next()
                     val wasModule = pkgVerdictCache[ai.packageName] == true
                     val user = UserHandle.getUserHandleForUid(ai.uid)
-                    if (isXposedModule(ai.packageName, ai, context, user, backend) && !wasModule) queueSignal(ai.packageName)
+                    rescan(ai.packageName, ai, context, user, backend, wasModule)
                     more = prescanNext(apps, context, backend)
                 }
             } finally {
@@ -435,7 +453,10 @@ object ModuleCache {
         }
     }
 
-    /** Sends the normal hide signal so launchers drop modules they may have listed before the verdict was known. */
+    /**
+     * Sends the normal hide/show signal, so launchers drop modules they listed before the verdict was known and list
+     * apps again that are no longer modules after an update.
+     */
     private fun sendSignals() {
         signalScheduled.set(false)
         try {
@@ -449,13 +470,13 @@ object ModuleCache {
             val context = Runtime.contextOf(impl)
             for (profile in Notifier.userHandles(impl, null)) {
                 val userId = userIdOf(profile, be)
-                val hidden = packages.filter {
-                    usersNewlyHiding(snap, it, listOf(userId)).isNotEmpty() && Notifier.installedIn(context, it, userId)
+                val affected = packages.filter {
+                    usersDecidedByVerdict(snap, it, listOf(userId)).isNotEmpty() && Notifier.installedIn(context, it, userId)
                 }
-                Notifier.hideShow(impl, profile, hidden)
+                Notifier.hideShow(impl, profile, affected)
             }
         } catch (t: Throwable) {
-            HealthLog.event("could not announce detected modules", t)
+            HealthLog.event("could not announce changed module verdicts", t)
         }
     }
 
