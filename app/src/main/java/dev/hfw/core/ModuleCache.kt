@@ -443,6 +443,20 @@ object ModuleCache {
         scheduleSignal()
     }
 
+    /** The old generation is retired: its unsent signals, for [announceAgain] of the next one. */
+    internal fun takePendingSignals(): Set<String> {
+        val packages = pendingSignals.toSet()
+        pendingSignals.removeAll(packages)
+        return packages
+    }
+
+    /** Signals the previous generation did not send. Its verdicts are persisted, so no scan would find the change again. */
+    internal fun announceAgain(packages: Set<String>) {
+        if (packages.isEmpty()) return
+        pendingSignals.addAll(packages)
+        scheduleSignal()
+    }
+
     private fun scheduleSignal() {
         if (acceptingReload || !signalScheduled.compareAndSet(false, true)) return
         try {
@@ -459,9 +473,10 @@ object ModuleCache {
      */
     private fun sendSignals() {
         signalScheduled.set(false)
+        // Nothing is delivered during a reload: keep the signals for the resume or the next generation.
+        if (acceptingReload || Runtime.acceptingReload) return
         try {
-            val packages = pendingSignals.toList()
-            pendingSignals.removeAll(packages.toSet())
+            val packages = takePendingSignals()
             val snap = StateStore.snapshot
             if (packages.isEmpty() || StateStore.wiped || !snap.autoHide || Build.VERSION.SDK_INT < 30) return
             // No instance yet means no launcher has queried, so there is nothing to take back.

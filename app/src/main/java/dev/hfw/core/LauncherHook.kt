@@ -1087,6 +1087,7 @@ object LauncherHook {
         pendingNotifications.handOff(Notifier.reset(), Runtime.impl())
         stopEngineLocked()
         ModuleCache.prepareForHotReload()
+        pendingNotifications.handOffVerdicts(ModuleCache.takePendingSignals())
         // An update authenticated just before retirement may already own this lock. Let it finish before the new
         // generation loads its snapshot; later updates see acceptingReload=true and are rejected.
         synchronized(Coordinator.stateMutationLock) { }
@@ -1102,8 +1103,10 @@ object LauncherHook {
         Runtime.acceptingReload = false
         Runtime.contextOf(null)?.let(PackageEvents::ensureRegisteredAsync)
         Coordinator.flushPendingWork()
+        if (Runtime.impl() == null) Runtime.remember(pendingNotifications.handedImpl())
+        ModuleCache.announceAgain(pendingNotifications.takeVerdicts())
         // Repost the notifications the reload interrupted; without a LauncherAppsImpl they stay held.
-        val impl = Runtime.impl() ?: pendingNotifications.handedImpl() ?: return
+        val impl = Runtime.impl() ?: return
         val pending = pendingNotifications.take()
         if (pending.isNotEmpty()) {
             val be = Runtime.be()

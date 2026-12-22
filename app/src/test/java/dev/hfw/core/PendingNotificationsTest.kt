@@ -31,4 +31,19 @@ class PendingNotificationsTest {
         assertTrue(old.take().isEmpty())
         assertTrue(props.isEmpty)
     }
+
+    @Test fun verdictSignalsAreHandedOverOnceEvenWithoutNotifications() {
+        val impl = Any()
+        val old = PendingNotifications(props)
+        old.handOff(emptyMap(), impl)
+        old.handOffVerdicts(setOf("com.a"))
+        old.handOffVerdicts(setOf("com.b"))
+
+        val next = PendingNotifications(props)
+        assertSame(impl, next.handedImpl())
+        assertEquals(setOf("com.a", "com.b"), next.takeVerdicts())
+        assertTrue(next.takeVerdicts().isEmpty())
+        assertTrue(next.take().isEmpty())
+        assertTrue(props.isEmpty)
+    }
 }
