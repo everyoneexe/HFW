@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -213,6 +215,8 @@ fun SelectionBar(onAction: (BulkAction) -> Unit, modifier: Modifier = Modifier) 
             add(Triple(BulkAction.SHOW, Icons.Rounded.Visibility, R.string.sel_show))
         }
     }
+    // Five labels do not fit side by side at large font sizes: words would be cut or broken, so use two rows there.
+    val perRow = if (LocalDensity.current.fontScale > 1.3f) 3 else actions.size
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(32.dp),
@@ -220,33 +224,43 @@ fun SelectionBar(onAction: (BulkAction) -> Unit, modifier: Modifier = Modifier) 
         tonalElevation = 3.dp,
         shadowElevation = 12.dp,
     ) {
-        Row(
-            Modifier
-                .height(76.dp)
-                .padding(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            actions.forEach { (action, icon, label) ->
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .clickable { onAction(action) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+        Column(Modifier.padding(6.dp)) {
+            actions.chunked(perRow).forEach { row ->
+                Row(
+                    Modifier
+                        .heightIn(min = 64.dp)
+                        .height(IntrinsicSize.Min), // grows with the font size; every button stays as tall as the tallest
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(icon, contentDescription = null, tint = cs.onSurface)
-                    Text(
-                        text = stringResource(label),
-                        fontSize = 11.sp,
-                        lineHeight = 13.sp,
-                        maxLines = 2,
-                        textAlign = TextAlign.Center,
-                        color = cs.onSurfaceVariant,
-                    )
+                    row.forEach { (action, icon, label) ->
+                        SelectionButton(icon, stringResource(label), Modifier.weight(1f)) { onAction(action) }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SelectionButton(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            // Not CircleShape: these buttons are nearly square, so a circle cuts off the ends of the label.
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = cs.onSurface)
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
+            maxLines = 3,
+            textAlign = TextAlign.Center,
+            color = cs.onSurfaceVariant,
+        )
     }
 }

@@ -548,7 +548,10 @@ private fun MainShell(
         }
     }
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val listBottom = 96.dp + navInset
+    // The selection bar has two rows at large font sizes; the last app must still scroll clear of it.
+    var selectionBarHeight by remember { mutableIntStateOf(0) }
+    val selectionBottom = if (vm.selecting) with(density) { selectionBarHeight.toDp() } + 20.dp else 0.dp
+    val listBottom = maxOf(96.dp, selectionBottom) + navInset
     val selectionTitle = if (vm.selecting) stringResource(R.string.sel_count_fmt, vm.selection.size) else null
 
     CompositionLocalProvider(
@@ -677,7 +680,7 @@ private fun MainShell(
             ) {
                 SelectionBar(onAction = { action ->
                     if (action == BulkAction.RESET_ALL) confirmReset = true else vm.bulk(action)
-                })
+                }, modifier = Modifier.onSizeChanged { selectionBarHeight = it.height })
             }
             AnimatedVisibility(
                 visible = showSystem,
