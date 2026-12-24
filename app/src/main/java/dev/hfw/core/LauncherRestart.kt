@@ -2,7 +2,7 @@ package dev.hfw.core
 
 import dev.hfw.Identity
 
-/** Pure decisions behind launcher force-stops; the framework calls stay in [Notifier] and [Ipc]. */
+/** Pure decisions behind launcher force-stops; the framework calls stay in [Notifier]. */
 internal object LauncherRestart {
     const val COOLDOWN_NANOS = 60_000_000_000L // 1 minute
 
@@ -32,6 +32,10 @@ internal object LauncherRestart {
     /** The user whose launcher shows the apps of [userId]; a null or failed [parentOf] means the user itself. */
     fun launcherUserOf(userId: Int, parentOf: (Int) -> Int?): Int =
         runCatching { parentOf(userId) }.getOrNull() ?: userId
+
+    /** Those of [users] whose apps are shown by the launcher of [launcherUser]: itself and its profiles. */
+    fun usersShownBy(launcherUser: Int, users: Collection<Int>, parentOf: (Int) -> Int?): Set<Int> =
+        users.toSet().filterTo(LinkedHashSet()) { launcherUserOf(it, parentOf) == launcherUser }
 
     /** [lastNanos] is null when nothing was restarted yet: nanoTime() has an arbitrary origin, so 0 is not "long ago". */
     fun coolingDown(lastNanos: Long?, nowNanos: Long): Boolean =

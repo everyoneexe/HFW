@@ -70,6 +70,14 @@ class IpcReplayTest {
         assertEquals(setOf(pkg), replay.refresh)
     }
 
+    @Test fun retryKeepsTheRequestedLauncherRestart() {
+        val state = StateData(apps = mapOf(pkg to AppRule(iconRev = 0L, overlayRev = 7L)))
+        val update = StateStore.Update(state, state, Diff.between(state, state), emptySet(), false, emptySet(), restartLauncher = true)
+        val ops = listOf(Op.Icon(pkg, 0L), Op.Refresh(emptyList(), false, restart = true))
+
+        assertTrue(Ipc.replaySideEffectsIfUnchanged(update, ops).restartLauncher)
+    }
+
     @Test fun unchangedReplaceRetriesFromNeutralBaseline() {
         val state = StateData(apps = mapOf(pkg to AppRule(iconRev = 7L)))
         val replay = Ipc.replaySideEffectsIfUnchanged(unchanged(state), listOf(Op.Replace(state)))

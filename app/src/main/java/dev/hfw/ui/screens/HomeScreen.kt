@@ -42,10 +42,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.LocalContentColor
 import kotlinx.coroutines.delay
-import androidx.compose.material3.IconButton
-import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -411,13 +408,6 @@ private fun LauncherCard(vm: HfwViewModel, modifier: Modifier) {
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(launcher?.pkg ?: "android", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                IconButton(onClick = { vm.restartLauncher() }) {
-                    Icon(
-                        Icons.Rounded.RestartAlt,
-                        contentDescription = stringResource(R.string.home_launcher_restart),
-                        tint = if (vm.launcherStale) MaterialTheme.colorScheme.error else LocalContentColor.current,
-                    )
                 }
                 FilledTonalButton(
                     onClick = { vm.refreshLaunchers() },

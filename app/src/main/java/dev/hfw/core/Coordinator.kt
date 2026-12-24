@@ -213,6 +213,8 @@ internal object Coordinator {
 
         val hideSupported = android.os.Build.VERSION.SDK_INT >= 30
         val hideShow = LinkedHashMap<Int, MutableList<String>>()
+        // Users with a real hide/show change; a mere re-announcement must not trigger the automatic restart.
+        val changedUsers = LinkedHashSet<Int>()
         val transitioned = HashSet<Pair<Int, String>>()
         val widgetRefresh = LinkedHashSet<Pair<Int, String>>()
         if (hideSupported) {
@@ -236,17 +238,18 @@ internal object Coordinator {
                 if (before.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat) != after.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat)) {
                     hideShow.getOrPut(id) { ArrayList() }.add(pkg)
                     transitioned.add(id to pkg)
+                    changedUsers.add(id)
                 } else if (before.shouldHideScope(pkg, id, mod, HideScope.WIDGETS, cat) != after.shouldHideScope(pkg, id, mod, HideScope.WIDGETS, cat)) {
                     widgetRefresh.add(id to pkg)
                 }
             }
 
-            // 2) explicit refresh requests re-announce the current state of the named packages
-            //    in both directions: deliverHideShow partitions by current state, so hidden
-            //    packages get onPackageRemoved and visible ones get onPackageAdded (recovers
-            //    launcher entries lost to a stale cache or missed signal).
+            // 2) explicit refresh requests repeat the removal of hidden packages. Visible ones only get a change signal
+            //    (steps 3 and 4): onPackageAdded looks like a new install, and launchers that add new apps to the home
+            //    screen would then put every customized app there. A lost entry comes back with the launcher restart.
             for (pkg in u.refresh) for ((id, profile) in byId) {
                 if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
+                if (!after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER, catMask(id, pkg, profile))) continue
                 hideShow.getOrPut(id) { ArrayList() }.add(pkg)
                 transitioned.add(id to pkg)
             }
@@ -297,6 +300,7 @@ internal object Coordinator {
             if (after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER, catMask(id, pkg, profile))) {
                 hideShow.getOrPut(id) { ArrayList() }.add(pkg)
                 transitioned.add(id to pkg)
+                changedUsers.add(id)
             } else if (pkg in iconWork || pkg in removals || (id to pkg) in userIconWork || (id to pkg) in userRemovals) {
                 deferredWidgetSignals.add(id to pkg)
             } else {
@@ -315,7 +319,7 @@ internal object Coordinator {
             for ((id, pkgs) in nameSignals) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
         }
         // Auto-restart launcher after user-initiated hide/show changes, or when explicitly requested.
-        if (impl != null) scheduleRestart(impl, u.restartLauncher, requesterId, after.autoRestartLauncher, hideShow.keys.toList())
+        if (impl != null) scheduleRestart(impl, u.restartLauncher, requesterId, after.autoRestartLauncher, changedUsers.toList())
         val deferredHideShow = LinkedHashMap<Int, List<String>>()
         if (impl != null) {
             for ((id, pkgs) in hideShow) {
@@ -368,12 +372,15 @@ internal object Coordinator {
         }
     }
 
-    /** Restarts the launchers that show [changedUsers] (when [auto]) or the requester's apps (when [requested]). */
+    /**
+     * Restarts the launchers that show [changedUsers] (when [auto]) or the requester's apps (when [requested]).
+     * Runs on the ordered worker, so overlay jobs queued before it are finished by then.
+     */
     private fun scheduleRestart(impl: Any, requested: Boolean, requesterId: Int, auto: Boolean, changedUsers: List<Int>) {
         if (!requested && (!auto || changedUsers.isEmpty())) return
         Work.schedule(RESTART_DELAY_MS) {
             LauncherRestart.targetUsers(requested, requesterId, auto, changedUsers) { Notifier.profileParentOf(impl, it) }
-                .forEach { Notifier.restartDefaultLauncher(impl, it) }
+                .forEach { Notifier.restartDefaultLauncher(impl, it, requested) }
         }
     }
 

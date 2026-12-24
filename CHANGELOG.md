@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+- Refresh also restarts the launcher, and replaces the separate restart button on the home screen
+- The launcher restarts once after an icon pack is applied or removed, or several icons are reset, so the icons appear sooner
+
+### Fixed
+- Refresh no longer makes launchers add customized apps to the home screen
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

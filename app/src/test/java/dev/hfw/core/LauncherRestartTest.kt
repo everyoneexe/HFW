@@ -46,6 +46,13 @@ class LauncherRestartTest {
         assertEquals(10, LauncherRestart.launcherUserOf(10) { throw IllegalStateException() })
     }
 
+    @Test fun aLauncherShowsItsOwnUserAndItsProfiles() {
+        val users = LauncherRestart.usersShownBy(0, listOf(0, 10, 12, 11, 10)) { parents[it] }
+
+        assertEquals(listOf(0, 10, 11), users.toList())
+        assertEquals(listOf(12), LauncherRestart.usersShownBy(12, listOf(0, 10, 12)) { parents[it] }.toList())
+    }
+
     @Test fun systemAndFallbackHomesAreNeverStopped() {
         for (pkg in listOf(null, "", "android", Identity.PACKAGE, "com.android.settings", "com.android.tv.settings")) {
             assertFalse(LauncherRestart.mayForceStop(pkg, null))
