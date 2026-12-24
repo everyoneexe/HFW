@@ -80,7 +80,7 @@ internal class IconOverlays {
         val om = overlayManager(ctx) ?: return
         val identity = Binder.clearCallingIdentity()
         try {
-            for ((pkg, scopedUserId) in legacyLeftovers.toList()) removeLegacy(a, om, pkg, scopedUserId)
+            for ((pkg, scopedUserId) in legacyLeftovers.toList()) removeMigratedLegacy(ctx, a, om, pkg, scopedUserId)
         } finally {
             Binder.restoreCallingIdentity(identity)
         }
@@ -97,7 +97,7 @@ internal class IconOverlays {
         val identity = Binder.clearCallingIdentity()
         try {
             if (users.any { enabledByName(a, om, overlayName(pkg, scopedUserId), it) != true }) return
-            if (!removeLegacy(a, om, pkg, scopedUserId)) legacyLeftovers.add(pkg to scopedUserId)
+            if (!removeMigratedLegacy(ctx, a, om, pkg, scopedUserId)) legacyLeftovers.add(pkg to scopedUserId)
         } finally {
             Binder.restoreCallingIdentity(identity)
         }
@@ -214,6 +214,34 @@ internal class IconOverlays {
         HealthLog.event("$pkg: owner of the legacy overlay unknown, leaving it alone: ${root(it)}")
         Legacy(Owner.UNKNOWN)
     }
+
+    /**
+     * [removeLegacy] after a migration. A global overlay is unregistered for every user at once, so it stays while any
+     * user still sees it, also one that was missing from the targets because looking up the app failed.
+     */
+    private fun removeMigratedLegacy(ctx: Context, a: Api, om: Any, pkg: String, scopedUserId: Int?): Boolean {
+        if (!OverlayNames.hasSeparateLegacy(pkg)) return true
+        if (scopedUserId == null) {
+            val users = allUsers(ctx) ?: return false
+            val inUse = users.any { user ->
+                val legacy = lookupLegacy(a, om, pkg, user, null)
+                val enabled = when (legacy.owner) {
+                    Owner.NONE -> false
+                    Owner.THIS -> runCatching { a.isEnabled?.invoke(legacy.info) as? Boolean }.getOrNull()
+                    Owner.UNKNOWN -> null
+                }
+                OverlayNames.legacyInUse(enabled, enabledByName(a, om, overlayName(pkg), user))
+            }
+            if (inUse) return false
+        }
+        return removeLegacy(a, om, pkg, scopedUserId)
+    }
+
+    private fun allUsers(ctx: Context): List<UserHandle>? = runCatching {
+        val be = Runtime.be()
+        val um = ctx.getSystemService(Context.USER_SERVICE)!!
+        (be.callMethod(um, "getUsers") as List<*>).map { UserHandle.getUserHandleForUid(be.getIntField(it!!, "id") * 100_000) }
+    }.getOrNull()?.takeIf { it.isNotEmpty() }
 
     /** Unregisters the legacy-named overlay if it is this package's. False when it may still be registered for [pkg]. */
     private fun removeLegacy(a: Api, om: Any, pkg: String, scopedUserId: Int?): Boolean {
@@ -373,7 +401,7 @@ internal class IconOverlays {
             return Outcome(Overlay.FAILED, 0L, enabledUsers)
         }
         // migrated; the coordinator retries a failed removal
-        if (!removeLegacy(a, om, pkg, scopedUserId)) legacyLeftovers.add(pkg to scopedUserId)
+        if (!removeMigratedLegacy(ctx, a, om, pkg, scopedUserId)) legacyLeftovers.add(pkg to scopedUserId)
         HealthLog.event("icon overlay applied: $pkg -> $desc (rev $rev, ${enabledUsers.size} user(s))")
         return Outcome(Overlay.OK, rev, enabledUsers)
     }

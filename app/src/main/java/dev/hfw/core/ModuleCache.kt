@@ -399,7 +399,8 @@ object ModuleCache {
                     val ai = apps.next()
                     val wasModule = pkgVerdictCache[ai.packageName] == true
                     val user = UserHandle.getUserHandleForUid(ai.uid)
-                    rescan(ai.packageName, ai, context, user, backend, wasModule)
+                    // Resolved again: the app may have been replaced since the list was made.
+                    rescan(ai.packageName, null, context, user, backend, wasModule)
                     more = prescanNext(apps, context, backend)
                 }
             } finally {
@@ -476,20 +477,26 @@ object ModuleCache {
         // Nothing is delivered during a reload: keep the signals for the resume or the next generation.
         if (acceptingReload || Runtime.acceptingReload) return
         try {
-            val packages = takePendingSignals()
+            val packages = pendingSignals.toSet()
             val snap = StateStore.snapshot
-            if (packages.isEmpty() || StateStore.wiped || !snap.autoHide || Build.VERSION.SDK_INT < 30) return
+            val impl = Runtime.impl()
+            val be = backend
             // No instance yet means no launcher has queried, so there is nothing to take back.
-            val impl = Runtime.impl() ?: return
-            val be = backend ?: return
+            if (packages.isEmpty() || StateStore.wiped || !snap.autoHide || Build.VERSION.SDK_INT < 30 || impl == null || be == null) {
+                pendingSignals.removeAll(packages)
+                return
+            }
             val context = Runtime.contextOf(impl)
-            for (profile in Notifier.userHandles(impl, null)) {
+            val changes = Notifier.userHandles(impl, null).mapNotNull { profile ->
                 val userId = userIdOf(profile, be)
                 val affected = packages.filter {
                     usersDecidedByVerdict(snap, it, listOf(userId)).isNotEmpty() && Notifier.installedIn(context, it, userId)
                 }
-                Notifier.hideShow(impl, profile, affected)
+                if (affected.isEmpty()) null else profile to affected
             }
+            // Pending until the delivery starts, so a reload that drops the queued callbacks hands the signals over.
+            if (changes.isEmpty()) pendingSignals.removeAll(packages)
+            else Notifier.hideShow(impl, changes) { pendingSignals.removeAll(packages) }
         } catch (t: Throwable) {
             HealthLog.event("could not announce changed module verdicts", t)
         }

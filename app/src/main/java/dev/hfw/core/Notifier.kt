@@ -314,6 +314,15 @@ internal object Notifier {
         post(impl, RECONCILIATION_DELAY_MS) { deliverHideShow(impl, profile, pkgs) }
     }
 
+    /** Like the other overload, for several profiles at once. [onDelivery] runs only if the first delivery is not dropped by a reload. */
+    fun hideShow(impl: Any, changes: List<Pair<UserHandle, List<String>>>, onDelivery: () -> Unit) {
+        post(impl, 0) {
+            onDelivery()
+            for ((profile, pkgs) in changes) deliverHideShow(impl, profile, pkgs)
+        }
+        post(impl, RECONCILIATION_DELAY_MS) { for ((profile, pkgs) in changes) deliverHideShow(impl, profile, pkgs) }
+    }
+
     /** onPackageChanged (+ ACTION_PACKAGE_CHANGED) for visible packages whose name or icon changed. */
     fun changed(impl: Any, profile: UserHandle, pkgs: List<String>, intentBroadcast: Boolean = true) {
         if (pkgs.isEmpty()) return

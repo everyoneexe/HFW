@@ -1,6 +1,7 @@
 package dev.hfw.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -68,4 +69,12 @@ class OverlayNamesTest {
     private fun sha256Prefix(value: String) =
         java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
             .take(8).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    @Test fun legacyOverlayIsKeptForAnyUserWhoMayStillSeeIt() {
+        assertTrue(OverlayNames.legacyInUse(legacyEnabled = true, currentEnabled = false))
+        assertTrue(OverlayNames.legacyInUse(legacyEnabled = true, currentEnabled = null))
+        assertTrue(OverlayNames.legacyInUse(legacyEnabled = null, currentEnabled = false))
+        assertFalse(OverlayNames.legacyInUse(legacyEnabled = true, currentEnabled = true))
+        assertFalse(OverlayNames.legacyInUse(legacyEnabled = false, currentEnabled = false))
+    }
 }

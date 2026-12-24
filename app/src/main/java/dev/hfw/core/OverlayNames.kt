@@ -28,6 +28,10 @@ internal object OverlayNames {
     /** Whether an overlay of [pkg] may still be registered under a name other than [current]. */
     fun hasSeparateLegacy(pkg: String): Boolean = '_' in pkg
 
+    /** Whether a user still sees the legacy overlay, given what is enabled for them (null: unknown, so assume the worst). */
+    fun legacyInUse(legacyEnabled: Boolean?, currentEnabled: Boolean?): Boolean =
+        legacyEnabled != false && currentEnabled != true
+
     /** Every name under which an overlay of [pkg] may be registered. */
     fun all(pkg: String, scopedUserId: Int? = null): List<String> =
         if (hasSeparateLegacy(pkg)) listOf(current(pkg, scopedUserId), legacy(pkg, scopedUserId))
