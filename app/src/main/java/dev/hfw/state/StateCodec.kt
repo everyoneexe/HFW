@@ -246,6 +246,8 @@ object Canonical {
             .append('|').append(d.hideSearch)
             .append('|').append(d.autoHideCategories)
             .append('\n')
+        // Only appended when set, so states with the default (false) keep the same hash as before this line existed.
+        if (d.autoRestartLauncher) sb.append("AR|true\n")
         for (user in d.hide.keys.sorted()) {
             val m = d.hide.getValue(user)
             for (pkg in m.keys.sorted()) sb.append("H|").append(user).append('|').append(pkg).append('|').append(m.getValue(pkg)).append('\n')

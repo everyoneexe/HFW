@@ -43,6 +43,7 @@ object LauncherHook {
 
     private val abortRecoveryTriggered = java.util.concurrent.atomic.AtomicBoolean(false)
     private val hideGuardErrorLogged = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val pendingNotifications = PendingNotifications()
     private val hideSupported: Boolean get() = android.os.Build.VERSION.SDK_INT >= 30
 
     // ---- install -------------------------------------------------------------------------------------------------
@@ -63,6 +64,8 @@ object LauncherHook {
         // Synchronous: no hook may ever run against an empty default while the real state sits on disk.
         val state = StateStore.load()
         HealthLog.event("state loaded from ${StateStore.loadedFrom} (rev ${state.rev}, ${state.explicitHideCount} hide choices, ${state.apps.size} app rules)")
+
+        if (state.autoHide) ModuleCache.loadPersisted(hookBackend)
 
         val clazz = hookBackend.findClassIfExists(TARGET_CLASS, classLoader)
         if (clazz == null) {
@@ -1035,7 +1038,7 @@ object LauncherHook {
             }
             props[RETIRER_KEY] = Runnable { synchronized(Runtime.lifecycleLock) { retireLocked() } }
             Callers.invalidate()
-            Notifier.reset()
+            pendingNotifications.hold(Notifier.reset())
             synchronized(Coordinator.stateMutationLock) {
                 stopEngineLocked(graceful = true)
                 val drained = Work.awaitIdle(2_000)
@@ -1081,9 +1084,10 @@ object LauncherHook {
         // Retired callbacks must never accept manager IPC or schedule work again, including after the old timeout.
         Runtime.retired = true
         Runtime.acceptingReload = true
-        Notifier.reset()
+        pendingNotifications.handOff(Notifier.reset(), Runtime.impl())
         stopEngineLocked()
         ModuleCache.prepareForHotReload()
+        pendingNotifications.handOffVerdicts(ModuleCache.takePendingSignals())
         // An update authenticated just before retirement may already own this lock. Let it finish before the new
         // generation loads its snapshot; later updates see acceptingReload=true and are rejected.
         synchronized(Coordinator.stateMutationLock) { }
@@ -1091,26 +1095,26 @@ object LauncherHook {
 
     private fun resumeLocked() {
         if (Runtime.retired) return
-        // Snapshot pending show notifications before reset clears them.
-        val pendingSnapshot = Notifier.snapshotPending()
         Work.start()
         ModuleCache.resumeAfterHotReload()
         Callers.invalidate()
-        Notifier.reset()
+        // Merges what was queued since the reload started with what was held back then.
+        pendingNotifications.hold(Notifier.reset())
         Runtime.acceptingReload = false
         Runtime.contextOf(null)?.let(PackageEvents::ensureRegisteredAsync)
         Coordinator.flushPendingWork()
-        // Repost show/change notifications that were queued before the aborted reload.
-        if (pendingSnapshot.isNotEmpty()) {
+        if (Runtime.impl() == null) Runtime.remember(pendingNotifications.handedImpl())
+        ModuleCache.announceAgain(pendingNotifications.takeVerdicts())
+        // Repost the notifications the reload interrupted; without a LauncherAppsImpl they stay held.
+        val impl = Runtime.impl() ?: return
+        val pending = pendingNotifications.take()
+        if (pending.isNotEmpty()) {
             val be = Runtime.be()
-            val impl = Runtime.impl()
-            if (impl != null) {
-                val user = android.os.Process.myUserHandle()
-                val handles = Notifier.userHandles(impl, user)
-                val byId = LinkedHashMap<Int, UserHandle>()
-                for (h in handles) byId[userIdOf(h, be)] = h
-                Notifier.repostPending(impl, pendingSnapshot, byId)
-            }
+            val user = android.os.Process.myUserHandle()
+            val handles = Notifier.userHandles(impl, user)
+            val byId = LinkedHashMap<Int, UserHandle>()
+            for (h in handles) byId[userIdOf(h, be)] = h
+            Notifier.repostPending(impl, pending, byId)
         }
     }
 }

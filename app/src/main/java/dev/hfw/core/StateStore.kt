@@ -30,7 +30,13 @@ internal object StateStore {
         val overlayRemoveUsers: Set<Pair<Int, String>> = emptySet(),
         /** True when the user explicitly requested a launcher force-stop via [Op.Refresh]. */
         val restartLauncher: Boolean = false,
-    )
+        /** Users named for that restart; empty means the requester. */
+        val restartUsers: Set<Int> = emptySet(),
+    ) {
+        /** For running the side effects again: the launcher was already restarted once for this update. */
+        fun withoutRestart(): Update =
+            if (!restartLauncher) this else Update(before, after, diff, refresh, force, overlayRemove, overlayRemoveUsers)
+    }
 
     @Volatile
     internal var dir: String = Identity.STATE_DIR
@@ -139,31 +145,44 @@ internal object StateStore {
         val after = if (changed) reduced.data.copy(rev = before.rev + 1) else before
         if (changed && !persist(after)) return null
         snapshot = after
-        Update(before, after, Diff.between(before, after), reduced.refresh, reduced.forceRefresh, reduced.overlayRemove, reduced.overlayRemoveUsers, reduced.restartLauncher)
+        Update(before, after, Diff.between(before, after), reduced.refresh, reduced.forceRefresh, reduced.overlayRemove, reduced.overlayRemoveUsers, reduced.restartLauncher, reduced.restartUsers)
     }
 
     /** Records the outcome of an overlay build/removal. Writes only when something actually changed. */
-    fun recordOverlay(pkg: String, rev: Long, status: Int, userId: Int? = null): Boolean = synchronized(writeLock) {
+    fun recordOverlay(pkg: String, rev: Long, status: Int, userId: Int? = null): Boolean =
+        recordOverlays(listOf(OverlayRecord(pkg, rev, status, userId)))
+
+    /**
+     * Applies [records] in order onto the current snapshot with a single write and a single revision step. Records of
+     * forgotten packages are ignored. False when the result could not be persisted; nothing is published then.
+     */
+    fun recordOverlays(records: List<OverlayRecord>): Boolean = synchronized(writeLock) {
         ensureLoaded()
         val before = snapshot
-        val after = if (userId != null) {
-            val oldMap = before.icons[userId].orEmpty()
-            val old = oldMap[pkg] ?: return true
-            val updated = old.copy(overlayRev = rev, overlayStatus = status)
-            if (updated == old) return true
-            val nextUser = LinkedHashMap(oldMap)
-            if (updated == AppRule()) nextUser.remove(pkg) else nextUser[pkg] = updated
-            val nextIcons = LinkedHashMap(before.icons)
-            if (nextUser.isEmpty()) nextIcons.remove(userId) else nextIcons[userId] = nextUser
-            before.copy(rev = before.rev + 1, icons = nextIcons)
-        } else {
-            val old = before.apps[pkg] ?: return true // forgotten in the meantime
-            val updated = old.copy(overlayRev = rev, overlayStatus = status)
-            if (updated == old) return true
-            val apps = LinkedHashMap(before.apps)
-            if (updated == AppRule()) apps.remove(pkg) else apps[pkg] = updated
-            before.copy(rev = before.rev + 1, apps = apps)
+        var apps: LinkedHashMap<String, AppRule>? = null
+        val users = HashMap<Int, LinkedHashMap<String, AppRule>>()
+        for (r in records) {
+            val current: Map<String, AppRule> =
+                if (r.userId == null) apps ?: before.apps else users[r.userId] ?: before.icons[r.userId].orEmpty()
+            val old = current[r.pkg] ?: continue // forgotten in the meantime
+            val updated = old.copy(overlayRev = r.rev, overlayStatus = r.status)
+            if (updated == old) continue
+            val next = if (r.userId == null) {
+                apps ?: LinkedHashMap(before.apps).also { apps = it }
+            } else {
+                users.getOrPut(r.userId) { LinkedHashMap(current) }
+            }
+            if (updated == AppRule()) next.remove(r.pkg) else next[r.pkg] = updated
         }
+        val nextApps = apps ?: before.apps
+        var nextIcons = before.icons
+        if (users.isNotEmpty()) {
+            val icons = LinkedHashMap(before.icons)
+            for ((uid, m) in users) if (m.isEmpty()) icons.remove(uid) else icons[uid] = m
+            nextIcons = icons
+        }
+        if (nextApps == before.apps && nextIcons == before.icons) return true
+        val after = before.copy(rev = before.rev + 1, apps = nextApps, icons = nextIcons)
         if (!persist(after)) return false
         snapshot = after
         true
@@ -235,7 +254,7 @@ internal object StateStore {
             if (!f.isFile || !f.name.endsWith(".png")) continue
             val base = f.name.removeSuffix(".png")
             // adaptive icons keep their layers next to the flat file: "<pkg>.fg.png", "<pkg>.bg.png", "<pkg>.mono.png"
-            val layerOf = listOf(".fg", ".bg", ".mono", ".fgc").firstOrNull { base.endsWith(it) }?.let { base.removeSuffix(it) }
+            val layerOf = listOf(".fg", ".bg", ".mono", ".fgc", ".fgf").firstOrNull { base.endsWith(it) }?.let { base.removeSuffix(it) }
             if (!active(base) && !(layerOf != null && active(layerOf))) runCatching { f.delete() }
         }
     }

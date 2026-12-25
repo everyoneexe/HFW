@@ -86,9 +86,9 @@
     <string name="system_title">System</string>
     <string name="system_open_cd">System settings</string>
     <string name="system_back_cd">Back</string>
-    <string name="msg_pack_done">Pack icons applied</string>
+    <string name="msg_pack_done">Pack icons applied. All of them can take about a minute to appear.</string>
     <string name="msg_pack_partial">Pack icons applied, but some could not be read</string>
-    <string name="msg_pack_removed">Pack icons removed</string>
+    <string name="msg_pack_removed">Pack icons removed. The old icons can take about a minute to return.</string>
     <string name="icon_help_cd">Help</string>
     <string name="icon_help_title">Changing an icon</string>
     <string name="icon_help_body">Pick an icon image, then optionally a background (a color or an image) and a themed layer. A picture that fills its frame becomes the whole icon, or turn on "Shrink to fit" to see the background around it. An image with a transparent background works as a layer. HFW resizes, crops and builds the themed shape for you. Images work best as square PNG or WebP files, 432 × 432 px, with the subject inside the middle 288 px.</string>
@@ -124,6 +124,7 @@
     <string name="pack_apply">Apply pack icons</string>
     <string name="pack_apply_sub">Preview first — nothing changes until you confirm</string>
     <string name="pack_apply_title">Apply pack icons</string>
+    <string name="pack_apply_time">It can take about a minute until every icon appears. The launcher restarts once.</string>
     <string name="pack_remove_all">Remove pack icons</string>
     <string name="pack_remove_all_sub">%1$d apps. Icons you picked by hand stay</string>
     <string name="pack_none">None</string>
@@ -201,7 +202,7 @@
     <string name="lang_system">System</string>
     <string name="set_icon_size">Icon resolution</string>
     <string name="set_refresh">Refresh launchers now</string>
-    <string name="set_refresh_sub">Refresh all customized apps</string>
+    <string name="set_refresh_sub">Reapply all changes and restart the launcher</string>
     <string name="set_auto_restart">Restart launcher automatically</string>
     <string name="set_auto_restart_sub">Force-stop the launcher after hiding or showing an app so it reloads immediately</string>
     <string name="set_auto_modules">Hide Xposed modules</string>
@@ -285,7 +286,7 @@
     <string name="msg_reverted">The module refused a change, so it was reverted</string>
     <string name="msg_save_failed">Could not save the change</string>
     <string name="msg_icon_unreadable">That image could not be read or was too large</string>
-    <string name="msg_refresh_sent">Refreshing %1$d packages</string>
+    <string name="msg_refresh_sent">Refreshing apps and restarting the launcher</string>
     <string name="msg_refresh_failed">Could not read the app list. Pull down to try again.</string>
     <string name="xposed_description">Rename apps, change their icons and hide them across the system</string>
     <string name="group_diag">Diagnostics</string>
@@ -376,6 +377,14 @@
     <string name="whatsnew_sync">Large setups with many apps now sync reliably.</string>
     <string name="whatsnew_stability">General stability and accessibility improvements.</string>
     <string name="whatsnew_wording">Wording and spelling polished across the app.</string>
+    <string name="whatsnew_refresh">Refresh now also restarts the launcher, so the separate restart button is gone.</string>
+    <string name="whatsnew_bulk_icons">After you apply or remove an icon pack, the launcher restarts once. All icons can take about a minute to appear.</string>
+    <string name="whatsnew_backup_size">Backups can now hold much larger setups, up to 256 MiB.</string>
+    <string name="whatsnew_home_screen">Refresh no longer adds apps to your home screen.</string>
+    <string name="whatsnew_lost_edits">Changes made during a sync and the automatic restart setting are no longer lost.</string>
+    <string name="whatsnew_restore">An interrupted restore no longer mixes old and new icons.</string>
+    <string name="whatsnew_more_icons">Icons now work for more apps, and changing the icon style no longer leaves flat icons behind.</string>
+    <string name="whatsnew_battery">HFW uses far less battery while it sits idle on screen.</string>
     <string name="whatsnew_got_it">Got it</string>
     <string name="whatsnew_group_new">New</string>
     <string name="whatsnew_group_improved">Improved</string>
@@ -458,10 +467,7 @@
 
     <string name="home_launcher_title">Active launcher</string>
     <string name="home_launcher_refresh">Refresh</string>
-    <string name="home_launcher_restart">Restart launcher</string>
-    <string name="home_launcher_stale">The launcher has not received the last change. Restart it to update its list.</string>
-    <string name="msg_launcher_restarted">Restarting the launcher</string>
-    <string name="msg_launcher_restart_failed">Could not restart the launcher</string>
+    <string name="home_launcher_stale">The launcher has not received the last change. Tap Refresh to update it.</string>
     <string name="home_launcher_default">System launcher</string>
     <string name="home_view_all">View all</string>
     <string name="home_profiles">Active profiles</string>

@@ -1,10 +1,12 @@
 package dev.hfw.app
 
 import dev.hfw.Identity
+import dev.hfw.data.DurableFiles
 import dev.hfw.state.Limits
 import dev.hfw.state.Pkg
 import dev.hfw.state.StateCodec
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
@@ -32,7 +34,11 @@ object BackupManager {
     private const val RULES_ENTRY = "rules.json"
     private const val MANIFEST_ENTRY = "manifest.json"
     private const val ICONS_PREFIX = "icons/"
-    internal const val MAX_TOTAL_BYTES = 16 * 1024 * 1024
+    /**
+     * Decompressed size of one archive, export and import alike. Icons are streamed, so this bounds private disk space
+     * and time rather than memory: several hundred layered icons of up to [Limits.LAYERED_TARGET_BYTES] each.
+     */
+    internal const val MAX_TOTAL_BYTES = 256 * 1024 * 1024
     internal const val MAX_ENTRIES = Limits.MAX_PACKAGES + 16
 
     /** [appVersion] and [now] only go into the informational manifest. */
@@ -41,9 +47,9 @@ object BackupManager {
         out: OutputStream,
         appVersion: String = "",
         now: Long = System.currentTimeMillis(),
-    ): ExportResult {
-        return try {
-            val snap = store.exportSnapshot()
+        maxTotalBytes: Int = MAX_TOTAL_BYTES,
+    ): ExportResult = try {
+        store.exportSnapshot(maxTotalBytes).use { snap ->
             val icons = snap.icons
             val rules = StateCodec.encodeText(snap.state, includeRuntime = false).toByteArray(Charsets.UTF_8)
             // Never write an archive that importZip would refuse: apply the same limits up front.
@@ -59,11 +65,13 @@ object BackupManager {
                 .put("created", now)
                 .put("icons", icons.size)
                 .toString().toByteArray(Charsets.UTF_8)
-            var total = rules.size + manifest.size
-            for ((_, bytes) in icons) {
-                if (bytes.isEmpty() || bytes.size > Limits.MAX_ICON_BYTES) return ExportResult(ExportFailure.ICON_TOO_LARGE)
-                total += bytes.size
-                if (total > MAX_TOTAL_BYTES) return ExportResult(ExportFailure.TOO_LARGE)
+            var total = (rules.size + manifest.size).toLong()
+            if (total > maxTotalBytes) return ExportResult(ExportFailure.TOO_LARGE)
+            for ((_, file) in icons) {
+                val length = file.length()
+                if (length == 0L || length > Limits.MAX_ICON_BYTES) return ExportResult(ExportFailure.ICON_TOO_LARGE)
+                total += length
+                if (total > maxTotalBytes) return ExportResult(ExportFailure.TOO_LARGE)
             }
             ZipOutputStream(out).use { zos ->
                 zos.putNextEntry(ZipEntry(MANIFEST_ENTRY))
@@ -74,25 +82,55 @@ object BackupManager {
                 zos.write(rules)
                 zos.closeEntry()
 
-                for ((name, bytes) in icons) {
+                for ((name, file) in icons) {
                     zos.putNextEntry(ZipEntry("$ICONS_PREFIX$name"))
-                    zos.write(bytes)
+                    file.inputStream().use { it.copyTo(zos) }
                     zos.closeEntry()
                 }
             }
             ExportResult()
-        } catch (_: Throwable) {
-            ExportResult(ExportFailure.IO)
         }
+    } catch (_: Throwable) {
+        ExportResult(ExportFailure.IO)
     }
 
     fun importZip(
         store: RuleStore,
         input: InputStream,
         validatePng: (ByteArray) -> Boolean = { IconCodec.decodePng(it) != null },
-    ): ImportResult = try {
+    ): ImportResult = importZip(store, input, MAX_TOTAL_BYTES, validatePng)
+
+    internal fun importZip(
+        store: RuleStore,
+        input: InputStream,
+        maxTotalBytes: Int,
+        validatePng: (ByteArray) -> Boolean,
+    ): ImportResult {
+        var staging: File? = null
+        return try {
+            val stagingDir = store.newStagingDir().also { staging = it }
+            readAndRestore(store, input, stagingDir, maxTotalBytes, validatePng)
+        } catch (_: StagingFailed) {
+            ImportResult(ImportFailure.WRITE_FAILED)
+        } catch (_: Throwable) {
+            ImportResult(if (staging == null) ImportFailure.WRITE_FAILED else ImportFailure.NOT_A_BACKUP)
+        } finally {
+            staging?.deleteRecursively()
+        }
+    }
+
+    /** A validated icon could not be written to private storage (full disk), which says nothing about the archive. */
+    private class StagingFailed : Exception()
+
+    private fun readAndRestore(
+        store: RuleStore,
+        input: InputStream,
+        staging: File,
+        maxTotalBytes: Int,
+        validatePng: (ByteArray) -> Boolean,
+    ): ImportResult {
         var rulesBytes: ByteArray? = null
-        val icons = LinkedHashMap<String, ByteArray>()
+        val icons = LinkedHashMap<String, File>()
         var totalBytes = 0
         var entries = 0
 
@@ -111,13 +149,13 @@ object BackupManager {
                     name == RULES_ENTRY -> {
                         val bytes = readBounded(zis, Limits.MAX_RULES_BYTES) ?: return ImportResult(ImportFailure.TOO_LARGE)
                         totalBytes += bytes.size
-                        if (totalBytes > MAX_TOTAL_BYTES) return ImportResult(ImportFailure.TOO_LARGE)
+                        if (totalBytes > maxTotalBytes) return ImportResult(ImportFailure.TOO_LARGE)
                         rulesBytes = bytes
                     }
                     name.startsWith(ICONS_PREFIX) -> {
                         val fileName = name.removePrefix(ICONS_PREFIX)
                         if (!isValidIconFileName(fileName)) {
-                            val skipped = drainBounded(zis, MAX_TOTAL_BYTES - totalBytes) ?: return ImportResult(ImportFailure.TOO_LARGE)
+                            val skipped = drainBounded(zis, maxTotalBytes - totalBytes) ?: return ImportResult(ImportFailure.TOO_LARGE)
                             totalBytes += skipped
                             zis.closeEntry()
                             continue
@@ -125,12 +163,20 @@ object BackupManager {
                         val bytes = readBounded(zis, Limits.MAX_ICON_BYTES)
                         if (bytes == null) return ImportResult(ImportFailure.TOO_LARGE)
                         totalBytes += bytes.size
-                        if (totalBytes > MAX_TOTAL_BYTES) return ImportResult(ImportFailure.TOO_LARGE)
-                        if (bytes.isNotEmpty() && validatePng(bytes)) icons[fileName] = bytes
+                        if (totalBytes > maxTotalBytes) return ImportResult(ImportFailure.TOO_LARGE)
+                        if (bytes.isNotEmpty() && validatePng(bytes)) {
+                            val file = File(staging, fileName)
+                            try {
+                                DurableFiles.writeAtomically(file.path, bytes)
+                            } catch (_: Throwable) {
+                                throw StagingFailed()
+                            }
+                            icons[fileName] = file
+                        }
                     }
                     else -> {
                         // Unknown entries are tolerated, but their decompressed bytes still count against the same budget.
-                        val skipped = drainBounded(zis, MAX_TOTAL_BYTES - totalBytes) ?: return ImportResult(ImportFailure.TOO_LARGE)
+                        val skipped = drainBounded(zis, maxTotalBytes - totalBytes) ?: return ImportResult(ImportFailure.TOO_LARGE)
                         totalBytes += skipped
                     }
                 }
@@ -143,9 +189,7 @@ object BackupManager {
         val state = StateCodec.decodeText(text, strict = true)
             ?: return ImportResult(if (isNewerSchema(text)) ImportFailure.NEWER_VERSION else ImportFailure.NOT_A_BACKUP)
         val dropped = store.restoreBackup(state, icons) ?: return ImportResult(ImportFailure.WRITE_FAILED)
-        ImportResult(droppedIcons = dropped)
-    } catch (_: Throwable) {
-        ImportResult(ImportFailure.NOT_A_BACKUP)
+        return ImportResult(droppedIcons = dropped)
     }
 
     private fun isNewerSchema(text: String): Boolean = try {

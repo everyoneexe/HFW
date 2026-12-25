@@ -181,6 +181,15 @@ internal object Notifier {
 
     /** name/icon changes a launcher has not asked about yet: (user, package) -> uptime ms of the announcement. */
     private val unconfirmed = ConcurrentHashMap<Pair<Int, String>, Long>()
+
+    /** Like [unconfirmed], for packages that became visible again. Only these may be announced as added a second time. */
+    private val unconfirmedShows = ConcurrentHashMap<Pair<Int, String>, Long>()
+
+    /** Every recent name/icon announcement (uptime ms). A launcher that is restarted meanwhile may have missed it. */
+    private val announced = ConcurrentHashMap<Pair<Int, String>, Long>()
+
+    /** Announcements to repeat once a restarted launcher has loaded its list; it can still hold old icons in its cache. */
+    private val afterRestart: MutableSet<Pair<Int, String>> = ConcurrentHashMap.newKeySet()
     private val profileCheckErrorLogged = AtomicBoolean(false)
 
     // What the last delivery to the launchers reached. A launcher that is registered but was not reached has not heard
@@ -190,14 +199,25 @@ internal object Notifier {
     @Volatile private var lastReachAt = 0L
     @Volatile private var launcherStale = false
 
-    fun reset() {
+    /** Drops all queued work and returns the name/icon notifications (user -> packages) that were still waiting. */
+    fun reset(): Map<Int, Set<String>> {
         generation.incrementAndGet()
         lastPulseNanos.clear()
         unconfirmed.clear()
+        unconfirmedShows.clear()
+        announced.clear()
+        val waiting = afterRestart.toList()
+        afterRestart.clear()
         profileCheckErrorLogged.set(false)
         launcherStale = false
         lastReached = -1
-        synchronized(pendingChanged) { pendingChanged.clear() }
+        synchronized(pendingChanged) {
+            val dropped = HashMap<Int, LinkedHashSet<String>>()
+            for ((userId, p) in pendingChanged) if (p.pkgs.isNotEmpty()) dropped[userId] = LinkedHashSet(p.pkgs)
+            for ((userId, pkg) in waiting) dropped.getOrPut(userId) { LinkedHashSet() }.add(pkg)
+            pendingChanged.clear()
+            return dropped
+        }
     }
 
     private fun recordReach(reached: Int) {
@@ -206,26 +226,11 @@ internal object Notifier {
         if (lastRegistered > 0 && reached == 0) launcherStale = true else if (reached > 0) launcherStale = false
     }
 
-    /** The launcher was restarted: it rebuilt its list from the live queries, so it is no longer out of date. */
-    fun clearStale() {
-        launcherStale = false
-    }
-
     fun launcherSyncJson(): org.json.JSONObject = org.json.JSONObject()
         .put("registered", lastRegistered)
         .put("reached", lastReached)
         .put("at", lastReachAt)
         .put("stale", launcherStale)
-
-    /**
-     * Snapshots packages that have pending show/change notifications so they can be reposted
-     * after an aborted hot-reload resume. Returns (userId → packages) for every pending user.
-     */
-    fun snapshotPending(): Map<Int, Set<String>> {
-        synchronized(pendingChanged) {
-            return pendingChanged.mapValues { (_, p) -> LinkedHashSet(p.pkgs) }.filter { it.value.isNotEmpty() }
-        }
-    }
 
     /**
      * Re-enqueues show/change notifications that were lost during a reload that aborted.
@@ -319,6 +324,15 @@ internal object Notifier {
         post(impl, RECONCILIATION_DELAY_MS) { deliverHideShow(impl, profile, pkgs) }
     }
 
+    /** Like the other overload, for several profiles at once. [onDelivery] runs only if the first delivery is not dropped by a reload. */
+    fun hideShow(impl: Any, changes: List<Pair<UserHandle, List<String>>>, onDelivery: () -> Unit) {
+        post(impl, 0) {
+            onDelivery()
+            for ((profile, pkgs) in changes) deliverHideShow(impl, profile, pkgs)
+        }
+        post(impl, RECONCILIATION_DELAY_MS) { for ((profile, pkgs) in changes) deliverHideShow(impl, profile, pkgs) }
+    }
+
     /** onPackageChanged (+ ACTION_PACKAGE_CHANGED) for visible packages whose name or icon changed. */
     fun changed(impl: Any, profile: UserHandle, pkgs: List<String>, intentBroadcast: Boolean = true) {
         if (pkgs.isEmpty()) return
@@ -329,6 +343,7 @@ internal object Notifier {
         // only slowed the groups down and made every pulse announce the same packages again.
         val snap = StateStore.snapshot
         pkgs.forEach { if (android.os.Build.VERSION.SDK_INT < 34 || snap.labelOf(it, userId) != null) unconfirmed[userId to it] = now }
+        pkgs.forEach { announced[userId to it] = now }
         val schedule: Boolean
         synchronized(pendingChanged) {
             val p = pendingChanged.getOrPut(userId) { Pending() }
@@ -371,6 +386,7 @@ internal object Notifier {
     /** A launcher asked about [pkg] itself: it has seen the change. */
     fun confirm(userId: Int, pkg: String) {
         unconfirmed.remove(userId to pkg)
+        unconfirmedShows.remove(userId to pkg)
     }
 
     /**
@@ -402,23 +418,46 @@ internal object Notifier {
             val cutoff = android.os.SystemClock.uptimeMillis() - UNCONFIRMED_TTL_MS
             // Snapshot expired keys and their timestamps, then CAS-remove each so a concurrent
             // changed() that updated the timestamp after the snapshot is not removed.
-            val expired = unconfirmed.entries.mapNotNull { e -> if (e.value < cutoff) e.key to e.value else null }
-            for ((key, ts) in expired) unconfirmed.remove(key, ts)
+            for (map in listOf(unconfirmed, unconfirmedShows, announced)) {
+                val expired = map.entries.mapNotNull { e -> if (e.value < cutoff) e.key to e.value else null }
+                for ((key, ts) in expired) map.remove(key, ts)
+            }
             // Resets may intentionally leave no current rule at all. Retry those too, while the package is still installed.
-            // On Android 11+ use deliverHideShow so a lost onPackageAdded is retried correctly.
-            // On Android 8-10 hiding is unsupported: deliverHideShow would evaluate stored hide
-            // rules and send removal callbacks for packages that are actually visible, so fall back
-            // to deliverChanged which only sends onPackageChanged.
-            val pending = unconfirmed.keys.filter { (id, pkg) ->
+            // Only a package that really became visible is announced as added again (Android 11+, where hiding exists).
+            // For the others that would look like a new install, and the launcher could add them to the home screen.
+            fun stillVisible(keys: Collection<Pair<Int, String>>) = keys.filter { (id, pkg) ->
                 id == userId && installedIn(ctx, pkg, userId) &&
                     (!hideSupported || !snap.shouldHideScope(pkg, userId, ModuleCache.isXposedModule(pkg, null, ctx, profile, be), HideScope.LAUNCHER, ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be)))
             }.map { it.second }
-            if (pending.isNotEmpty()) {
-                HealthLog.event("re-announcing ${pending.size} unconfirmed change(s) for user $userId")
-                if (hideSupported) deliverHideShow(impl, profile, pending)
-                else deliverChanged(impl, profile, pending)
+            val shows = if (hideSupported) stillVisible(unconfirmedShows.keys) else emptyList()
+            val changes = stillVisible(unconfirmed.keys) - shows.toSet()
+            if (shows.isNotEmpty() || changes.isNotEmpty()) {
+                HealthLog.event("re-announcing ${shows.size} shown and ${changes.size} changed package(s) for user $userId")
+                if (shows.isNotEmpty()) deliverHideShow(impl, profile, shows)
+                if (changes.isNotEmpty()) deliverChanged(impl, profile, changes)
             }
+            repeatAfterRestart(impl, profile, userId, ::stillVisible)
         }
+    }
+
+    /** Repeats what a restarted launcher may have missed, once it listens again; until then the packages stay queued. */
+    private fun repeatAfterRestart(
+        impl: Any,
+        profile: UserHandle,
+        userId: Int,
+        visible: (Collection<Pair<Int, String>>) -> List<String>,
+    ) {
+        val waiting = afterRestart.filter { it.first == userId }
+        if (waiting.isEmpty()) return
+        if (forEachListener(impl, profile, "onPackageChanged", launcherOnly = true) {} == 0) {
+            lastPulseNanos.remove(userId) // another app asked for the list first: let the launcher's own query pulse again
+            return
+        }
+        afterRestart.removeAll(waiting.toSet())
+        val pkgs = visible(waiting)
+        if (pkgs.isEmpty()) return
+        HealthLog.event("repeating ${pkgs.size} change(s) for the restarted launcher (user $userId)")
+        changed(impl, profile, pkgs, intentBroadcast = false)
     }
 
     // ---- delivery ----------------------------------------------------------------------------------------------
@@ -541,7 +580,7 @@ internal object Notifier {
         // original timestamp: a retry that re-delivers must not renew its own TTL.
         if (shown.isNotEmpty()) {
             val now = android.os.SystemClock.uptimeMillis()
-            for (pkg in shown) unconfirmed.putIfAbsent(userId to pkg, now)
+            for (pkg in shown) unconfirmedShows.putIfAbsent(userId to pkg, now)
         }
         val reached = forEachListener(impl, profile, "onPackageChanged", launcherOnly = true) { listener ->
             if (hidden.isNotEmpty()) {
@@ -610,21 +649,32 @@ internal object Notifier {
 
     // ---- launcher restart --------------------------------------------------------------------------------------------
 
-    private const val RESTART_COOLDOWN_NANOS = 60_000_000_000L // 1 minute
-    private const val RESTART_DELAY_MS = 500L
     private val lastRestartNanos = ConcurrentHashMap<Int, Long>()
 
+    /** The user whose launcher shows the apps of [userId]: the profile parent, or null when there is none or it is unknown. */
+    fun profileParentOf(impl: Any, userId: Int): Int? {
+        val be = Runtime.be()
+        val ctx = Runtime.contextOf(impl) ?: return null
+        val token = Binder.clearCallingIdentity()
+        return try {
+            val um = ctx.getSystemService(Context.USER_SERVICE) as? UserManager
+            um?.let { be.callMethod(it, "getProfileParent", userId) }?.let { be.getIntField(it, "id") }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
     /**
-     * Force-stops the default launcher so it restarts and reads fresh data from the hook.
-     * Rate-limited to once per minute per user to prevent restart loops.
+     * Force-stops the default launcher of [userId] so it restarts and reads fresh data from the hook.
+     * Automatic restarts are limited to one per minute per user to prevent restart loops; one that was [requested] always runs.
      * Returns true when the launcher was actually restarted.
      */
-    fun restartDefaultLauncher(impl: Any, profile: UserHandle): Boolean {
+    fun restartDefaultLauncher(impl: Any, userId: Int, requested: Boolean): Boolean {
         val be = Runtime.be()
-        val userId = userIdOf(profile, be)
         val now = System.nanoTime()
-        val last = lastRestartNanos[userId] ?: 0L
-        if (now - last < RESTART_COOLDOWN_NANOS) {
+        if (!requested && LauncherRestart.coolingDown(lastRestartNanos[userId], now)) {
             HealthLog.event("launcher restart skipped (cooldown, user $userId)")
             return false
         }
@@ -633,8 +683,9 @@ internal object Notifier {
         val token = android.os.Binder.clearCallingIdentity()
         return try {
             val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE)
-            be.callMethod(am, "forceStopPackage", launcherPkg)
+            be.callMethod(am, "forceStopPackageAsUser", launcherPkg, userId)
             lastRestartNanos[userId] = now
+            launcherRestarted(impl, userId)
             HealthLog.event("launcher restarted: $launcherPkg (user $userId)")
             true
         } catch (t: Throwable) {
@@ -645,12 +696,22 @@ internal object Notifier {
         }
     }
 
+    /** The new launcher process reads the live list by itself, but not the changes announced while it was down. */
+    private fun launcherRestarted(impl: Any, launcherUser: Int) {
+        launcherStale = false
+        val users = (announced.keys + unconfirmedShows.keys).map { it.first }
+        val shown = LauncherRestart.usersShownBy(launcherUser, users) { profileParentOf(impl, it) }
+        unconfirmedShows.keys.removeAll { it.first in shown }
+        for (key in announced.keys) if (key.first in shown && announced.remove(key) != null) afterRestart.add(key)
+        for (userId in shown) lastPulseNanos.remove(userId)
+    }
+
     private fun resolveDefaultLauncherPkg(ctx: android.content.Context, userId: Int, be: HookBackend): String? {
         val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
         val token = android.os.Binder.clearCallingIdentity()
         return try {
             val ri = be.callMethod(ctx.packageManager, "resolveActivityAsUser", home, 0, userId) as? android.content.pm.ResolveInfo
-            ri?.activityInfo?.packageName?.takeIf { it != "android" }
+            ri?.activityInfo?.takeIf { LauncherRestart.mayForceStop(it.packageName, it.name) }?.packageName
         } catch (_: Throwable) {
             null
         } finally {

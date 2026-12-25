@@ -15,7 +15,12 @@ import dev.hfw.state.neutralState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
+import java.io.Closeable
 import java.io.File
+import java.nio.file.Files
+import java.util.Collections
+import java.util.IdentityHashMap
+import java.util.UUID
 
 /**
  * The manager's authoritative copy of what the user chose (hide choices, names, icon revisions), plus the icon PNGs
@@ -24,12 +29,29 @@ import java.io.File
 class RuleStore(private val dir: File) {
     private val lock = Any()
 
+    /** One queued edit. The instance is its identity: an equal edit queued again is a different entry. */
+    private class Entry(val op: Op)
+
+    /** What [batch] hands out: the ops, remembering which queue entries they are so [ack] removes only those. */
+    private class Batch(val entries: List<Entry>) : AbstractList<Op>() {
+        override val size: Int get() = entries.size
+        override fun get(index: Int): Op = entries[index].op
+    }
+
+    /** Bumped (under [lock]) before any icon file is written or deleted; lets [exportSnapshot] copy without the lock. */
+    private var iconGeneration = 0L
+
     @Volatile
     var state: StateData = StateData()
         private set
 
     @Volatile
-    private var queue: List<Op> = emptyList()
+    private var queue: List<Entry> = emptyList()
+
+    private val undo = RestoreUndo(File(dir, "restore-undo"), iconsDir())
+
+    /** Written into the rules file for as long as the undo journal of that restore exists: it marks the restore as complete. */
+    private var restoreId: String? = null
 
     @Volatile
     var everSynced: Boolean = false
@@ -60,13 +82,17 @@ class RuleStore(private val dir: File) {
     init {
         dir.mkdirs()
         iconsDir().mkdirs()
+        // Left behind only when the process died during an export or import.
+        dir.listFiles()?.forEach { if (it.name.startsWith(STAGING_PREFIX)) it.deleteRecursively() }
         var embeddedQueue: org.json.JSONArray? = null
+        var completedRestore: String? = null
         for (f in listOf(rulesFile(), rulesBackupFile())) {
             val root = try { if (f.isFile) JSONObject(f.readText()) else null } catch (_: Throwable) { null }
             val d = root?.let { StateCodec.fromJson(it, strict = false) }
             if (d != null) {
                 state = local(d)
                 embeddedQueue = root.optJSONArray("pending")
+                completedRestore = root.optString(KEY_RESTORE)
                 break
             }
         }
@@ -78,8 +104,18 @@ class RuleStore(private val dir: File) {
         } catch (_: Throwable) {
             // The embedded queue stays authoritative, including when it is malformed; never replay a stale mirror.
             emptyList()
-        }
+        }.map(::Entry)
         everSynced = syncedFile().exists()
+        finishInterruptedRestore(completedRestore)
+    }
+
+    /** The process died during a restore: keep the new icons if the new rules were written, otherwise bring the old ones back. */
+    private fun finishInterruptedRestore(completedRestore: String?) {
+        val id = undo.pendingId()
+        if (id != null) {
+            if (id == completedRestore) cleanupIcons(state) else undo.rollBack()
+        }
+        if (!undo.discard()) restoreId = id
     }
 
     private fun local(d: StateData) = d.copy(
@@ -130,13 +166,14 @@ class RuleStore(private val dir: File) {
                 }
             }
         }
+        if (allIcons.isNotEmpty()) iconGeneration++
         for ((k, bytes) in allIcons) {
             val f = iconFileForKey(k)
             if (f !in previous) previous[f] = try { if (f.isFile) f.readBytes() else null } catch (_: Throwable) { rollback(); return false }
             try { DurableFiles.writeAtomically(f.path, bytes); replaced.add(f) } catch (_: Throwable) { rollback(); return false }
         }
         val next = local(reduced.data)
-        var q = PendingQueue.coalesce(queue + ops)
+        var q = PendingQueue.coalesce(queue.map { it.op } + ops)
         if (q.size > PendingQueue.MAX) {
             // Replace carries the state, but not the forced launcher work. Keep the bounded refresh chunks behind it.
             q = listOf(Op.Replace(next)) + q.filterIsInstance<Op.Refresh>()
@@ -145,10 +182,25 @@ class RuleStore(private val dir: File) {
         }
         if (!persist(next, q, allowOversizedShrink = true)) { rollback(); return false }
         state = next
-        queue = q
+        queue = entriesFor(q, ops)
         cleanupIcons(next)
         _changes.value++
         true
+    }
+
+    /**
+     * Queue entries for the coalesced [q]: an op that stayed queued keeps its entry, anything in [added] gets a new one.
+     * Coalescing rebuilds Auto and Refresh each time, so those also keep their entry when [added] cannot have changed them.
+     */
+    private fun entriesFor(q: List<Op>, added: List<Op>): List<Entry> {
+        val kept = IdentityHashMap<Op, Entry>()
+        for (e in queue) kept[e.op] = e
+        for (op in added) kept.remove(op)
+        val rebuilt = queue.filter {
+            (it.op is Op.Auto && added.none { op -> op is Op.Auto }) ||
+                (it.op is Op.Refresh && added.none { op -> op is Op.Refresh })
+        }
+        return q.map { op -> kept[op] ?: rebuilt.firstOrNull { it.op == op } ?: Entry(op) }
     }
 
     /** What the provider hands to system_server: the PNG and the revision it belongs to. */
@@ -177,30 +229,37 @@ class RuleStore(private val dir: File) {
 
     /** Next ops to send, bounded by count and encoded size. */
     fun batch(maxOps: Int, maxChars: Int): List<Op> {
-        val out = ArrayList<Op>()
+        val pending = synchronized(lock) { queue } // immutable; encoded outside the lock
+        val out = ArrayList<Entry>()
         var size = 0
-        for (op in queue) {
-            val n = OpCodec.encodeOps(listOf(op)).toString().length
+        for (entry in pending) {
+            val n = OpCodec.encodeOps(listOf(entry.op)).toString().length
             if (out.isNotEmpty() && (out.size >= maxOps || size + n > maxChars)) break
-            out.add(op)
+            out.add(entry)
             size += n
         }
-        return out
+        return Batch(out)
     }
 
-    /** Commits state and acknowledgment in one file. Legacy oversized stores are encoded without the new size rejection. */
+    /**
+     * Removes the sent edits that are still queued unchanged; anything queued since [batch] stays. A list not obtained
+     * from [batch] is matched by op instance. Commits state and acknowledgment in one file. Legacy oversized stores are
+     * encoded without the new size rejection.
+     */
     fun ack(sent: List<Op>): Boolean = synchronized(lock) {
-        // Drop the first N entries that were sent; newer entries (even if content-equal due to
-        // coalescing) stay in the queue. This avoids removing a re-queued op that equals a sent one.
-        val next = queue.drop(sent.size)
+        val done = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
+        if (sent is Batch) done.addAll(sent.entries) else done.addAll(sent)
+        val next = queue.filterNot { it in done || (sent !is Batch && it.op in done) }
         val root = StateCodec.toJson(state, includeRuntime = false)
-        root.put("pending", OpCodec.encodeOps(next))
+        root.put("pending", OpCodec.encodeOps(next.map { it.op }))
+        // Without the marker the next start would undo a completed restore whose journal could not be deleted.
+        restoreId?.let { root.put(KEY_RESTORE, it) }
         val bytes = root.toString().toByteArray(Charsets.UTF_8)
         try {
             // Backup first: a failed primary write then leaves either the old primary or the new backup recoverable.
             DurableFiles.writeAtomically(rulesBackupFile().path, bytes)
             DurableFiles.writeAtomically(rulesFile().path, bytes)
-            writeLegacyPendingMirror(next)
+            writeLegacyPendingMirror(next.map { it.op })
         } catch (_: Throwable) {
             return false
         }
@@ -230,6 +289,7 @@ class RuleStore(private val dir: File) {
         if (!persist(next, emptyList())) return false
         state = next
         queue = emptyList()
+        iconGeneration++
         iconsDir().listFiles()?.forEach { runCatching { it.delete() } }
         _changes.value++
         true
@@ -247,72 +307,87 @@ class RuleStore(private val dir: File) {
 
     fun recoverOversizedQueue(): Boolean = synchronized(lock) {
         if (!StateTransfer.rulesWithinLimit(state)) return false
-        val hasStaleReplace = queue.any { it is Op.Replace && !StateTransfer.rulesWithinLimit(it.data) }
+        val hasStaleReplace = queue.any { it.op is Op.Replace && !StateTransfer.rulesWithinLimit(it.op.data) }
         if (!hasStaleReplace) return false
         val next = listOf(Op.Replace(state))
         // The current state already contains every covered edit; committing one file swaps only the queue snapshot.
         if (!persist(state, next)) return false
-        queue = next
+        queue = next.map(::Entry)
         _changes.value++
         true
     }
 
     fun fullReplace(): Op.Replace = Op.Replace(state)
 
-    /** Rules and active icon PNGs for backup export. [oversized] counts active icons that were too big to read (the export must fail, not drop them). */
+    /** A fresh private directory for backup staging; the caller deletes it. */
+    fun newStagingDir(): File {
+        dir.mkdirs()
+        return Files.createTempDirectory(dir.toPath(), STAGING_PREFIX).toFile()
+    }
+
+    /**
+     * Rules and private copies of the active icon PNGs for backup export; [close] deletes the copies.
+     * [oversized] counts active icons that were too big to copy (the export must fail, not drop them).
+     */
     class BackupSnapshot(
         val state: StateData,
-        val icons: Map<String, ByteArray>,
+        val icons: Map<String, File>,
         val oversized: Int,
-        val incomplete: Int = 0,
-        val tooLarge: Boolean = false,
-    )
+        val incomplete: Int,
+        val tooLarge: Boolean,
+        private val staging: File,
+    ) : Closeable {
+        override fun close() {
+            staging.deleteRecursively()
+        }
+    }
 
-    /** Consistent snapshot of rules and active icon PNGs for backup export. */
-    fun exportSnapshot(): BackupSnapshot = synchronized(lock) {
-        val snap = state
+    /**
+     * Consistent snapshot of rules and active icon PNGs. The files are copied without the lock and the copy is retried
+     * if any icon changed meanwhile; only repeated edits make the last attempt hold the lock.
+     */
+    fun exportSnapshot(maxTotalBytes: Int = BackupManager.MAX_TOTAL_BYTES): BackupSnapshot {
+        repeat(2) {
+            val (snap, generation) = synchronized(lock) { state to iconGeneration }
+            val copy = copyActiveIcons(snap, maxTotalBytes)
+            if (synchronized(lock) { generation == iconGeneration }) return copy
+            copy.close()
+        }
+        return synchronized(lock) { copyActiveIcons(state, maxTotalBytes) }
+    }
+
+    private fun copyActiveIcons(snap: StateData, maxTotalBytes: Int): BackupSnapshot {
+        val staging = newStagingDir()
         var oversized = 0
         var tooLarge = false
         var totalBytes = 0L
-        val out = LinkedHashMap<String, ByteArray>()
+        val out = LinkedHashMap<String, File>()
         iconsDir().listFiles()?.forEach { f ->
-            if (!f.isFile || !f.name.endsWith(".png")) return@forEach
-            val base = f.name.removeSuffix(".png")
-            val sep = base.indexOf('_')
-            val userPrefix = if (sep > 0) base.substring(0, sep).toIntOrNull() else null
-            val active = if (userPrefix != null) {
-                (snap.icons[userPrefix]?.get(base.substring(sep + 1))?.iconRev ?: 0L) > 0L
-            } else {
-                (snap.apps[base]?.iconRev ?: 0L) > 0L
-            }
-            if (!active) return@forEach
-            if (f.length() > Limits.MAX_ICON_BYTES) { oversized++; return@forEach }
+            if (!f.isFile || !isReferencedIconFile(f.name, snap)) return@forEach
+            val length = f.length()
+            if (length > Limits.MAX_ICON_BYTES) { oversized++; return@forEach }
             if (tooLarge) return@forEach
-            if (out.size + 2 >= BackupManager.MAX_ENTRIES || totalBytes + f.length() > BackupManager.MAX_TOTAL_BYTES) {
+            if (out.size + 2 >= BackupManager.MAX_ENTRIES || totalBytes + length > maxTotalBytes) {
                 tooLarge = true
                 return@forEach
             }
-            val bytes = runCatching { f.readBytes() }.getOrNull() ?: return@forEach
-            totalBytes += bytes.size
-            if (totalBytes > BackupManager.MAX_TOTAL_BYTES) {
-                tooLarge = true
-            } else {
-                out[f.name] = bytes
-            }
+            val copy = runCatching { f.copyTo(File(staging, f.name)) }.getOrNull() ?: return@forEach
+            totalBytes += copy.length()
+            out[f.name] = copy
         }
         var incomplete = 0
         for ((pkg, rule) in snap.apps) if (rule.iconRev > 0L && "$pkg.png" !in out) incomplete++
         for ((uid, byPkg) in snap.icons) for ((pkg, rule) in byPkg) {
             if (rule.iconRev > 0L && "${uid}_$pkg.png" !in out) incomplete++
         }
-        BackupSnapshot(snap, out, oversized, incomplete, tooLarge)
+        return BackupSnapshot(snap, out, oversized, incomplete, tooLarge, staging)
     }
 
     /**
-     * Restores a validated backup, writes its icons, and queues a full Replace for system_server.
+     * Restores a validated backup, moves its staged icon files (already durably written) into place, and queues a full Replace for system_server.
      * Returns how many icon rules had to be dropped because the file held no usable icon for them, or null when nothing could be written.
      */
-    fun restoreBackup(imported: StateData, icons: Map<String, ByteArray>): Int? = synchronized(lock) {
+    fun restoreBackup(imported: StateData, icons: Map<String, File>): Int? = synchronized(lock) {
         val base = local(imported)
         var dropped = 0
         for ((pkg, rule) in base.apps) if (rule.iconRev > 0L && "$pkg.png" !in icons) dropped++
@@ -335,24 +410,35 @@ class RuleStore(private val dir: File) {
         }.filterValues { it.isNotEmpty() }
         val next = base.copy(apps = cleanApps, icons = cleanIcons)
         iconsDir().mkdirs()
-        // Remember every icon file we overwrite so a failure halfway leaves the old icons exactly as they were.
-        val previous = LinkedHashMap<File, ByteArray?>()
-        fun rollback() {
-            for ((f, old) in previous) runCatching { if (old == null) f.delete() else DurableFiles.writeAtomically(f.path, old) }
+        val files = icons.filterKeys { isReferencedIconFile(it, next) }
+        // The old files and a journal are on disk before the first icon changes, so a failure or a process death
+        // halfway leaves the old icons exactly as they were (see init).
+        val id = UUID.randomUUID().toString()
+        try {
+            undo.begin(id, files.keys)
+        } catch (_: Throwable) {
+            undo.discard()
+            return null
         }
-        for ((name, bytes) in icons) {
-            if (!isReferencedIconFile(name, next)) continue
-            val f = File(iconsDir(), name)
-            previous[f] = try { if (f.isFile) f.readBytes() else null } catch (_: Throwable) { rollback(); return null }
-            try { DurableFiles.writeAtomically(f.path, bytes) } catch (_: Throwable) { rollback(); return null }
+        restoreId = id
+        try {
+            iconGeneration++
+            val q = listOf<Op>(Op.Replace(next))
+            val written = runCatching {
+                for ((name, source) in files) DurableFiles.moveDurably(source, File(iconsDir(), name).path)
+            }.isSuccess && persist(next, q)
+            if (!written) {
+                undo.rollBack()
+                return null
+            }
+            state = next
+            queue = q.map(::Entry)
+            cleanupIcons(next)
+            _changes.value++
+            dropped
+        } finally {
+            if (undo.discard()) restoreId = null
         }
-        val q = listOf(Op.Replace(next))
-        if (!persist(next, q)) { rollback(); return null }
-        state = next
-        queue = q
-        cleanupIcons(next)
-        _changes.value++
-        dropped
     }
 
     private fun isReferencedIconFile(fileName: String, s: StateData): Boolean {
@@ -377,7 +463,10 @@ class RuleStore(private val dir: File) {
             } else {
                 (next.apps[base]?.iconRev ?: 0L) > 0L
             }
-            if (!keep) f.delete()
+            if (!keep) {
+                iconGeneration++
+                f.delete()
+            }
         }
     }
 
@@ -398,6 +487,7 @@ class RuleStore(private val dir: File) {
                 if (!allowOversizedShrink || rulesOnly.size >= previousSize) return false
             }
             root.put("pending", OpCodec.encodeOps(q))
+            restoreId?.let { root.put(KEY_RESTORE, it) }
             val combined = root.toString().toByteArray(Charsets.UTF_8)
             dir.mkdirs()
             val rf = rulesFile()
@@ -416,5 +506,10 @@ class RuleStore(private val dir: File) {
         } catch (_: Throwable) {
             false
         }
+    }
+
+    private companion object {
+        const val STAGING_PREFIX = "staging-"
+        const val KEY_RESTORE = "restore"
     }
 }

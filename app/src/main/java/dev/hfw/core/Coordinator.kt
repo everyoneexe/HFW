@@ -201,6 +201,8 @@ internal object Coordinator {
         val d = u.diff
         val before = u.before
         val after = u.after
+        // Loads the persisted verdicts before the transition below reads the detected modules.
+        if (after.autoHide && !before.autoHide && ctx != null) ModuleCache.onAutoHideEnabled(ctx, be)
 
         val moduleVerdicts = HashMap<Pair<Int, String>, Boolean>()
         fun isModule(id: Int, pkg: String, profile: UserHandle) =
@@ -211,13 +213,18 @@ internal object Coordinator {
 
         val hideSupported = android.os.Build.VERSION.SDK_INT >= 30
         val hideShow = LinkedHashMap<Int, MutableList<String>>()
+        // Users with a real hide/show change; a mere re-announcement must not trigger the automatic restart.
+        val changedUsers = LinkedHashSet<Int>()
         val transitioned = HashSet<Pair<Int, String>>()
         val widgetRefresh = LinkedHashSet<Pair<Int, String>>()
         if (hideSupported) {
             // 1) hide / show transitions (explicit changes, plus every detected module or category match when auto-hide flipped)
             val candidates = LinkedHashSet<Pair<Int, String>>(d.hide)
             if (d.autoChanged) {
-                for (pkg in ModuleCache.getDetectedModulePackages()) for (id in byId.keys) candidates.add(id to pkg)
+                for (pkg in ModuleCache.getDetectedModulePackages()) for (id in byId.keys) {
+                    // A user without the app has nothing to update, and must not get their launcher restarted.
+                    if (Notifier.installedIn(ctx, pkg, id)) candidates.add(id to pkg)
+                }
             }
             if (before.hideWidgets != after.hideWidgets) {
                 for ((uid, pkgs) in after.hide) for (pkg in pkgs.keys) candidates.add(uid to pkg)
@@ -231,17 +238,18 @@ internal object Coordinator {
                 if (before.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat) != after.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat)) {
                     hideShow.getOrPut(id) { ArrayList() }.add(pkg)
                     transitioned.add(id to pkg)
+                    changedUsers.add(id)
                 } else if (before.shouldHideScope(pkg, id, mod, HideScope.WIDGETS, cat) != after.shouldHideScope(pkg, id, mod, HideScope.WIDGETS, cat)) {
                     widgetRefresh.add(id to pkg)
                 }
             }
 
-            // 2) explicit refresh requests re-announce the current state of the named packages
-            //    in both directions: deliverHideShow partitions by current state, so hidden
-            //    packages get onPackageRemoved and visible ones get onPackageAdded (recovers
-            //    launcher entries lost to a stale cache or missed signal).
+            // 2) explicit refresh requests repeat the removal of hidden packages. Visible ones only get a change signal
+            //    (steps 3 and 4): onPackageAdded looks like a new install, and launchers that add new apps to the home
+            //    screen would then put every customized app there. A lost entry comes back with the launcher restart.
             for (pkg in u.refresh) for ((id, profile) in byId) {
                 if (id != requesterId && !Notifier.installedIn(ctx, pkg, id)) continue
+                if (!after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER, catMask(id, pkg, profile))) continue
                 hideShow.getOrPut(id) { ArrayList() }.add(pkg)
                 transitioned.add(id to pkg)
             }
@@ -292,6 +300,7 @@ internal object Coordinator {
             if (after.shouldHideScope(pkg, id, isModule(id, pkg, profile), HideScope.LAUNCHER, catMask(id, pkg, profile))) {
                 hideShow.getOrPut(id) { ArrayList() }.add(pkg)
                 transitioned.add(id to pkg)
+                changedUsers.add(id)
             } else if (pkg in iconWork || pkg in removals || (id to pkg) in userIconWork || (id to pkg) in userRemovals) {
                 deferredWidgetSignals.add(id to pkg)
             } else {
@@ -310,12 +319,8 @@ internal object Coordinator {
             for ((id, pkgs) in nameSignals) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
         }
         // Auto-restart launcher after user-initiated hide/show changes, or when explicitly requested.
-        val shouldRestart = u.restartLauncher || (after.autoRestartLauncher && hideShow.isNotEmpty())
-        if (shouldRestart && impl != null) {
-            Work.schedule(RESTART_DELAY_MS) {
-                for ((id, _) in byId) byId[id]?.let { Notifier.restartDefaultLauncher(impl, it) }
-            }
-        }
+        val requestedUsers = if (u.restartLauncher) u.restartUsers.ifEmpty { setOf(requesterId) } else emptySet()
+        if (impl != null) scheduleRestart(impl, requestedUsers, after.autoRestartLauncher, changedUsers.toList())
         val deferredHideShow = LinkedHashMap<Int, List<String>>()
         if (impl != null) {
             for ((id, pkgs) in hideShow) {
@@ -348,6 +353,8 @@ internal object Coordinator {
                     for ((id, profile) in byId) {
                         val key = id to pkg
                         if (key in handledTransitioned || key in handledWidgets) continue
+                        // catPkgs is the union over all users
+                        if (!Notifier.installedIn(ctx, pkg, id)) continue
                         val mod = if (needModule) ModuleCache.isXposedModule(pkg, null, ctx, profile, be) else false
                         val cat = ModuleCache.categoryMaskOf(pkg, null, ctx, profile, be)
                         if (before.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat) != after.shouldHideScope(pkg, id, mod, HideScope.LAUNCHER, cat)) {
@@ -359,7 +366,22 @@ internal object Coordinator {
                 }
                 for ((id, pkgs) in catHideShow) byId[id]?.let { Notifier.hideShow(impl, it, pkgs) }
                 for ((id, pkgs) in catWidgetRefresh) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
+                // An explicit request was already scheduled above. If that restart ran first, the cooldown skips this one;
+                // the launcher then already read the new state, which was published before any of this work.
+                scheduleRestart(impl, requestedUsers = emptySet(), after.autoRestartLauncher, catHideShow.keys.toList())
             }
+        }
+    }
+
+    /**
+     * Restarts the launchers that show the apps of [requestedUsers] and, when [auto], of [changedUsers].
+     * Runs on the ordered worker, so overlay jobs queued before it are finished by then.
+     */
+    private fun scheduleRestart(impl: Any, requestedUsers: Set<Int>, auto: Boolean, changedUsers: List<Int>) {
+        if (requestedUsers.isEmpty() && (!auto || changedUsers.isEmpty())) return
+        Work.schedule(RESTART_DELAY_MS) {
+            LauncherRestart.targetUsers(requestedUsers, auto, changedUsers) { Notifier.profileParentOf(impl, it) }
+                .forEach { Notifier.restartDefaultLauncher(impl, it, requestedUsers.isNotEmpty()) }
         }
     }
 
@@ -421,8 +443,8 @@ internal object Coordinator {
                         sweepRemoved = s.removed
                         checked = s.checked
                         // planned removals the queued job did not manage (it logs and swallows errors): the sweep found them still registered
-                        val planned = u.overlayRemove.map { overlays.overlayName(it) } + u.overlayRemoveUsers.map { (uid, pkg) -> overlays.overlayName(pkg, uid) }
-                        stillRegisteredPlanned = planned.count { it in s.foundNames }
+                        val planned: List<Pair<String, Int?>> = u.overlayRemove.map { it to null } + u.overlayRemoveUsers.map { (uid, pkg) -> pkg to uid }
+                        stillRegisteredPlanned = OverlayNames.stillRegistered(planned, s.foundNames)
                     }
                 }
                 val overlaysLeft = sweepFound - sweepRemoved
@@ -558,6 +580,7 @@ internal object Coordinator {
                         }
                     }
                 }
+                retryLegacyRemovals()
                 syncProbeFromRealOverlay(ctx)
             }
         }
@@ -581,6 +604,17 @@ internal object Coordinator {
             retry()
         }
         if (!scheduled) HealthLog.event("overlay retry deferred for $pkg (user $uid)")
+    }
+
+    /** Migrating an overlay to its new name can leave the old one registered; try again a few times without a new icon job. */
+    private fun retryLegacyRemovals(attempt: Int = 1) {
+        if (attempt > 3 || !overlays.hasLegacyLeftovers) return
+        Work.schedule(1_500L * attempt) {
+            if (removalInProgress || StateStore.wiped) return@schedule // "remove module" sweeps every overlay itself
+            val ctx = Runtime.contextOf(Runtime.impl()) ?: return@schedule
+            overlayLock.withLock { overlays.removeLegacyLeftovers(ctx) }
+            retryLegacyRemovals(attempt + 1)
+        }
     }
 
     fun flushPendingWork() {
@@ -641,112 +675,133 @@ internal object Coordinator {
         val be = Runtime.be()
         val announce = LinkedHashSet<String>()
         val announceUsers = LinkedHashSet<Pair<Int, String>>()
+        // Records are committed in batches. The snapshot reads below may lag behind them, which is safe: each
+        // (user, package) is processed once, and they depend on icon revisions and resets, which records never change.
+        val ledger = OverlayBatch(autoFlush = true)
         fun removeGlobal(pkg: String, guardRevision: Boolean) {
             if (guardRevision && isStaleRemoval(update, StateStore.snapshot, pkg, null)) return
             if (overlays.remove(ctx, pkg)) {
-                StateStore.recordOverlay(pkg, 0L, Overlay.NONE)
+                ledger.add(pkg, 0L, Overlay.NONE)
                 resetRetryCounts.remove(-1 to pkg)
                 announce.add(pkg)
             } else {
                 val old = StateStore.snapshot.apps[pkg]
-                StateStore.recordOverlay(pkg, old?.overlayRev ?: 0L, Overlay.FAILED)
-                retryReset(-1, pkg) { afterUpdate(update, impl, user) }
+                ledger.add(pkg, old?.overlayRev ?: 0L, Overlay.FAILED)
+                retryReset(-1, pkg) { afterUpdate(update.withoutRestart(), impl, user) }
             }
         }
         overlayLock.withLock {
-            overlays.beginRound()
-            for (pkg in removals) removeGlobal(pkg, guardRevision = true)
-            for ((uid, pkg) in userRemovals) {
-                if (isStaleRemoval(update, StateStore.snapshot, pkg, uid)) continue
-                val profile = byId[uid] ?: if (uid == requesterId) user else null
-                val old = StateStore.snapshot.icons[uid]?.get(pkg)
-                val disabled = if (Build.VERSION.SDK_INT >= 34) {
-                    if (profile == null) {
-                        false
-                    } else if (!LegacyIconTransitions.isExplicitReset(old)) {
-                        // Plain removal of the profile override: the profile inherits the global icon, so only the
-                        // scoped overlay goes away and the global overlay stays enabled.
-                        true
-                    } else {
-                        val enabled = overlays.isEnabled(ctx, pkg, profile)
-                        when (enabled) {
-                            false -> true          // confirmed disabled or absent
-                            true -> overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)
-                            null -> false          // unknown → treat as not disabled, retry later
+            // Commit in a finally (finished packages survive a failure) and before launchers are told: they read the ledger.
+            try {
+                overlays.beginRound()
+                for (pkg in removals) {
+                    ledger.flushIfDue()
+                    removeGlobal(pkg, guardRevision = true)
+                }
+                for ((uid, pkg) in userRemovals) {
+                    ledger.flushIfDue()
+                    if (isStaleRemoval(update, StateStore.snapshot, pkg, uid)) continue
+                    val profile = byId[uid] ?: if (uid == requesterId) user else null
+                    val old = StateStore.snapshot.icons[uid]?.get(pkg)
+                    val disabled = if (Build.VERSION.SDK_INT >= 34) {
+                        if (profile == null) {
+                            false
+                        } else if (!LegacyIconTransitions.isExplicitReset(old)) {
+                            // Plain removal of the profile override: the profile inherits the global icon, so only the
+                            // scoped overlay goes away and the global overlay stays enabled.
+                            true
+                        } else {
+                            val enabled = overlays.isEnabled(ctx, pkg, profile)
+                            when (enabled) {
+                                false -> true          // confirmed disabled or absent
+                                true -> overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)
+                                null -> false          // unknown → treat as not disabled, retry later
+                            }
                         }
+                    } else {
+                        true
                     }
-                } else {
-                    true
-                }
-                if (!disabled) {
-                    StateStore.recordOverlay(pkg, old?.overlayRev ?: 0L, Overlay.FAILED, uid)
-                    retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
-                    continue
-                }
-                if (!overlays.remove(ctx, pkg, uid)) {
-                    StateStore.recordOverlay(pkg, old?.overlayRev ?: 0L, Overlay.FAILED, uid)
-                    retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
-                    continue
-                }
-                resetRetryCounts.remove(uid to pkg)
-                StateStore.recordOverlay(pkg, 0L, Overlay.NONE, uid)
-                announceUsers.add(uid to pkg)
-            }
-            for (pkg in apply) {
-                val rule = StateStore.snapshot.apps[pkg] ?: continue
-                if (rule.iconRev == 0L) continue
-                if (Build.VERSION.SDK_INT < 34) {
-                    // Launcher-process hooks read the manager PNG directly; there is no overlay to verify or build.
-                    announce.add(pkg)
-                    continue
-                }
-                val snapshot = StateStore.snapshot
-                val resetTargets = byId.filter { (id, _) ->
-                    Notifier.installedIn(ctx, pkg, id) && LegacyIconTransitions.isExplicitReset(snapshot.icons[id]?.get(pkg))
-                }
-                val targets = byId.filter { (id, _) ->
-                    Notifier.installedIn(ctx, pkg, id) && resetTargets[id] == null
-                }.values.toList().ifEmpty { if (resetTargets.isEmpty()) listOf(user) else emptyList() }
-                if (targets.isEmpty()) {
-                    // Every installed profile explicitly reset this package: no global overlay may remain enabled.
-                    removeGlobal(pkg, guardRevision = false)
-                    continue
-                }
-                if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK &&
-                    targets.all { overlays.isEnabled(ctx, pkg, it) == true } && resetTargets.values.all { overlays.isEnabled(ctx, pkg, it) == false }
-                ) continue
-                val out = overlays.apply(ctx, pkg, targets)
-                var resetDisabled = true
-                for ((uid, profile) in resetTargets) {
-                    if (!overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)) resetDisabled = false
-                    if (!overlays.remove(ctx, pkg, uid)) resetDisabled = false
-                }
-                val ok = out.status == Overlay.OK && resetDisabled
-                if (!resetDisabled) {
-                    for (uid in resetTargets.keys) retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
-                } else {
-                    for (uid in resetTargets.keys) resetRetryCounts.remove(uid to pkg)
-                }
-                StateStore.recordOverlay(pkg, if (ok) out.rev else rule.overlayRev, if (ok) Overlay.OK else Overlay.FAILED)
-                if (ok) {
-                    announce.add(pkg)
-                } else {
-                    for (uid in out.enabledUsers) announceUsers.add(uid to pkg)
-                }
-            }
-            for ((uid, pkg) in userApply) {
-                val rule = StateStore.snapshot.icons[uid]?.get(pkg) ?: continue
-                if (rule.iconRev == 0L) continue
-                if (Build.VERSION.SDK_INT < 34) {
+                    if (!disabled) {
+                        ledger.add(pkg, old?.overlayRev ?: 0L, Overlay.FAILED, uid)
+                        retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
+                        continue
+                    }
+                    if (!overlays.remove(ctx, pkg, uid)) {
+                        ledger.add(pkg, old?.overlayRev ?: 0L, Overlay.FAILED, uid)
+                        retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
+                        continue
+                    }
+                    resetRetryCounts.remove(uid to pkg)
+                    ledger.add(pkg, 0L, Overlay.NONE, uid)
                     announceUsers.add(uid to pkg)
-                    continue
                 }
-                val targetHandle = byId[uid] ?: if (uid == requesterId) user else continue
-                if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK && overlays.isEnabled(ctx, pkg, targetHandle, uid) == true) continue
-                val out = overlays.apply(ctx, pkg, listOf(targetHandle), uid)
-                val ok = out.status == Overlay.OK
-                StateStore.recordOverlay(pkg, if (ok) out.rev else rule.overlayRev, out.status, uid)
-                if (ok) announceUsers.add(uid to pkg)
+                for (pkg in apply) {
+                    ledger.flushIfDue()
+                    val rule = StateStore.snapshot.apps[pkg] ?: continue
+                    if (rule.iconRev == 0L) continue
+                    if (Build.VERSION.SDK_INT < 34) {
+                        // Launcher-process hooks read the manager PNG directly; there is no overlay to verify or build.
+                        announce.add(pkg)
+                        continue
+                    }
+                    val snapshot = StateStore.snapshot
+                    val resetTargets = byId.filter { (id, _) ->
+                        Notifier.installedIn(ctx, pkg, id) && LegacyIconTransitions.isExplicitReset(snapshot.icons[id]?.get(pkg))
+                    }
+                    val targets = byId.filter { (id, _) ->
+                        Notifier.installedIn(ctx, pkg, id) && resetTargets[id] == null
+                    }.values.toList().ifEmpty { if (resetTargets.isEmpty()) listOf(user) else emptyList() }
+                    if (targets.isEmpty()) {
+                        // Every installed profile explicitly reset this package: no global overlay may remain enabled.
+                        removeGlobal(pkg, guardRevision = false)
+                        continue
+                    }
+                    if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK &&
+                        targets.all { overlays.isEnabled(ctx, pkg, it) == true } && resetTargets.values.all { overlays.isEnabled(ctx, pkg, it) == false }
+                    ) {
+                        overlays.removeForgottenLegacy(ctx, pkg, targets)
+                        continue
+                    }
+                    val out = overlays.apply(ctx, pkg, targets)
+                    var resetDisabled = true
+                    for ((uid, profile) in resetTargets) {
+                        if (!overlays.setEnabled(ctx, pkg, profile, scopedUserId = null, enabled = false)) resetDisabled = false
+                        if (!overlays.remove(ctx, pkg, uid)) resetDisabled = false
+                    }
+                    val ok = out.status == Overlay.OK && resetDisabled
+                    if (!resetDisabled) {
+                        for (uid in resetTargets.keys) retryReset(uid, pkg) { retryProfileReset(uid, pkg, update, impl, user) }
+                    } else {
+                        for (uid in resetTargets.keys) resetRetryCounts.remove(uid to pkg)
+                    }
+                    ledger.add(pkg, if (ok) out.rev else rule.overlayRev, if (ok) Overlay.OK else Overlay.FAILED)
+                    if (ok) {
+                        announce.add(pkg)
+                    } else {
+                        for (uid in out.enabledUsers) announceUsers.add(uid to pkg)
+                    }
+                }
+                for ((uid, pkg) in userApply) {
+                    ledger.flushIfDue()
+                    val rule = StateStore.snapshot.icons[uid]?.get(pkg) ?: continue
+                    if (rule.iconRev == 0L) continue
+                    if (Build.VERSION.SDK_INT < 34) {
+                        announceUsers.add(uid to pkg)
+                        continue
+                    }
+                    val targetHandle = byId[uid] ?: if (uid == requesterId) user else continue
+                    if (!force && rule.overlayRev == rule.iconRev && rule.overlayStatus == Overlay.OK && overlays.isEnabled(ctx, pkg, targetHandle, uid) == true) {
+                        overlays.removeForgottenLegacy(ctx, pkg, listOf(targetHandle), uid)
+                        continue
+                    }
+                    val out = overlays.apply(ctx, pkg, listOf(targetHandle), uid)
+                    val ok = out.status == Overlay.OK
+                    ledger.add(pkg, if (ok) out.rev else rule.overlayRev, out.status, uid)
+                    if (ok) announceUsers.add(uid to pkg)
+                }
+            } finally {
+                ledger.close()
+                retryLegacyRemovals()
             }
             syncProbeFromRealOverlay(ctx)
         }

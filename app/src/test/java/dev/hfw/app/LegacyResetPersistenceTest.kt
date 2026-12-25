@@ -38,12 +38,13 @@ class LegacyResetPersistenceTest {
     }
 
     @Test fun backupRestoreKeepsResetWhenGlobalIconIsRestored() {
-        withStore("hfw-legacy-backup") { _, store ->
+        withStore("hfw-legacy-backup") { dir, store ->
+            val staged = File(dir, "staged.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
             val imported = StateData(
                 apps = mapOf("com.app" to AppRule(iconRev = 7L)),
                 icons = mapOf(0 to mapOf("com.app" to AppRule(iconRev = 0L, changedAt = 100L))),
             )
-            assertEquals(0, store.restoreBackup(imported, mapOf("com.app.png" to byteArrayOf(1, 2, 3))))
+            assertEquals(0, store.restoreBackup(imported, mapOf("com.app.png" to staged)))
             assertEquals(0L, store.state.icons[0]?.get("com.app")?.iconRev)
             assertEquals(100L, store.state.icons[0]?.get("com.app")?.changedAt)
         }

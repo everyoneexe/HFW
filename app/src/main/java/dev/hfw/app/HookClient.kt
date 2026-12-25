@@ -60,9 +60,6 @@ class HookClient(private val ctx: Context) : HookTransport {
     fun defaultLauncher(userId: Int): String? =
         json("home.get:$userId")?.optString("pkg")?.takeIf { it.isNotEmpty() }
 
-    /** Asks the hook to force-stop the default launcher; true when it accepted (the system starts it again at once). */
-    fun restartLauncher(userId: Int): Boolean = json("launcher.restart:$userId")?.optBoolean("ok", false) == true
-
     /** The hook's removal report; null = unreachable (or an older hook), [RemoveReply.Refused] = nothing was changed. */
     override fun uninstall(): RemoveReply? {
         val o = json("uninstall") ?: return null

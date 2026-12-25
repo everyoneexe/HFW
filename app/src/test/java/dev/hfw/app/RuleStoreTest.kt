@@ -4,7 +4,10 @@ import dev.hfw.TestStates
 import dev.hfw.state.Limits
 import dev.hfw.state.Op
 import dev.hfw.state.OpCodec
+import dev.hfw.state.PendingQueue
+import dev.hfw.state.Reducer
 import dev.hfw.state.StateCodec
+import dev.hfw.state.StateData
 import dev.hfw.state.StateTransfer
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -171,5 +174,79 @@ class RuleStoreTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test fun autoRestartLauncherFromABatchReachesTheHookState() {
+        val dir = Files.createTempDirectory("hfw-rules-autorestart").toFile()
+        try {
+            val store = RuleStore(dir)
+            assertTrue(store.apply(listOf(Op.Auto(null, null, autoRestartLauncher = true))))
+            val batch = store.batch(Limits.MAX_OPS, Limits.IPC_CHUNK_CHARS)
+            val hookState = Reducer.reduce(StateData(), batch, 1_000L).data
+            assertTrue(hookState.autoRestartLauncher)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun withStore(block: (RuleStore) -> Unit) {
+        val dir = Files.createTempDirectory("hfw-ack-race").toFile()
+        try { block(RuleStore(dir)) } finally { dir.deleteRecursively() }
+    }
+
+    private fun RuleStore.send() = batch(Limits.MAX_OPS, Limits.IPC_CHUNK_CHARS)
+
+    @Test fun ackKeepsASameKeyEditMadeInFlight() = withStore { store ->
+        assertTrue(store.apply(listOf(Op.Hide(0, "a.b", true))))
+        val sent = store.send()
+        assertTrue(store.apply(listOf(Op.Hide(0, "a.b", false))))
+
+        assertTrue(store.ack(sent))
+        assertEquals(listOf(Op.Hide(0, "a.b", false)), store.send())
+    }
+
+    @Test fun ackKeepsAContentEqualEditQueuedAgainInFlight() = withStore { store ->
+        val hide = Op.Hide(0, "a.b", true)
+        assertTrue(store.apply(listOf(hide)))
+        val sent = store.send()
+        assertTrue(store.apply(listOf(Op.Hide(0, "a.b", false))))
+        assertTrue(store.apply(listOf(hide))) // even the very same instance
+
+        assertTrue(store.ack(sent))
+        assertEquals(listOf(hide), store.send())
+    }
+
+    @Test fun ackRemovesOnlyTheSentOpsWhenAnotherKeyIsEditedInFlight() = withStore { store ->
+        assertTrue(store.apply(listOf(Op.Hide(0, "a.b", true), Op.Auto(autoHide = true, autoHideClone = null), Op.Refresh(listOf("a.b"), true))))
+        val sent = store.send()
+        assertTrue(store.apply(listOf(Op.Hide(0, "c.d", true))))
+
+        assertTrue(store.ack(sent))
+        assertEquals(listOf(Op.Hide(0, "c.d", true)), store.send())
+    }
+
+    @Test fun ackKeepsAutoAndRefreshMergedInFlight() = withStore { store ->
+        assertTrue(store.apply(listOf(Op.Auto(autoHide = true, autoHideClone = null), Op.Refresh(listOf("a.b"), false))))
+        val sent = store.send()
+        assertTrue(store.apply(listOf(Op.Auto(autoHide = null, autoHideClone = true), Op.Refresh(listOf("c.d"), true))))
+
+        assertTrue(store.ack(sent))
+        assertEquals(
+            listOf(Op.Auto(autoHide = true, autoHideClone = true), Op.Refresh(listOf("a.b", "c.d"), true)),
+            store.send(),
+        )
+    }
+
+    @Test fun ackKeepsTheReplaceThatAnOverflowCreatedInFlight() = withStore { store ->
+        assertTrue(store.apply(listOf(Op.Hide(0, "a.b", true))))
+        val sent = store.send()
+        assertTrue(store.apply((0 until PendingQueue.MAX).map { Op.Hide(0, "p.n$it", true) }))
+        assertEquals(1, store.pendingCount)
+
+        assertTrue(store.ack(sent))
+        assertEquals(1, store.pendingCount)
+        assertTrue(store.send().single() is Op.Replace)
+        assertTrue(store.ack(store.send()))
+        assertEquals(0, store.pendingCount)
     }
 }

@@ -19,6 +19,29 @@ class WhatsNewRelease(val version: String, val groups: List<WhatsNewGroup>)
 object WhatsNew {
     val releases = listOf(
         WhatsNewRelease(
+            version = "0.2.1",
+            groups = listOf(
+                WhatsNewGroup(
+                    R.string.whatsnew_group_improved,
+                    listOf(
+                        R.string.whatsnew_refresh,
+                        R.string.whatsnew_bulk_icons,
+                        R.string.whatsnew_backup_size,
+                    ),
+                ),
+                WhatsNewGroup(
+                    R.string.whatsnew_group_fixed,
+                    listOf(
+                        R.string.whatsnew_home_screen,
+                        R.string.whatsnew_lost_edits,
+                        R.string.whatsnew_restore,
+                        R.string.whatsnew_more_icons,
+                        R.string.whatsnew_battery,
+                    ),
+                ),
+            ),
+        ),
+        WhatsNewRelease(
             version = "0.2.0",
             groups = listOf(
                 WhatsNewGroup(
