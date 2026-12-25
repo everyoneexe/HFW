@@ -175,7 +175,7 @@ internal object Ipc {
             rules.mapNotNull { (pkg, rule) -> if (rule.iconRev == 0L && rule.overlayRev > 0L) uid to pkg else null }
         }
         fun replay(before: dev.hfw.state.StateData, refresh: Set<String> = emptySet(), force: Boolean = false): StateStore.Update =
-            StateStore.Update(before, after, Diff.between(before, after), refresh, force, globalRemovals, userRemovals, u.restartLauncher)
+            StateStore.Update(before, after, Diff.between(before, after), refresh, force, globalRemovals, userRemovals, u.restartLauncher, u.restartUsers)
 
         if (ops.any { it is Op.Replace }) return replay(neutralState(), force = true)
         val hasAuto = ops.any { it is Op.Auto }

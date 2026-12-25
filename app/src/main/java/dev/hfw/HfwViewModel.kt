@@ -695,9 +695,13 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
      * Ends a bulk icon change: launchers pick up many new icons much faster after a restart. The hook runs it after the
      * icon work queued before it. A change to a single app never restarts the launcher.
      */
-    private val restartOp = Op.Refresh(emptyList(), force = false, restart = true)
-    private fun restartAfterBulkIcons(changed: Int) {
-        if (changed > 1 && apply(listOf(restartOp))) launcherNeedsRestart = false
+    private fun restartOp(users: Set<Int>) = Op.Refresh(emptyList(), force = false, restart = true, restartUsers = users)
+
+    /** [changed]: "user:package" keys of the icons that were changed. */
+    private fun restartAfterBulkIcons(changed: Collection<String>) {
+        if (changed.size <= 1) return
+        val users = changed.mapNotNullTo(LinkedHashSet()) { it.substringBefore(':').toIntOrNull() }
+        if (apply(listOf(restartOp(users)))) launcherNeedsRestart = false
     }
 
     /** Applies [action] to every selected app (each in its own profile) as ONE batch, then leaves selection mode. */
@@ -745,7 +749,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
         clearSelection()
         if (changes.isEmpty()) { msg(R.string.msg_bulk_nothing); return }
         val restart = resetIconPkgs.size > 1
-        val batch = if (restart) changes + restartOp else changes
+        val batch = if (restart) changes + restartOp(resetIconPkgs.flatMapTo(LinkedHashSet()) { usersByPkg[it].orEmpty() }) else changes
         if (apply(batch, extraIcons = extraIcons)) {
             if (action == BulkAction.RESET_ICON || action == BulkAction.RESET_ALL) untagPackIcons(items)
             touched.take(5).forEach { (kind, item) -> log(kind, item) }
@@ -1441,7 +1445,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             val px = prefs.iconSize.px
             var done = 0
             var failed = 0
-            var changed = 0
+            val changed = ArrayList<String>()
             // Apps switched off in the list are left exactly as they are, so they are neither planned nor taken back.
             val stale = tags.keys - plan.matches.map { it.key }.toSet() - plan.excluded.map { it.key }.toSet()
             // The plan may be old: an icon chosen by hand since then must not be overwritten.
@@ -1468,7 +1472,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 if (ops.isNotEmpty()) {
                     if (apply(ops, extraIcons = icons)) {
                         taken.forEach { tags[it.key] = it.pack }
-                        changed += taken.size
+                        taken.mapTo(changed) { it.key }
                         prefs.packIcons = tags // saved with each batch, so an interruption keeps what was applied
                     } else {
                         failed += taken.size
@@ -1487,7 +1491,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 if (ops.isNotEmpty()) {
                     if (apply(ops.distinct(), extraIcons = icons)) {
                         chunk.forEach { tags.remove(it) }
-                        changed += chunk.size
+                        changed += chunk
                         prefs.packIcons = tags
                     } else {
                         failed += chunk.size
@@ -1514,7 +1518,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             val tags = HashMap(packTags)
             var done = 0
             var failed = 0
-            var changed = 0
+            val changed = ArrayList<String>()
             for (chunk in keys.chunked(PACK_BATCH)) {
                 val ops = ArrayList<Op>()
                 val icons = ArrayList<Pair<String, ByteArray>>()
@@ -1525,7 +1529,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
                 if (ops.isNotEmpty()) {
                     if (apply(ops.distinct(), extraIcons = icons)) {
                         chunk.forEach { tags.remove(it) }
-                        changed += chunk.size
+                        changed += chunk
                         prefs.packIcons = tags
                     } else {
                         failed += chunk.size
@@ -1750,7 +1754,7 @@ class HfwViewModel(application: Application) : AndroidViewModel(application) {
             store.state.hideScopes.values.flatMap { it.keys } +
             store.state.labels.values.flatMap { it.keys } +
             store.state.icons.values.flatMap { it.keys }).distinct()
-        if (apply(listOf(Op.Refresh(pkgs, true, restart = true)))) {
+        if (apply(listOf(Op.Refresh(pkgs, true, restart = true, restartUsers = setOf(android.os.Process.myUid() / 100_000))))) {
             launcherNeedsRestart = false
             msg(R.string.msg_refresh_sent)
             watchOverlay()

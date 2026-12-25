@@ -65,6 +65,19 @@ class PendingQueueRefreshTest {
         assertTrue((again.single() as Op.Refresh).restart)
     }
 
+    @Test fun restartUsersAreUnitedAndSurviveChunkingCodecAndReducer() {
+        val pkgs = (0 until 105).map { "com.app$it" }
+        val ops = PendingQueue.coalesce(listOf(
+            Op.Refresh(emptyList(), false, restart = true, restartUsers = setOf(12)),
+            Op.Refresh(pkgs, false, restart = true, restartUsers = setOf(0)),
+        ))
+        assertEquals(listOf(emptySet(), setOf(12, 0)), ops.map { (it as Op.Refresh).restartUsers })
+
+        val decoded = OpCodec.decodeOps(OpCodec.encodeOps(ops))!!
+        assertEquals(ops, decoded)
+        assertEquals(setOf(12, 0), Reducer.reduce(StateData(), decoded, 0L).restartUsers)
+    }
+
     @Test fun emptyRefreshWithoutRestartIsDropped() {
         assertTrue(PendingQueue.coalesce(listOf(Op.Refresh(emptyList(), true))).isEmpty())
     }

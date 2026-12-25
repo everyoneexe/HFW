@@ -13,6 +13,8 @@ object Reducer {
         val overlayRemoveUsers: Set<Pair<Int, String>> = emptySet(),
         /** True when a Refresh op requested a launcher restart. */
         val restartLauncher: Boolean = false,
+        /** Users named for that restart; empty means the requester. */
+        val restartUsers: Set<Int> = emptySet(),
     )
 
     /** Throws IllegalArgumentException when the result would exceed a limit. */
@@ -42,6 +44,7 @@ object Reducer {
         val refresh = LinkedHashSet<String>()
         var force = false
         var restartLauncher = false
+        val restartUsers = LinkedHashSet<Int>()
 
         fun touch(pkg: String, change: (AppRule) -> AppRule) {
             val old = apps[pkg] ?: AppRule()
@@ -131,7 +134,7 @@ object Reducer {
             is Op.Refresh -> {
                 refresh.addAll(op.pkgs)
                 if (op.force) force = true
-                if (op.restart) restartLauncher = true
+                if (op.restart) { restartLauncher = true; restartUsers.addAll(op.restartUsers) }
             }
             is Op.Replace -> {
                 hide.clear()
@@ -243,7 +246,7 @@ object Reducer {
             labels.mapValues { it.value.toMap() },
             icons.mapValues { it.value.toMap() },
         )
-        return Result(data, refresh, force, removeOverlay, removeOverlayUsers, restartLauncher)
+        return Result(data, refresh, force, removeOverlay, removeOverlayUsers, restartLauncher, restartUsers)
     }
 
     fun pruneTombstones(apps: MutableMap<String, AppRule>, now: Long) {

@@ -28,8 +28,16 @@ sealed class Op {
         val autoRestartLauncher: Boolean? = null,
     ) : Op()
     data class Forget(val pkg: String) : Op()
-    /** Ask the hook to re-apply and re-announce [pkgs] ([force] also rebuilds their overlays). [restart] force-stops the default launcher. */
-    data class Refresh(val pkgs: List<String>, val force: Boolean, val restart: Boolean = false) : Op()
+    /**
+     * Ask the hook to re-apply and re-announce [pkgs] ([force] also rebuilds their overlays). [restart] force-stops the
+     * default launcher that shows the apps of [restartUsers], or of the requesting user when none are named.
+     */
+    data class Refresh(
+        val pkgs: List<String>,
+        val force: Boolean,
+        val restart: Boolean = false,
+        val restartUsers: Set<Int> = emptySet(),
+    ) : Op()
     /** Full resync: the manager's rule store replaces everything (used when the hash of the two sides differs). */
     data class Replace(val data: StateData) : Op()
 }
@@ -71,7 +79,7 @@ object OpCodec {
                 op.autoRestartLauncher?.let { put("rl", it) }
             }
             is Op.Forget -> { put("k", "f"); put("p", op.pkg) }
-            is Op.Refresh -> { put("k", "r"); put("p", JSONArray(op.pkgs)); put("f", op.force); if (op.restart) put("restart", true) }
+            is Op.Refresh -> { put("k", "r"); put("p", JSONArray(op.pkgs)); put("f", op.force); if (op.restart) put("restart", true); if (op.restartUsers.isNotEmpty()) put("ru", JSONArray(op.restartUsers.toList())) }
             is Op.Replace -> { put("k", "x"); put("d", StateCodec.toJson(op.data, includeRuntime = false)) }
         }
     }
@@ -145,7 +153,11 @@ object OpCodec {
             if (arr.length() > Limits.MAX_OPS) null
             else {
                 val pkgs = (0 until arr.length()).map { arr.getString(it) }
-                if (pkgs.all { Pkg.isValid(it) }) Op.Refresh(pkgs, o.optBoolean("f", false), restart = o.optBoolean("restart", false)) else null
+                val userArr = o.optJSONArray("ru") ?: JSONArray()
+                val users = (0 until userArr.length()).mapTo(LinkedHashSet()) { userArr.getInt(it) }
+                if (pkgs.all { Pkg.isValid(it) } && users.all { it in 0..Limits.MAX_USER_ID }) {
+                    Op.Refresh(pkgs, o.optBoolean("f", false), restart = o.optBoolean("restart", false), restartUsers = users)
+                } else null
             }
         }
         "x" -> StateCodec.fromJson(o.getJSONObject("d"), strict = true)?.let { Op.Replace(it) }

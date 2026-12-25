@@ -319,7 +319,8 @@ internal object Coordinator {
             for ((id, pkgs) in nameSignals) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
         }
         // Auto-restart launcher after user-initiated hide/show changes, or when explicitly requested.
-        if (impl != null) scheduleRestart(impl, u.restartLauncher, requesterId, after.autoRestartLauncher, changedUsers.toList())
+        val requestedUsers = if (u.restartLauncher) u.restartUsers.ifEmpty { setOf(requesterId) } else emptySet()
+        if (impl != null) scheduleRestart(impl, requestedUsers, after.autoRestartLauncher, changedUsers.toList())
         val deferredHideShow = LinkedHashMap<Int, List<String>>()
         if (impl != null) {
             for ((id, pkgs) in hideShow) {
@@ -367,20 +368,20 @@ internal object Coordinator {
                 for ((id, pkgs) in catWidgetRefresh) byId[id]?.let { Notifier.changed(impl, it, pkgs) }
                 // An explicit request was already scheduled above. If that restart ran first, the cooldown skips this one;
                 // the launcher then already read the new state, which was published before any of this work.
-                scheduleRestart(impl, requested = false, requesterId, after.autoRestartLauncher, catHideShow.keys.toList())
+                scheduleRestart(impl, requestedUsers = emptySet(), after.autoRestartLauncher, catHideShow.keys.toList())
             }
         }
     }
 
     /**
-     * Restarts the launchers that show [changedUsers] (when [auto]) or the requester's apps (when [requested]).
+     * Restarts the launchers that show the apps of [requestedUsers] and, when [auto], of [changedUsers].
      * Runs on the ordered worker, so overlay jobs queued before it are finished by then.
      */
-    private fun scheduleRestart(impl: Any, requested: Boolean, requesterId: Int, auto: Boolean, changedUsers: List<Int>) {
-        if (!requested && (!auto || changedUsers.isEmpty())) return
+    private fun scheduleRestart(impl: Any, requestedUsers: Set<Int>, auto: Boolean, changedUsers: List<Int>) {
+        if (requestedUsers.isEmpty() && (!auto || changedUsers.isEmpty())) return
         Work.schedule(RESTART_DELAY_MS) {
-            LauncherRestart.targetUsers(requested, requesterId, auto, changedUsers) { Notifier.profileParentOf(impl, it) }
-                .forEach { Notifier.restartDefaultLauncher(impl, it, requested) }
+            LauncherRestart.targetUsers(requestedUsers, auto, changedUsers) { Notifier.profileParentOf(impl, it) }
+                .forEach { Notifier.restartDefaultLauncher(impl, it, requestedUsers.isNotEmpty()) }
         }
     }
 
@@ -686,7 +687,7 @@ internal object Coordinator {
             } else {
                 val old = StateStore.snapshot.apps[pkg]
                 ledger.add(pkg, old?.overlayRev ?: 0L, Overlay.FAILED)
-                retryReset(-1, pkg) { afterUpdate(update, impl, user) }
+                retryReset(-1, pkg) { afterUpdate(update.withoutRestart(), impl, user) }
             }
         }
         overlayLock.withLock {

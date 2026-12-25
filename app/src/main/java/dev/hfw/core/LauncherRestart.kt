@@ -17,14 +17,13 @@ internal object LauncherRestart {
      * parent's launcher, so every affected user is mapped through [launcherUserOf].
      */
     fun targetUsers(
-        requested: Boolean,
-        requesterId: Int,
+        requestedUsers: Collection<Int>,
         auto: Boolean,
         changedUsers: Collection<Int>,
         parentOf: (Int) -> Int?,
     ): Set<Int> {
         val affected = LinkedHashSet<Int>()
-        if (requested) affected.add(requesterId)
+        affected.addAll(requestedUsers)
         if (auto) affected.addAll(changedUsers)
         return affected.mapTo(LinkedHashSet()) { launcherUserOf(it, parentOf) }
     }

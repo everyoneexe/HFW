@@ -10,7 +10,7 @@ class LauncherRestartTest {
     private val parents = mapOf(10 to 0, 11 to 0)
 
     private fun targets(requested: Boolean, requester: Int, auto: Boolean, changed: List<Int>) =
-        LauncherRestart.targetUsers(requested, requester, auto, changed) { parents[it] }.toList()
+        LauncherRestart.targetUsers(if (requested) listOf(requester) else emptyList(), auto, changed) { parents[it] }.toList()
 
     @Test fun onlyChangedUsersAreRestartedAutomatically() {
         assertEquals(listOf(12), targets(requested = false, requester = 0, auto = true, changed = listOf(12)))
@@ -28,13 +28,19 @@ class LauncherRestartTest {
         assertEquals(listOf(0, 12), targets(requested = true, requester = 10, auto = true, changed = listOf(12, 11)))
     }
 
+    @Test fun requestForSeveralUsersRestartsEachOfTheirLaunchersOnce() {
+        val users = LauncherRestart.targetUsers(listOf(12, 10, 11), false, emptyList()) { parents[it] }
+
+        assertEquals(listOf(12, 0), users.toList())
+    }
+
     @Test fun nothingToRestartWithoutRequestOrChange() {
         assertEquals(emptyList<Int>(), targets(requested = false, requester = 0, auto = true, changed = emptyList()))
         assertEquals(emptyList<Int>(), targets(requested = false, requester = 0, auto = false, changed = listOf(0)))
     }
 
     @Test fun failedParentLookupKeepsTheUser() {
-        val users = LauncherRestart.targetUsers(false, 0, true, listOf(10)) { throw IllegalStateException() }
+        val users = LauncherRestart.targetUsers(emptyList(), true, listOf(10)) { throw IllegalStateException() }
 
         assertEquals(listOf(10), users.toList())
     }

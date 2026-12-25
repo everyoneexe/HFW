@@ -30,7 +30,13 @@ internal object StateStore {
         val overlayRemoveUsers: Set<Pair<Int, String>> = emptySet(),
         /** True when the user explicitly requested a launcher force-stop via [Op.Refresh]. */
         val restartLauncher: Boolean = false,
-    )
+        /** Users named for that restart; empty means the requester. */
+        val restartUsers: Set<Int> = emptySet(),
+    ) {
+        /** For running the side effects again: the launcher was already restarted once for this update. */
+        fun withoutRestart(): Update =
+            if (!restartLauncher) this else Update(before, after, diff, refresh, force, overlayRemove, overlayRemoveUsers)
+    }
 
     @Volatile
     internal var dir: String = Identity.STATE_DIR
@@ -139,7 +145,7 @@ internal object StateStore {
         val after = if (changed) reduced.data.copy(rev = before.rev + 1) else before
         if (changed && !persist(after)) return null
         snapshot = after
-        Update(before, after, Diff.between(before, after), reduced.refresh, reduced.forceRefresh, reduced.overlayRemove, reduced.overlayRemoveUsers, reduced.restartLauncher)
+        Update(before, after, Diff.between(before, after), reduced.refresh, reduced.forceRefresh, reduced.overlayRemove, reduced.overlayRemoveUsers, reduced.restartLauncher, reduced.restartUsers)
     }
 
     /** Records the outcome of an overlay build/removal. Writes only when something actually changed. */
