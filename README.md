@@ -18,7 +18,16 @@
   <img src="docs/screenshots/home.png" alt="Home" width="205" />
   <img src="docs/screenshots/apps.png" alt="Apps" width="205" />
   <img src="docs/screenshots/detail.png" alt="App detail" width="205" />
-  <img src="docs/screenshots/settings.png" alt="Settings" width="205" />
+  <img src="docs/screenshots/settings.png" alt="Personalize" width="205" />
+  <br>
+  <sub>Home, Apps, App detail and Personalize</sub>
+  <br><br>
+  <img src="docs/screenshots/setup-welcome.png" alt="Setup wizard: welcome" width="205" />
+  <img src="docs/screenshots/setup-look.png" alt="Setup wizard: theme and icon" width="205" />
+  <img src="docs/screenshots/setup-status.png" alt="Setup wizard: module status" width="205" />
+  <img src="docs/screenshots/setup-hide.png" alt="Setup wizard: what to hide" width="205" />
+  <br>
+  <sub>The setup wizard on first launch</sub>
 </div>
 
 ## What it does
@@ -141,3 +150,7 @@ Community translations are hosted on [Crowdin](https://crowdin.com/project/every
 ## License
 
 [GNU General Public License v3.0](LICENSE)
+
+## Disclaimer
+
+HFW is an independent, community-made project. It is not affiliated with, endorsed by or sponsored by Google, Samsung, the LSPosed project or the makers of any app, launcher or icon pack named or shown here. Android, Google Play and all other names, logos and icons are trademarks of their respective owners and are used only for identification.
