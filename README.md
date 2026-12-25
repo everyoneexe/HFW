@@ -63,6 +63,8 @@ The icon screen adapts to the Android version:
 
 On 14 +, the per-app screen has a pack picker with auto-suggestions. On all versions, Settings → Icon packs can bulk-apply to every app at once.
 
+> **Note:** After a bulk apply, it can take about a minute until every icon appears. The launcher restarts once during this time.
+
 HFW's own icon: **25 backgrounds × 3 text styles** = 75 combinations. Works on every Android version, no module needed.
 
 For image sizes, layers and edge cases, see the **[icon guide](docs/ICONS.md)**.

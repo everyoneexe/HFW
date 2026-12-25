@@ -341,6 +341,8 @@ private fun PackApplyList(
                     label = "packProgress",
                 )
                 LinearWavyProgressIndicator(progress = { shown }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                Text(stringResource(R.string.pack_apply_time), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             noPacks -> {
                 Text(stringResource(R.string.pack_pick_first), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -358,6 +360,7 @@ private fun PackApplyList(
                     fontWeight = FontWeight.Medium,
                 )
                 Text(stringResource(R.string.pack_plan_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.pack_apply_time), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
                 val rows = remember(plan) {
                     // what changes first, then what no pack has, then what is left alone on purpose
