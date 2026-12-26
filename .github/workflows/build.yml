@@ -67,7 +67,7 @@ jobs:
 
       - name: Upload lint report
         if: failure()
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lint-report
           path: app/build/reports/lint-results-debug.html
@@ -109,7 +109,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk "dist/HFW-${VERSION_TAG}-debug.apk"
 
       - name: Upload HFW APK Artifacts
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: HFW-apks
           path: dist/*.apk
